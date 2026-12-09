@@ -214,13 +214,14 @@ No `type` key. No emoji stripping (the sanitizer is a no-op in 1.6.5). Notificat
 ### 4.4 0x4C - remove a notification [certain]
 - Triggered when the phone notification is removed: Android passes the list of affected msg_ids (`{"type":"remove","data":[ids]}`); Dart sends one 0x4C per id.
 - Frame: `4C | msg_id (u32 BIG-endian)` = 5 bytes, no length/sync byte.
+- Firmware 1.6.6 (analysed): the four id bytes are read whatever the frame's length. A bare `4C` makes the glasses use whatever the previous command left in their receive buffer as the id; the id must always be sent.
 - LEFT arm only, plain write, no ack awaited.
 
 ### 4.5 Comparison with G1_Extended / documents
 - G1_Extended `notification.dart`: same JSON keys and order, same 176-byte chunks, 0-based index, 4-byte header - correct. Differences: byte 1 is 1 in G1_Extended, 0 in the official app (both apparently accepted); G1_Extended sends to both arms, the official app to the LEFT arm only with per-packet ack (0xC9/0xCB) and retries. The official app does not strip emojis.
 - PROTOCOL_NOTES.md calls byte 1 "notifyId": in 1.6.5 it is a constant 0. Its claim that left-only routing prevents display is not supported by the official app, which is left-only; the 3-byte header was probably the real bug. [probable]
 - "Even Realities G1 BLE Protocol.txt" (0x4B = `4B count seq payload`, left arm, 180 bytes max): the side is right; the header is missing the 0x00 byte.
-- 0x4C: G1_Extended's debug button sends a bare `4C` to both arms; the official frame carries the msg_id (u32 big-endian) and goes to the left arm.
+- 0x4C: G1_Extended's debug button now sends the last notification's msg_id (u32 big-endian), to both arms; a bare `4C` is refused before it is written. The official frame goes to the left arm.
 
 ## SECTION 5 - Notification whitelist 0x04 (sendNewAppWhiteList / sendNewAppWhiteListJson / _getPackList)
 

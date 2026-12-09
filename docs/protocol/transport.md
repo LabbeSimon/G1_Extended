@@ -40,6 +40,11 @@ Native, per temple (all **[certain]** unless marked):
 8. **A temple is declared "connected" ONLY when it sends an inbound frame whose first two bytes are `F5 11`** **[certain]**. That is the "BLE paired / ready" notification; it flips the per-side connected flag and raises Connected to Dart. (The community doc has it as "BLE paired success?" - confirmed.)
 9. `onMtuChanged(status 0)` stores the MTU and reports MtuChanged to Dart.
 
+Firmware side, analysed in the firmware 1.6.6:
+- A temple sends nothing at all — no reply, no `F5` event — until, since its last disconnection, either the phone's MTU request was above 99 or a `4D` frame arrived. `4D` is answered `4D C9`; the bytes after the command are ignored. So `4D FB` is more than an "MTU announce": it is what lets a temple talk when the MTU exchange does not.
+- The temple's own ATT MTU is 498. When the MTU the phone asks for is exactly 498, the firmware switches to another work mode (the one `17` uses). The value the phone reports afterwards is the smaller of the two sides', so a reported 498 does not by itself mean that 498 was asked for (Android 14 and later ask for 517).
+- This app asks for 251 and nothing else (it connects without flutter_blue_plus's own MTU request) and writes `4D FB` after every connection.
+
 Dart `connect` call **[certain]**: arguments `{L:{uuid}, R:{uuid}}`; L is started first, R immediately after without waiting; a side already connected is skipped. Afterwards a BothState event is generated. There is no strict "left first, wait, then right" ordering in the app at the transport level.
 
 Reconnect **[certain]**:
@@ -48,6 +53,7 @@ Reconnect **[certain]**:
 - Write-failure monitor: more than 3 consecutive write failures spanning more than 3000 ms close the GATT (counter reset on any success).
 
 Master concept **[probable]**: `BleManager.isMaster()` is used when decoding the device-info response (the 0x2C reply) and when picking default sides; `Proto.lR()` returns "R" when both temples are connected (also when only R is), else "L". So R is the default target for single-side requests ("master" = right) - this differs from the community doc which suggests left as primary.
+In the firmware 1.6.6 (analysed), the master/slave role is set by the temple's hardware; which side is the master on a given pair is not established. Several commands only take effect on the master, which relays them to the slave: `08` sub `03` and `3D` (see [settings.md](settings.md)).
 
 ## 5. Write path
 
@@ -216,12 +222,12 @@ Notes:
 | 4 | battery voltage: `(byte4 + 200) / 100` volts |
 | 5 | current (label "电流"), raw unsigned byte |
 | 6 | temperature (label "温度"), raw unsigned byte |
-| 7, 8, 9 | firmware version `b7.b8.b9`, used when the reply comes from **R** |
-| 10, 11, 12 | firmware version `b10.b11.b12`, used when the reply comes from **L** |
-| 13..19 | not used, but the parser bounds-checks up to index 19: a reply shorter than 20 bytes makes it throw |
+| 7, 8, 9 | firmware version `b7.b8.b9`, used when the reply comes from **R**; per the firmware 1.6.6 (analysed), the **master** temple's version |
+| 10, 11, 12 | firmware version `b10.b11.b12`, used when the reply comes from **L**; per the firmware 1.6.6 (analysed), the **slave** temple's version |
+| 13..19 | not used, but the parser bounds-checks up to index 19: a reply shorter than 20 bytes makes it throw. Firmware 1.6.6 (analysed): 17–18 are the BLE core's version |
 
 - **[certain]** The decoded object is stored per temple (L or R slot of the pair object). Version "0.0.0" is treated as "version not valid".
-- **[probable]** Bytes 7-9 / 10-12 are two version fields (master and slave firmware) present in every reply; the app shows the one matching the temple that answered.
+- **[analysed in the firmware 1.6.6]** Bytes 7-9 / 10-12 are the master's and the slave's versions, in that order, in every reply whichever temple sends it. The official app's choice by side amounts to taking R for the master, which is not established. This app reads both from one reply and shows them as master and slave.
 
 ## 11. Keep-alive ("heartbeat") scheduling: BleBeatHeartPool
 
@@ -304,10 +310,12 @@ All are written with `sendData` (no reply expected) unless marked. With no side 
 | `#t` | `23 74` | **[certain]** `Proto.glassDebugInfo(lr)`: sent with `request(..., useNext: true)` because the reply does not start with `23`; the next non-event inbound frame on any key completes it (500 ms). Trailing zero bytes are cut and the rest is decoded as UTF-8 text (community sample: "net build time ..., app build time ..., ver 1.4.5, JBD DeviceID 4010"). Debug page "info". |
 | `#l` | `23 6C` | **[certain]** `Proto.debugLog(true)`: turn the glasses' log stream (inbound `F4` frames) ON. Triggered by the official app's support log feature. |
 | `#l1` | `23 6C 31` | **[certain]** `Proto.debugLog(false)`: log stream OFF (`IsOpenGlassLog = false`). |
-| `#b` | `23 62` | **[certain]** debug page button; **[probable]** the button labelled "set信道" ("set channel", ESB inter-temple radio channel). Meaning not confirmed. |
-| `#d10` | `23 64 31 30` | **[certain]** debug page button labelled "关闭常亮" ("turn off always-on"). **[probable]** disables the always-on display test mode. |
+| `#b` | `23 62` | **[certain]** debug page button; **[probable]** the button labelled "set信道" ("set channel", ESB inter-temple radio channel). Firmware 1.6.6 (analysed): without a number it sets the inter-temple channel to 0, and it rewrites the temple's factory sector. Never sent by this app. |
+| `#d10` | `23 64 31 30` | **[certain]** debug page button labelled "关闭常亮" ("turn off always-on"). **[probable]** disables the always-on display test mode. Firmware 1.6.6 (analysed): switches the work mode. Never sent by this app. |
 
 No other `#...` literal exists in the app. The firmware answers more of them: `#p` (head pitch) is described in [settings.md](settings.md).
+
+Firmware 1.6.6 (analysed): the firmware looks for these commands in **every** frame it receives, not only in frames that start with `23`, and some of them are found anywhere in a frame. What that means for text sent to the glasses, and what this app does about it, is in [README.md](README.md), section "Safety". `#r` restarts the temple; this app does not send it.
 
 ## 16. Unsolicited inbound frames (besides `F5` events and `F1` audio)
 

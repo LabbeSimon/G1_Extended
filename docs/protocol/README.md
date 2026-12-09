@@ -15,6 +15,46 @@ none of this has been compared with a capture, unless a line says so. The
 tiers of [PROTOCOL_NOTES.md](../PROTOCOL_NOTES.md) still apply — a byte read
 in an app is evidence, a byte that works on a face is proof.
 
+## Safety
+
+A limit of the glasses' firmware 1.6.6 (analysed in that firmware): before
+handling a frame received from the phone, the firmware reads it as text, up
+to its first zero byte, and looks for its ASCII debug commands in it. The
+sequences `#1@` to `#5@` and `#cmd@` are matched **anywhere** in that text,
+whatever the frame's command byte, and a frame holding one is run as that
+debug command instead of being handled. `#cmd@…` can run any command,
+including those that unpair every device (`0x47`) or erase the external
+flash (`0x17`). Each frame is read on its own: a sequence split between two
+frames is not matched.
+
+So text written by someone else — a notification's title or body, a message
+read by the assistant, a note, a calendar entry, a road name — travels inside
+ordinary frames and must never carry one of those sequences. Whether a frame
+is exposed depends on its header: a zero byte before the text ends what the
+firmware reads (the first packet of a `0x4B` notification has one); the later
+`0x4B` packets have none.
+
+What this app does about it:
+
+- All text for the glasses is turned into bytes by one function,
+  `HashCommands.encode`. A `#` that starts one of the sequences is followed
+  by a space: the `#` stays visible, the space is one ASCII byte drawn by the
+  built-in font, and the text is processed whole, before it is cut into
+  packets, so no packet boundary can rebuild a sequence. Other `#` (hashtags)
+  are left alone.
+- Every frame is checked once more just before it is written
+  (`CommandGuard`, the only write path). A frame in which the firmware would
+  still find a sequence — a header byte that happens to be `0x23` followed by
+  text, or binary data such as a bitmap — is not sent.
+- The same check refuses the commands with lasting effects, whatever builds
+  them: `17`, `26 … 01` (user reset and unpair), `26 … 04` (factory sector
+  rewrite), `47`, `#c`, `#h1`/`#h2`, `#b`, `#o`, `#s`, `#d`, `#r`, `#j` and the
+  sequences above. `47` is sent only by the confirmed "Unpair" of the Device
+  information screen. Any other `#` command passes only if it merely reads:
+  `#p`, `#t`, `#v`, `#y`, `#g`, `#k`.
+- The app never asks for an MTU of 498, the request that switches the
+  firmware's work mode ([transport.md](transport.md), section 4).
+
 ## Files
 
 | File | Covers |
@@ -53,7 +93,7 @@ what is debug-only, and what is not implemented.
 | Assistant | Even AI, through Even's servers | **Added** Claude with the user's own API key, off until a key is pasted; or the user's own Home Assistant and its agents |
 | End of an answer | `exitAI`: `54 06 00 seq 01 00` (status 0) to L, then R if L took it, up to 3 tries 100 ms apart; `18` only when a session hangs | **Aligned**: the AI screen the long press opened is closed the same way once the answer has been read, with `18` if the glasses refuse it |
 | `0x4B` notification | Left temple only, byte 1 is `0x00`, each packet acknowledged, six attempts | Both temples, byte 1 is `0x01`. Confirmed working on glasses (see PROTOCOL_NOTES.md), left unchanged |
-| `0x4C` dismiss | Five bytes: `4C` + message id (u32 big-endian), left temple | A bare `4C` to both temples, never tried |
+| `0x4C` dismiss | Five bytes: `4C` + message id (u32 big-endian), left temple | Five bytes with the last notification's id, to both temples, debug button only. A bare `4C` would reuse an id left over in the glasses' buffer (firmware 1.6.6, analysed) |
 | `0x06` sub `0x01` time and weather | 22 bytes: a date-format byte at the end | 21 bytes, the older layout. Works; not changed |
 | `0x37` uptime | Reads the u32 at bytes 2–5 | Not used |
 | Characters per line | No fixed count: wrapped by pixel width (450 px, font size 20) | Text command keeps its setting; the glasses teleprompter wraps at 90 % of it |
@@ -61,4 +101,7 @@ what is debug-only, and what is not implemented.
 | `0x4E` text | Not built anywhere in 1.6.5 (`0x54` sub `0x03` replaced it) | Still used for all text. Works |
 | `0x15` bitmap | Used for font upload only; no full-screen bitmap | Used for bitmaps, inherited. Works |
 | Firmware update | Nordic SMP (McuMgr) on its own GATT service, not the UART channel | Not implemented |
+| `4D` init | `4D FB` only when the temple has not announced itself 1.5 s after the MTU request | `4D FB` after every connection: per the firmware 1.6.6 (analysed), a temple sends nothing until it gets `4D` or an MTU request above 99 |
+| Zero-angle calibration (`0x10`) | `10 07 00 seq 02 A B`, byte 3 a sequence number | Open (`01 00`), single tap (`F5 01`), record (`01 01`, the only frame that sets the base), close (`00 00`), each reply matched on its sequence |
+| `0x2C` versions | Bytes 7–9 when R answered, 10–12 when L did | Both read from one reply as master (7–9) and slave (10–12): per the firmware 1.6.6 (analysed) every reply carries both, and which side is the master is not established |
 | Navigation (`0x0A`) | Its own route (Mapbox): open, route info with one of 35 built-in arrows, overview and detail images, heartbeat every second to the right temple, exit | **Added**: the glasses' navigation screen fed from the navigation app's notification — arrow read from the wording, distance, road, speed; no map images; plain text if the glasses refuse the screen |
