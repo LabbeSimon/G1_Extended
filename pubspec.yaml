@@ -60,6 +60,9 @@ dependencies:
       url: https://github.com/alphacep/vosk-flutter.git
 
   # --- Misc ---
+  # SHA-256 for the feedback form's proof of work. Already in the build
+  # through other packages; named here because the app now calls it.
+  crypto: ^3.0.6
   # Hands the diagnostic report to the system share sheet. No network, no
   # extra permission: the file goes wherever the user sends it.
   share_plus: ^10.1.4
