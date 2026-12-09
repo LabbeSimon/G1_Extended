@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/even_ai.dart';
 import 'package:flutter/foundation.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 // Define AIStatus and ScreenAction constants
 class AIStatus {
@@ -105,25 +106,10 @@ class TextMessage {
     );
   }
 
-  List<String> _formatTextLines(String textMessage) {
-    final int maxLineLength = charactersPerLine;
-    List<String> words = textMessage.split(' ');
-    List<String> lines = [];
-    String currentLine = '';
-
-    for (String word in words) {
-      if ((currentLine + word).length <= maxLineLength) {
-        currentLine += (currentLine.isEmpty ? '' : ' ') + word;
-      } else {
-        lines.add(currentLine);
-        currentLine = word;
-      }
-    }
-    if (currentLine.isNotEmpty) {
-      lines.add(currentLine);
-    }
-    return lines;
-  }
+  /// The text as lens lines. See [LensLayout.wrap] for why a line break in
+  /// the text is honoured rather than counted as part of a word.
+  List<String> _formatTextLines(String textMessage) =>
+      LensLayout.wrap(textMessage, charactersPerLine);
 
   List<List<int>> constructSendText() {
     List<String> lines = _formatTextLines(text);
