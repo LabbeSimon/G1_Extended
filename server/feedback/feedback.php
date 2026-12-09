@@ -16,6 +16,9 @@
  *                             puzzles, all short-lived
  *       mail.log              mail failures only
  *   read.php (same folder)    prints the messages: sudo -u www php read.php
+ *   /etc/cron.d/g1-feedback    runs "php feedback.php daily" once a day as www
+ *                             (file "cron" here): retention and housekeeping,
+ *                             whether or not messages keep arriving
  *
  * What a message is: {schema: 1, id: uuid, type: feature|opinion|bug,
  * message: 1..2000 chars, rating?: 1..5, email?: string, tech?: {app,
@@ -51,7 +54,7 @@ const G1FB_POW_TTL      = 300;   // seconds a challenge stays valid
 const G1FB_POW_BITS     = 17;    // default difficulty, ~1 s on a mid-range phone
 const G1FB_DAY_STORE    = 300;   // messages stored per day, everyone together
 const G1FB_DAY_MAIL     = 40;    // mails per day; past it, stored without a mail
-const G1FB_KEEP_MONTHS  = 12;    // monthly files older than this are deleted
+const G1FB_KEEP_MONTHS  = 12;    // a message is deleted at most this many months after it came
 const G1FB_TYPES        = ['feature' => 'Feature request', 'opinion' => 'Opinion', 'bug' => 'Bug'];
 const G1FB_TECH_KEYS    = ['app', 'android', 'firmware'];
 
@@ -232,13 +235,30 @@ function g1fb_first_time(string $id): bool
     return true;
 }
 
-function g1fb_store(array $entry): bool
+/** Deletes the files in $dir whose mtime is more than $age seconds old. */
+function g1fb_sweep(string $dir, int $age): void
 {
-    // Retention: whole months, deleted once older than G1FB_KEEP_MONTHS.
-    $oldest = date('Y-m', strtotime('first day of -' . G1FB_KEEP_MONTHS . ' months'));
+    $now = time();
+    foreach (glob($dir . '/*') ?: [] as $f) {
+        if (is_file($f) && $now - (int) @filemtime($f) > $age) @unlink($f);
+    }
+}
+
+/**
+ * Retention, in whole months: on the 1st of December 2026 the file of
+ * December 2025 goes, so nothing is kept longer than G1FB_KEEP_MONTHS.
+ */
+function g1fb_purge(): void
+{
+    $oldest = date('Y-m', strtotime('first day of -' . (G1FB_KEEP_MONTHS - 1) . ' months'));
     foreach (glob(G1FB_DIR . '/feedback-*.jsonl') ?: [] as $f) {
         if (preg_match('/feedback-(\d{4}-\d{2})\.jsonl$/', $f, $m) && $m[1] < $oldest) @unlink($f);
     }
+}
+
+function g1fb_store(array $entry): bool
+{
+    g1fb_purge();
 
     $file = G1FB_DIR . '/feedback-' . date('Y-m') . '.jsonl';
     $line = json_encode($entry, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
@@ -431,9 +451,34 @@ function g1fb_notify(array $e): void
     g1fb_log('mail.log', "mail failed for {$e['id']}: $err");
 }
 
+/* ----------------------------------------------------------- daily job */
+
+/**
+ * Run once a day by cron, as www: the retention purge must not wait for the
+ * next message, and the short-lived folders are swept even when idle.
+ */
+function g1fb_daily(): int
+{
+    if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+        fwrite(STDERR, "run it as www: sudo -u www php feedback.php daily\n");
+        return 1;
+    }
+    if (!is_dir(G1FB_DIR) || !is_writable(G1FB_DIR)) return 1;
+    g1fb_purge();
+    g1fb_sweep(G1FB_DIR . '/rate', 86400);
+    g1fb_sweep(G1FB_DIR . '/count', 3 * 86400);
+    g1fb_sweep(G1FB_DIR . '/ids', 30 * 86400);
+    g1fb_sweep(G1FB_DIR . '/pow', 0);   // mtime = expiry: past it, spent for good
+    return 0;
+}
+
 /* ---------------------------------------------------------------- main */
 
-if (PHP_SAPI === 'cli') exit(1);
+if (PHP_SAPI === 'cli') {
+    if (($argv[1] ?? '') === 'daily') exit(g1fb_daily());
+    fwrite(STDERR, "usage: sudo -u www php feedback.php daily\n");
+    exit(1);
+}
 
 $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
 
