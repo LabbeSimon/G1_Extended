@@ -44,14 +44,16 @@ import 'package:g1_extended/services/navigation_service.dart';
 class NowPlayingService {
   NowPlayingService._internal()
       : _lens = const _GlassesLens(),
-        _session = _playerSession;
+        _session = _playerSession,
+        _now = DateTime.now;
 
   /// A service drawing on a stand-in lens, with no media session to read,
   /// for tests.
   @visibleForTesting
-  NowPlayingService.test(NowPlayingLens lens)
+  NowPlayingService.test(NowPlayingLens lens, {DateTime Function()? now})
       : _lens = lens,
-        _session = ((_) async => null);
+        _session = ((_) async => null),
+        _now = now ?? DateTime.now;
 
   static final NowPlayingService singleton = NowPlayingService._internal();
   factory NowPlayingService() => singleton;
@@ -60,6 +62,8 @@ class NowPlayingService {
 
   /// The player's media session, [prefer]'s if it has one.
   final Future<MediaSessionInfo?> Function(String prefer) _session;
+
+  final DateTime Function() _now;
 
   static Future<MediaSessionInfo?> _playerSession(String prefer) =>
       MediaSessions.singleton.current(prefer: prefer);
@@ -136,8 +140,16 @@ class NowPlayingService {
   /// What is playing, or null when nothing is.
   String? get current => _lastTrack;
 
+  /// Read fresh from disk, like [isCardTapsEnabled]: the switch is set in
+  /// the interface isolate, and the one holding the glasses would otherwise
+  /// keep the value it started with.
   Future<bool> isEnabled() async {
     final prefs = await SharedPreferences.getInstance();
+    try {
+      await prefs.reload();
+    } catch (e) {
+      debugPrint('NowPlayingService: could not reload the settings: $e');
+    }
     return prefs.getBool(_enabledKey) ?? true;
   }
 
@@ -249,7 +261,7 @@ class NowPlayingService {
     if (command == null) return false;
 
     if (isShortcut) {
-      final now = DateTime.now();
+      final now = _now();
       final last = _lastShortcut;
       _lastShortcut = now;
       if (last != null && now.difference(last) < _shortcutEcho) {
@@ -352,7 +364,7 @@ class NowPlayingService {
     // The rewrite storm lands here: same track, nothing to say.
     if (track == _lastTrack) return;
 
-    final now = DateTime.now();
+    final now = _now();
     if (_lastSent != null && now.difference(_lastSent!) < _minimumInterval) {
       // Skipping quickly through a playlist. The track is still recorded so
       // the one that is actually settled on gets announced by the next
@@ -408,7 +420,7 @@ class NowPlayingService {
       // A card the wearer asked for already says which track this is; the
       // notification the player posts next must not announce it again.
       _lastTrack = format(session.title, session.artist) ?? _lastTrack;
-      _lastSent = DateTime.now();
+      _lastSent = _now();
     }
 
     await _display(card, isCard: true);

@@ -153,5 +153,27 @@ void main() {
         expect(lens.closes, 0);
       });
     });
+
+    test('switched off from the settings screen: no card from then on', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens,
+            now: () => DateTime(2026, 12, 9).add(async.elapsed));
+        unawaited(service.handle(_spotify('Redbone', 'Childish Gambino')));
+        async.elapse(const Duration(seconds: 10));
+        expect(lens.shown, hasLength(1));
+
+        // Written by the interface isolate.
+        SharedPreferences.setMockInitialValues({'now_playing_enabled': false});
+        unawaited(service.handle(_spotify('Bonobo', 'Kerala')));
+        async.elapse(const Duration(seconds: 10));
+        expect(lens.shown, hasLength(1));
+
+        SharedPreferences.setMockInitialValues({'now_playing_enabled': true});
+        unawaited(service.handle(_spotify('Bonobo', 'Kerala')));
+        async.elapse(const Duration(seconds: 1));
+        expect(lens.shown, hasLength(2), reason: 'and back on');
+      });
+    });
   });
 }
