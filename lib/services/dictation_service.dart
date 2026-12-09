@@ -113,10 +113,10 @@ class DictationService {
       return;
     }
 
-    // The right temple dictates a note, and a note is content, not
-    // conversation: no command parsing, no assistant. Someone dictating
-    // "call the plumber tomorrow" into their shopping list wants those
-    // words kept, not a phone call placed.
+    // A quick note recorded on the glasses becomes a note, and a note is
+    // content, not conversation: no command parsing, no assistant. Someone
+    // dictating "call the plumber tomorrow" into their shopping list wants
+    // those words kept, not a phone call placed.
     if (saveAsNote) {
       await _saveAsNote(trimmed, source, recordingId, interactive);
       return;
