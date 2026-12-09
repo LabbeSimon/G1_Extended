@@ -1,6 +1,7 @@
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/models/g1/command_guard.dart';
+import 'package:g1_extended/models/g1/link_setup.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'dart:async';
@@ -111,12 +112,24 @@ class Glass {
           '[$side Glass] Trying to connect (attempt $attempt/$maxConnectRetries)',
         );
         if (!device.isConnected) {
-          await device.connect(timeout: const Duration(seconds: 15));
+          // mtu: null, or flutter_blue_plus asks for 512 on its own and the
+          // MTU is no longer the app's choice (see LinkSetup).
+          await device.connect(
+            timeout: const Duration(seconds: 15),
+            mtu: null,
+          );
         }
         debugPrint('[$side Glass] Connected, discovering services...');
         await discoverServices();
         debugPrint('[$side Glass] Services discovered, setting up MTU...');
-        await device.requestMtu(251);
+        final mtu = await device.requestMtu(LinkSetup.requestedMtu);
+        if (!LinkSetup.acceptsMtu(mtu)) {
+          debugPrint('[$side Glass] MTU $mtu switches the firmware to another '
+              'work mode: dropping the link, no automatic retry');
+          await disconnect();
+          throw UnsafeMtuException(mtu);
+        }
+        await _sendInit(mtu);
         debugPrint('[$side Glass] Setting connection priority...');
         await device.requestConnectionPriority(
           connectionPriorityRequest: ConnectionPriority.high,
@@ -127,6 +140,8 @@ class Glass {
         );
         onConnectionStateChanged?.call();
         return;
+      } on UnsafeMtuException {
+        rethrow;
       } catch (e) {
         lastError = e;
         debugPrint('[$side Glass] Attempt $attempt failed: $e');
@@ -145,6 +160,22 @@ class Glass {
     throw Exception(
       'Failed to connect after $maxConnectRetries attempts: $lastError',
     );
+  }
+
+  /// Writes `4D` so the temple starts sending (see [LinkSetup]). Its
+  /// `4D C9` answer is only logged: whether it comes is the sign that
+  /// replies and events will.
+  Future<void> _sendInit(int mtu) async {
+    final reply = reciever.awaitNextFrame(
+      side: side,
+      accept: LinkSetup.isInitReply,
+      timeout: const Duration(seconds: 2),
+    );
+    final sent = await sendData(LinkSetup.buildInit());
+    unawaited(reply.then((data) => debugPrint(
+          '[$side Glass] MTU $mtu, 4D ${sent ? 'sent' : 'not sent'}: '
+          '${data != null ? 'the temple answers' : 'no answer yet'}',
+        )));
   }
 
   Future<void> discoverServices() async {
