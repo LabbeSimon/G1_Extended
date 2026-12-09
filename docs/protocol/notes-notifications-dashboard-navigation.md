@@ -296,6 +296,8 @@ Update sequence used by the app (debounced "markNeedsUpdate", skipped while tran
 
 Common frame [certain]: `0A | len lo | len hi | sync | sub | payload`, len = full packet length (u16 LE), sync from the shared counter (`_getSyncId`).
 
+Replies [certain]: a reply is picked by `cmd 0x0A, length >= 6, byte 3 == sync, byte 4 == sub`, then judged on byte 5. Success is byte 5 == **0x00** for start, route info and arrive, but byte 5 == **0x01** for exit. As with the teleprompter, these frames do not answer 0xC9.
+
 ### 7.1 navigateStart (sub 0x00) [certain]
 - `0A 06 00 sync 00 01`. BothSide, retryCount 3, timeout 2 s.
 
@@ -308,6 +310,7 @@ Common frame [certain]: `0A | len lo | len hi | sync | sub | payload`, len = ful
 - `0A 06 00 sync 04 n` (n = argument byte supplied by the caller, probable heartbeat counter).
 - RIGHT arm only (sendRightSide), timeout 2 s.
 - Cadence: sent from the navigation service's 1 s task timer, every tick while navigating. A 20 s watchdog ("看门狗 20s 没有喂狗") declares the service lost when it is not fed.
+- Answer [certain]: picked by `cmd 0x0A, length >= 6, byte 4 == 0x04` (the sequence is not checked). Byte 5 **non-zero** feeds the watchdog and bumps the counter sent as `n`; byte 5 **zero** is logged as "心跳异常" (abnormal heartbeat) and ends the navigation "by device": the glasses no longer show the screen.
 
 ### 7.4 navigateExit (sub 0x05) [certain]
 - `0A 06 00 sync 05 01`. BothSide, retryCount 5, timeout 3 s.
@@ -321,6 +324,13 @@ Common frame [certain]: `0A | len lo | len hi | sync | sub | payload`, len = ful
 - Packet: `0A | len lo | len hi | sync | sub | total (u16 LE) | index (u16 LE, 1-based) | [00 only for the overview image, sub 0x03] | chunk`. So 9-byte header + chunk (details) and 10-byte header + chunk (overview), i.e. at most 194 / 195 bytes. Sync is a per-packet counter (mod 255).
 - Pacing: every packet but the last is written with plain writes, LEFT then RIGHT, no ack; a 30 ms pause between packets [probable]. The last packet is sent BothSide and its ack completes the transfer.
 - Whole transfer limited to 20 s (overview) / 3 s (details).
+
+### 7.6b When the official app ends navigation by itself [certain]
+- Heartbeat answer with byte 5 == 0 (7.3), or no fed watchdog for 20 s.
+- `F5 00` (double tap, "isStopFeatures") or `F5 04` (silent mode on, "isEnterDisturbMode") from the glasses while navigating.
+- One temple disconnected: the 1 s task starts a 10 s timer (`seconds(20)` tagged) and ends the navigation if the temple is still away when it fires. A disconnection event also resets the navigation state.
+- `F5 02` (head up) only sets a flag in the navigation service.
+- While navigating, the dashboard refresh, the quick-note sync and other BLE-heavy features are postponed (section 3.3, section 6).
 
 ### 7.7 Related: quickStartNavigationFailure [probable]
 - Not a 0x0A frame: it calls the generic "enter function" command `51 06 00 seq 01 01` (opcode 0x51 = `_sendEnableIntoFunction(1)`), plain write.
@@ -342,4 +352,12 @@ The official app runs its route through the Mapbox Navigation SDK and maps each 
 | 17 / 16 | roundabout slight right | | |
 
 The other route fields come from the same SDK: `remainingTime`, `remainingDistance` (mileage), `roadName` (current road), `nextDirectionDistance` (distance-remaining label), `speed`, and `x`/`y`, the current position converted to pixels on the overview image.
+
+### 7.9 What this app does
+- Source: the navigation app's ongoing notification (Google Maps, Waze, Organic Maps, OsmAnd), not a route of its own. A trip starts with the first notification that reads as guidance (a distance, a manoeuvre or an arrival) and ends when that same notification is removed; other ongoing notifications of the same app (location sharing, GPS search) are ignored.
+- Arrow: read from the wording, French or English, into the table of 7.8 (roundabouts with their direction, forks, merges, exits on either side, U-turns, set-off). Google Maps' classic card carries the manoeuvre only in its arrow picture (the large icon); its text gives the distance and the road, so the arrow stays the default (1) there. The debug capture records a fingerprint of that picture to tell whether reading it would be possible.
+- Fields: `nextDirectionDistance` = distance to the turn, `roadName` = the road the manoeuvre leads to, `remainingTime` / `remainingDistance` = the trip summary when the notification text carries one ("10 min · 3,2 km · 12:36", "Arrivée prévue à 14:32"), `speed` = the phone's speedometer. `x` / `y` stay 0 and no image (7.6) is sent.
+- Cadence: a 1 s keeper sends the latest instruction only, when it differs from what is shown (speed included), and opens the screen again after a disconnection or a lost watchdog. Plain text (0x4E) is used when the screen is switched off or refused, for a minute before the screen is tried again.
+- Ends: double tap (`F5 00`) or a heartbeat answered with 0 closes the screen until the next manoeuvre; silent mode is left to the heartbeat, because this app sets silent mode itself at each sync when the display is off. Arrival sends 7.5 with flag 1, and the screen closes 5 s after the notification goes.
+- While the screen is up, the one-minute sync leaves time, weather, notes and dashboard alone.
 
