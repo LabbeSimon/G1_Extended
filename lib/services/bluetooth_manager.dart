@@ -1174,7 +1174,9 @@ class BluetoothManager {
 
     // Turn-by-turn directions take a different path: they are rewritten
     // several times a second and must not be treated as ordinary alerts.
-    if (isConnected && await NavigationService.singleton.handle(notification)) {
+    // Read even with the glasses away: a trip that ends meanwhile must end,
+    // and one still under way is shown again when they are back.
+    if (await NavigationService.singleton.handle(notification)) {
       return;
     }
 
