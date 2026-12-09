@@ -21,8 +21,10 @@ enum HoldStep {
 /// (or after 32 s). A hold on the other temple records the firmware's own
 /// quick note and sends no event at all; the recording reaches the app
 /// later, as a `21` list it fetches. Which temple is which is wired on the
-/// board and not established here, so nothing below looks at the side: a
-/// hold is whatever temple sent `F5 17`.
+/// board; analysed in the firmware 1.6.6, the master is the one that
+/// advertises itself as `_R_`, so the right temple records quick notes and
+/// the left one runs Even AI. Nothing below looks at the side all the same,
+/// since it costs nothing: a hold is whatever temple sent `F5 17`.
 ///
 /// The press-and-hold setting (`26 … 07`, Even AI or quick note) is
 /// stored by firmware 1.6.6 but read by nothing: it changes neither temple.

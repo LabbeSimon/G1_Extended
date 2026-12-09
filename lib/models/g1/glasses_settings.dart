@@ -260,8 +260,11 @@ abstract final class DeviceInfo {
 /// recognised by its text, like the `23 74` one. The answer does not
 /// depend on any display mode, and asking changes nothing on the glasses.
 ///
-/// Not established: which temple carries the IMU (only one computes the
-/// pitch; ask both) and which way is positive (the detection must not care).
+/// Only the master computes the pitch, and analysed in the firmware 1.6.6
+/// the master is the right temple: it is the one that advertises itself as
+/// `_R_`. So ask the right first (the left one's value, if it answers, does
+/// not follow the head). Not established: which way is positive (the
+/// detection must not care).
 abstract final class HeadPitch {
   static const int _p = 0x70;
 
