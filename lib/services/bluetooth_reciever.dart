@@ -353,11 +353,17 @@ class BluetoothReciever {
   /// Which temple started the running capture.
   ///
   /// The two mean different things: the left talks to the glasses —
-  /// commands, the assistant, plain display — while the right dictates a
-  /// note. The phone-microphone path reports its result through a callback
-  /// that has no idea which temple asked, so the side is kept here from
-  /// begin to finish.
+  /// commands, the assistant, plain display — while a dictation from the
+  /// right is saved as a note. On firmware 1.6.6 only the left starts one:
+  /// the right's notes come recorded from the glasses' flash. The
+  /// phone-microphone path reports its result through a callback that has
+  /// no idea which temple asked, so the side is kept here from begin to
+  /// finish.
   GlassSide? _captureSide;
+
+  /// A voice note was announced during the capture; its list is asked for
+  /// again once the capture ends.
+  bool _noteListDeferred = false;
 
   /// Ends a held capture whose release never arrived.
   Timer? _holdWatchdog;
@@ -427,18 +433,18 @@ class BluetoothReciever {
     // A hold that never reports its release would record forever. The
     // official app gives a held touchpad 33 s and then drops the session;
     // here the capture ends as if released, and what was said is kept and
-    // transcribed rather than thrown away. The right temple toggles, and a
-    // note may run long, so it has no such limit.
+    // transcribed rather than thrown away.
     _holdWatchdog?.cancel();
-    if (side == GlassSide.left) {
-      _holdWatchdog = Timer(_holdLimit, () {
-        debugPrint('[$side] No release after ${_holdLimit.inSeconds} s');
-        unawaited(_finishDictation(side));
-      });
-    }
+    _holdWatchdog = Timer(_holdLimit, () {
+      debugPrint('[$side] No release after ${_holdLimit.inSeconds} s');
+      unawaited(_finishDictation(side));
+    });
 
-    // The glasses need the mic opened either way: it drives the on-screen
-    // recording indicator the wearer sees.
+    // Analysed in firmware 1.6.6, a left hold already opens the Even AI
+    // screen and the right temple's microphone by itself; this `0E 01` is
+    // accepted and changes nothing then. It is sent anyway so the capture
+    // has an open of its own, and with it the close it owes: the release
+    // does not close the microphone.
     await bt.setMicrophone(true);
   }
 
@@ -451,6 +457,11 @@ class BluetoothReciever {
     _isCapturing = false;
     _holdWatchdog?.cancel();
     _holdWatchdog = null;
+
+    if (_noteListDeferred) {
+      _noteListDeferred = false;
+      unawaited(requestVoiceNoteList());
+    }
 
     final bt = BluetoothManager();
 
@@ -541,25 +552,26 @@ class BluetoothReciever {
         break;
       case 23:
         // Subcmd 23 (0x17) = TouchPad pressed and held.
-        // Left temple holds to dictate; right temple toggles a running capture.
-        if (side == GlassSide.right) {
-          if (_isCapturing) {
-            await _finishDictation(side);
-          } else {
-            await _beginDictation(side);
-          }
-        } else {
-          await _beginDictation(side);
+        //
+        // Analysed in firmware 1.6.6, only the left temple sends it, and only
+        // when both temples are linked to the phone. A right hold records a
+        // QuickNote into the glasses' flash instead, with no 0x17 and no
+        // microphone stream; that recording is announced afterwards with
+        // 0x21 and fetched from there. A 0x17 that does come from the right
+        // starts nothing: it used to toggle a capture of its own.
+        if (side != GlassSide.left) {
+          debugPrint('[$side] Hold from the right temple, not acted on');
+          break;
         }
+        await _beginDictation(side);
         break;
 
       case 24:
-        // Subcmd 24 (0x18) = TouchPad pressed and released.
-        // Only the left temple is hold-to-record; the right one toggles on
-        // press, so its release carries no meaning.
+        // Subcmd 24 (0x18) = TouchPad pressed and released. A release from
+        // the right never ends a hold of ours: the right temple sends no
+        // hold (analysed in firmware 1.6.6).
         if (side != GlassSide.left) {
-          debugPrint(
-              '[$side] Right touchpad released, toggle handled on press');
+          debugPrint('[$side] Release from the right temple, not acted on');
           break;
         }
 
@@ -641,10 +653,14 @@ class BluetoothReciever {
   /// the announcement is a list, not a touchpad event, so acting on it
   /// cannot double-toggle the dictation flow.
   void handleQuickNoteCommand(GlassSide side, List<int> data) {
-    // Mid-capture the firmware is announcing the very speech the running
-    // dictation is already streaming; fetching it too would save it twice.
+    // A recording in flash and the live `F1` stream exclude each other
+    // (analysed in firmware 1.6.6), so this is never the speech a running
+    // dictation is streaming. The fetch only waits so that its transfer
+    // does not share the link with the capture; the list is asked for
+    // again when the capture ends.
     if (_isCapturing) {
       debugPrint('[$side] Voice note announced during capture, deferred');
+      _noteListDeferred = true;
       return;
     }
 
