@@ -47,25 +47,64 @@ class VoicePacket {
 /// taken when a packet is sent, not when its audio is captured: a missing
 /// number is a packet lost on the way to the phone, but audio the glasses
 /// dropped themselves leaves no gap in the numbers (see [Lc3StreamDecoder]).
+///
+/// The number also moves on at every send the glasses attempt, whether it
+/// reaches the phone or not (same analysis). After 127 lost packets or
+/// more, the next one that arrives is 128 or more ahead, which the nearest
+/// distance alone reads as behind: it, and everything after it for up to
+/// another 12.8 s, would be taken for late arrivals and thrown away. So the
+/// time a packet arrives counts too. Packets come ten a second and the link
+/// delivers them in order; after [stallAfter] with nothing at all, a number
+/// at or behind the newest is not a straggler but the counter having gone
+/// round, and it is placed ahead. A gap of 256 packets or more still looks
+/// 256 shorter than it was, which costs nothing: whatever its length, a
+/// gap that long is concealed with the same capped silence.
 class PacketSequence {
+  PacketSequence({
+    Duration Function()? clock,
+    this.stallAfter = const Duration(seconds: 1),
+  }) : _clock = clock ?? _monotonic;
+
+  static final Stopwatch _watch = Stopwatch()..start();
+  static Duration _monotonic() => _watch.elapsed;
+
+  final Duration Function() _clock;
+
+  /// How long without any packet before a number at or behind the newest is
+  /// read as the counter having wrapped rather than as a late packet.
+  final Duration stallAfter;
+
   int? _newest;
+  Duration? _lastArrival;
 
   /// Places a packet carrying [seq] (only its low byte counts).
   int place(int seq) {
+    final now = _clock();
+    final lastArrival = _lastArrival;
+    _lastArrival = now;
+
     final newest = _newest;
     final byte = seq & 0xFF;
     if (newest == null) {
       _newest = byte;
       return byte;
     }
-    final delta = ((byte - newest + 128) & 0xFF) - 128;
+    var delta = ((byte - newest + 128) & 0xFF) - 128;
+    if (delta <= 0 &&
+        lastArrival != null &&
+        now - lastArrival > stallAfter) {
+      delta += 256;
+    }
     final index = newest + delta;
     if (delta > 0) _newest = index;
     return index;
   }
 
   /// Forgets the stream: the next packet starts a new one.
-  void reset() => _newest = null;
+  void reset() {
+    _newest = null;
+    _lastArrival = null;
+  }
 }
 
 /// Decodes LC3 frames with one decoder kept for the whole stream.

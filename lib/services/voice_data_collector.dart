@@ -13,8 +13,11 @@ import 'package:g1_extended/utils/lc3_stream.dart';
 /// one, that packet then sorted after the 255 following it and was
 /// overwritten at the next wrap, and a lost 255 broke the order for good.
 class VoiceDataCollector {
+  VoiceDataCollector({PacketSequence? sequence})
+      : _sequence = sequence ?? PacketSequence();
+
   final Map<int, Uint8List> _chunks = {};
-  final PacketSequence _sequence = PacketSequence();
+  final PacketSequence _sequence;
   final m = Mutex();
 
   bool _isRecording = false;

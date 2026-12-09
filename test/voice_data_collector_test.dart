@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:g1_extended/services/voice_data_collector.dart';
+import 'package:g1_extended/utils/lc3_stream.dart';
 
 void main() {
   group('VoiceDataCollector', () {
@@ -20,6 +21,24 @@ void main() {
       final data = await collector.getAllDataAndReset();
       expect(data.length, 600);
       expect(data, [for (var n = 0; n < 600; n++) n & 0xFF]);
+    });
+
+    test('keeps every packet after 130 and after 300 lost ones', () async {
+      for (final lost in [130, 300]) {
+        var now = Duration.zero;
+        final collector =
+            VoiceDataCollector(sequence: PacketSequence(clock: () => now))
+              ..isRecording = true;
+        final sent = <int>[];
+        for (var n = 0; n < 50 + lost + 300; n++) {
+          now += const Duration(milliseconds: 100);
+          if (n >= 50 && n < 50 + lost) continue;
+          sent.add(n & 0xFF);
+          await collector.addChunk(n & 0xFF, [n & 0xFF]);
+        }
+        expect(await collector.getAllDataAndReset(), sent,
+            reason: '$lost lost');
+      }
     });
 
     test('puts a late packet back in its place', () async {
