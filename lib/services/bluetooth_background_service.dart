@@ -211,6 +211,25 @@ class BluetoothBackgroundService {
     }
   }
 
+  /// Stops the service and waits, up to [within], until it is gone.
+  ///
+  /// Its isolate holds a link of its own to the glasses, with its own
+  /// reconnect loop; the stop handler lets go of both before the service
+  /// ends. Returns true once the service no longer runs.
+  static Future<bool> stopAndWait({
+    Duration within = const Duration(seconds: 4),
+  }) async {
+    if (!await isRunning()) return true;
+    await stop();
+    final deadline = DateTime.now().add(within);
+    while (DateTime.now().isBefore(deadline)) {
+      if (!await isRunning()) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    debugPrint('BluetoothBackgroundService: still running after $within');
+    return false;
+  }
+
   /// Check if the service is running
   static Future<bool> isRunning() async {
     try {
@@ -337,10 +356,12 @@ class BluetoothBackgroundService {
     });
 
     // Listen for service stop
-    service.on('stop').listen((event) {
+    service.on('stop').listen((event) async {
       debugPrint('BluetoothBackgroundService: Received stop command');
-      _stopService();
-      service.stopSelf();
+      await handleStop(
+        release: () async => _bluetoothManager?.releaseGlasses(),
+        stopSelf: service.stopSelf,
+      );
     });
 
     // Update notification every 60 seconds to show connection status
@@ -532,6 +553,29 @@ class BluetoothBackgroundService {
       debugPrint(
           'BluetoothBackgroundService: Error in _updateNotification: $e');
     }
+  }
+
+  /// Ends the service: timers first, then this isolate's own links to the
+  /// glasses, then the service itself.
+  ///
+  /// The links used to be left to the engine's teardown. Until then the
+  /// temples' reconnect loops kept running here, two seconds after a drop,
+  /// with this isolate's copy of the saved addresses: glasses just unpaired
+  /// from the interface could be reconnected from here. Letting go is given
+  /// [within]; the service stops after that whatever happened.
+  @visibleForTesting
+  static Future<void> handleStop({
+    required Future<void> Function() release,
+    required void Function() stopSelf,
+    Duration within = const Duration(seconds: 2),
+  }) async {
+    _stopService();
+    try {
+      await release().timeout(within);
+    } catch (e) {
+      debugPrint('BluetoothBackgroundService: could not release glasses: $e');
+    }
+    stopSelf();
   }
 
   static void _stopService() {

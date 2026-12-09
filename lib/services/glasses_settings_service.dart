@@ -376,6 +376,11 @@ class GlassesSettingsService {
   /// app also forgets their addresses and everything read from them, so the
   /// next pair starts clean from a scan.
   Future<void> unpair() async {
+    // The background service holds a link of its own, and its own reconnect
+    // loop: left running, it would see the temples drop after `47` and
+    // reconnect them two seconds later, unpaired or not. It lets go first.
+    await _bluetooth.stopBackgroundServiceAndWait();
+
     // Each temple that is there, even if its partner is not.
     // 47 is refused everywhere else (CommandGuard): this, reached only
     // from the confirmation dialog of the Device information screen, is

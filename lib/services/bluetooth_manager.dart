@@ -1596,6 +1596,23 @@ class BluetoothManager {
   Future<void> setMicrophone(bool open) =>
       open ? microphone.open() : microphone.close();
 
+  /// Drops this isolate's links to the glasses and stops their reconnect
+  /// loops, leaving the background service alone: what the service's own
+  /// isolate does when it is told to stop.
+  Future<void> releaseGlasses() => _connectionFlows
+      .exclusive(() => _disconnectFromGlassesNow(stopService: false));
+
+  /// Stops the background service and waits until it has let go of its own
+  /// links to the glasses. Returns false if it was still running at the end.
+  Future<bool> stopBackgroundServiceAndWait() async {
+    try {
+      return await BluetoothBackgroundService.stopAndWait();
+    } catch (e) {
+      debugPrint('BluetoothManager: Failed to stop background service: $e');
+      return false;
+    }
+  }
+
   Future<void> disconnectFromGlasses() {
     // Behind the gate: disconnecting in the middle of another flow's setup
     // is exactly the "device is disconnected" mid-discoverServices crash.
@@ -1604,7 +1621,7 @@ class BluetoothManager {
     return _connectionFlows.exclusive(_disconnectFromGlassesNow);
   }
 
-  Future<void> _disconnectFromGlassesNow() async {
+  Future<void> _disconnectFromGlassesNow({bool stopService = true}) async {
     debugPrint('Disconnecting from glasses');
 
     try {
@@ -1625,7 +1642,7 @@ class BluetoothManager {
 
     _notifyConnectionStatusChanged();
     // Stop background service on explicit user-initiated disconnect
-    _stopBackgroundService();
+    if (stopService) _stopBackgroundService();
   }
 
   /// Whether the user wants content pushed to the glasses display at all.
