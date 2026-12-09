@@ -1,11 +1,21 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The four touchpad gestures this app can answer.
+import 'package:g1_extended/models/media_session.dart';
+
+/// The touchpad gestures this app can answer.
 enum TempleGesture {
   leftTap('gesture_left_tap'),
   leftHold('gesture_left_hold'),
   rightTap('gesture_right_tap'),
-  rightHold('gesture_right_hold');
+  rightHold('gesture_right_hold'),
+
+  /// A double tap the glasses hand to the phone (F5 20) instead of acting on
+  /// it: they send it when a double-tap shortcut is set on them, and the
+  /// official app answers it by starting translate, the teleprompter or
+  /// transcribe. This app never answered it, so giving it a meaning here
+  /// takes nothing away from the firmware. Unlike the plain double tap
+  /// (F5 00), which the firmware spends on leaving the current screen.
+  doubleTapShortcut('gesture_double_tap_shortcut');
 
   const TempleGesture(this.storageKey);
   final String storageKey;
@@ -37,7 +47,20 @@ enum GestureAction {
   toggleSilent('silent'),
 
   /// Start or stop the speedometer.
-  toggleSpeedometer('speedometer');
+  toggleSpeedometer('speedometer'),
+
+  /// Show what is playing, without touching the player.
+  mediaShow('media_show'),
+
+  /// Play or pause the phone's player, and show it.
+  mediaPlayPause('media_play_pause'),
+
+  /// Skip to the next track.
+  mediaNext('media_next'),
+
+  /// Back to the previous track — or to the start of this one, as players
+  /// do a few seconds in.
+  mediaPrevious('media_previous');
 
   const GestureAction(this.wire);
 
@@ -51,6 +74,16 @@ enum GestureAction {
     }
     return fallback;
   }
+
+  /// What this action asks of the player, or null when it is not a media
+  /// action.
+  MediaCommand? get mediaCommand => switch (this) {
+        mediaShow => MediaCommand.show,
+        mediaPlayPause => MediaCommand.playPause,
+        mediaNext => MediaCommand.next,
+        mediaPrevious => MediaCommand.previous,
+        _ => null,
+      };
 }
 
 /// Which actions make sense on which gesture.
@@ -84,6 +117,16 @@ abstract final class TempleGestureRules {
       GestureAction.dictate,
       GestureAction.dictateNote,
     ],
+    // Media actions live here and nowhere else among the gestures: the taps
+    // and holds above all mean something to the firmware, and a skip on the
+    // tap that also turns the dashboard page is the released bug again.
+    TempleGesture.doubleTapShortcut: [
+      GestureAction.firmware,
+      GestureAction.mediaPlayPause,
+      GestureAction.mediaShow,
+      GestureAction.mediaNext,
+      GestureAction.mediaPrevious,
+    ],
   };
 
   /// What each gesture does out of the box — the behaviour the app has
@@ -93,6 +136,7 @@ abstract final class TempleGestureRules {
     TempleGesture.leftHold: GestureAction.dictate,
     TempleGesture.rightTap: GestureAction.firmware,
     TempleGesture.rightHold: GestureAction.dictateNote,
+    TempleGesture.doubleTapShortcut: GestureAction.firmware,
   };
 
   /// What the glasses themselves do with the gesture, for the settings
@@ -104,6 +148,10 @@ abstract final class TempleGestureRules {
     TempleGesture.leftHold: 'Starts Even AI.',
     TempleGesture.rightTap: 'On the dashboard, turns the page.',
     TempleGesture.rightHold: 'Starts the glasses\' own quick note recorder.',
+    TempleGesture.doubleTapShortcut:
+        'Sent only when a double-tap shortcut is set on the glasses; they '
+        'leave it to the phone. A plain double tap still closes the current '
+        'screen.',
   };
 }
 
