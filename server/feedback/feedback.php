@@ -33,10 +33,16 @@
  * to the device or the person. It is disposable work, there to make sending
  * in bulk cost something. A spent challenge is remembered until it expires.
  *
- * The app is public, so there is no secret to check: abuse is held off by a
- * per-IP limit, a daily cap, a honeypot field, a size limit, and answers that
- * never say more than {"ok":true|false}. The IP is never stored with the
- * message: only a salted hash of it, in the rate-limit folder, for one hour.
+ * The app is public, so there is no secret to check: abuse is held off by
+ * per-IP and per-network limits, a honeypot field, a size limit, and answers
+ * that never say more than {"ok":true|false}. There is no cap for everyone
+ * together: a handful of addresses must not be able to close the form for
+ * all. The IP is never stored with the message: only a salted hash of it
+ * (and of its /24, or /48 in IPv6), in the rate-limit folder, for a day.
+ *
+ * Mail: one per message for the first G1FB_DAY_MAIL of the day; past that,
+ * the messages are only stored, and the daily job sends one summary of them
+ * the next morning (counts only, nothing a sender wrote).
  *
  * Mail goes through the SMTP account already used by project.simonlabbe.fr
  * (group.rayor.fr): the local sendmail daemon is not running on this server.
@@ -49,11 +55,14 @@ const G1FB_MAX_BODY     = 8192;  // bytes
 const G1FB_MAX_MESSAGE  = 2000;  // characters
 const G1FB_PER_IP       = 5;     // posts per IP (or IPv6 /64)...
 const G1FB_WINDOW       = 3600;  // ...per hour
+const G1FB_DAY          = 86400;
+const G1FB_PER_IP_DAY   = 10;    // messages stored per IP (or IPv6 /64) per 24 h
+const G1FB_PER_NET_DAY  = 30;    // messages stored per IPv4 /24 (or IPv6 /48) per 24 h
+const G1FB_MIN_FREE     = 1 << 30;  // below 1 GiB free on the disk, store nothing (503)
 const G1FB_CHALLENGES   = 30;    // challenges per IP per hour
 const G1FB_POW_TTL      = 300;   // seconds a challenge stays valid
 const G1FB_POW_BITS     = 17;    // default difficulty, ~1 s on a mid-range phone
-const G1FB_DAY_STORE    = 300;   // messages stored per day, everyone together
-const G1FB_DAY_MAIL     = 40;    // mails per day; past it, stored without a mail
+const G1FB_DAY_MAIL     = 10;    // mails per day; past it, stored, then one summary
 const G1FB_KEEP_MONTHS  = 12;    // a message is deleted at most this many months after it came
 const G1FB_TYPES        = ['feature' => 'Feature request', 'opinion' => 'Opinion', 'bug' => 'Bug'];
 const G1FB_TECH_KEYS    = ['app', 'android', 'firmware'];
@@ -87,11 +96,17 @@ function g1fb_log(string $file, string $line): void
     @file_put_contents(G1FB_DIR . '/' . $file, '[' . date('c') . "] $line\n", FILE_APPEND | LOCK_EX);
 }
 
-/** One bucket per IPv4 address, one per IPv6 /64 (what one customer gets). */
-function g1fb_bucket(string $ip): string
+/**
+ * One bucket per IPv4 address, one per IPv6 /64 (what one customer gets).
+ * With $network: one per IPv4 /24, one per IPv6 /48.
+ */
+function g1fb_bucket(string $ip, bool $network = false): string
 {
     $packed = @inet_pton($ip);
-    if ($packed !== false && strlen($packed) === 16) $packed = substr($packed, 0, 8);
+    if ($packed !== false) {
+        $v6 = strlen($packed) === 16;
+        $packed = substr($packed, 0, $network ? ($v6 ? 6 : 3) : ($v6 ? 8 : 4));
+    }
     $salt = (string) (g1fb_config()['ip_salt'] ?? 'g1fb');
     return hash('sha256', $salt . '|' . ($packed === false ? $ip : $packed));
 }
@@ -116,22 +131,23 @@ function g1fb_locked(string $path, callable $update)
     }
 }
 
-/** True when this IP may make another request; records the attempt. */
-function g1fb_rate_ok(string $ip, string $scope = 'post', int $limit = G1FB_PER_IP): bool
+/**
+ * True when this IP (or its network, $network) may make another request in
+ * the sliding $window; records the attempt only then.
+ */
+function g1fb_rate_ok(string $ip, string $scope = 'post', int $limit = G1FB_PER_IP,
+    int $window = G1FB_WINDOW, bool $network = false): bool
 {
     $dir = G1FB_DIR . '/rate';
     if (!is_dir($dir)) @mkdir($dir, 0750, true);
     $now = time();
 
-    // Housekeeping now and then: a bucket untouched for an hour is empty.
-    if (random_int(1, 20) === 1) {
-        foreach (glob($dir . '/*.json') ?: [] as $f) {
-            if ($now - (int) @filemtime($f) > G1FB_WINDOW) @unlink($f);
-        }
-    }
+    // Housekeeping now and then: a bucket untouched for a day is empty.
+    if (random_int(1, 20) === 1) g1fb_sweep($dir, G1FB_DAY);
 
-    $ok = g1fb_locked($dir . '/' . $scope . '-' . g1fb_bucket($ip) . '.json', static function (array $hits) use ($now, $limit) {
-        $hits = array_values(array_filter($hits, static fn ($t) => is_int($t) && $now - $t < G1FB_WINDOW));
+    $file = $dir . '/' . $scope . '-' . g1fb_bucket($ip, $network) . '.json';
+    $ok = g1fb_locked($file, static function (array $hits) use ($now, $limit, $window) {
+        $hits = array_values(array_filter($hits, static fn ($t) => is_int($t) && $now - $t < $window));
         if (count($hits) >= $limit) return [$hits, false];
         $hits[] = $now;
         return [$hits, true];
@@ -145,11 +161,7 @@ function g1fb_count(string $name): int
     $dir = G1FB_DIR . '/count';
     if (!is_dir($dir)) @mkdir($dir, 0750, true);
     $day = date('Y-m-d');
-    if (random_int(1, 20) === 1) {
-        foreach (glob($dir . '/*.json') ?: [] as $f) {
-            if (time() - (int) @filemtime($f) > 3 * 86400) @unlink($f);
-        }
-    }
+    if (random_int(1, 20) === 1) g1fb_sweep($dir, 3 * G1FB_DAY);
     $n = g1fb_locked("$dir/$name-$day.json", static function (array $c) {
         $n = (int) ($c['n'] ?? 0) + 1;
         return [['n' => $n], $n];
@@ -421,6 +433,38 @@ function g1fb_mail(array $cfg, string $subject, string $text, ?string $replyTo):
     }
 }
 
+/**
+ * One mail for the messages of $day that were stored but not mailed, once.
+ * Counts and types only: nothing a sender wrote goes into it.
+ */
+function g1fb_summary(string $day): void
+{
+    $c = json_decode((string) @file_get_contents(G1FB_DIR . "/count/mailed-$day.json"), true);
+    $over = (int) ($c['n'] ?? 0) - G1FB_DAY_MAIL;
+    if ($over <= 0) return;
+    $mark = @fopen(G1FB_DIR . "/count/summary-$day.json", 'x');
+    if ($mark === false) return;   // already sent
+    fwrite($mark, '{"n":' . $over . '}');
+    fclose($mark);
+
+    $types = array_fill_keys(array_keys(G1FB_TYPES), 0);
+    $total = 0;
+    $file = G1FB_DIR . '/feedback-' . substr($day, 0, 7) . '.jsonl';
+    foreach (@file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        $e = json_decode($line, true);
+        if (!is_array($e) || !str_starts_with((string) ($e['received'] ?? ''), $day)) continue;
+        $total++;
+        if (isset($types[$e['type'] ?? ''])) $types[$e['type']]++;
+    }
+    $split = implode(', ', array_map(fn ($t, $n) => "$n " . strtolower(G1FB_TYPES[$t]), array_keys($types), $types));
+
+    $text = "On $day, $total message(s) were stored ($split).\n"
+        . 'The first ' . G1FB_DAY_MAIL . " were mailed one by one; $over more were only stored.\n\n"
+        . "Read them on the server:\n  sudo -u www php " . G1FB_DIR . "/read.php $total\n";
+    $err = g1fb_mail(g1fb_config(), "[G1 feedback] Daily summary $day: $over more message(s)", $text, null);
+    if ($err !== '') g1fb_log('mail.log', "summary for $day failed: $err");
+}
+
 function g1fb_notify(array $e): void
 {
     $label = G1FB_TYPES[$e['type']];
@@ -455,7 +499,8 @@ function g1fb_notify(array $e): void
 
 /**
  * Run once a day by cron, as www: the retention purge must not wait for the
- * next message, and the short-lived folders are swept even when idle.
+ * next message, the short-lived folders are swept even when idle, and the
+ * messages that went past the daily mail cap get their summary.
  */
 function g1fb_daily(): int
 {
@@ -465,9 +510,11 @@ function g1fb_daily(): int
     }
     if (!is_dir(G1FB_DIR) || !is_writable(G1FB_DIR)) return 1;
     g1fb_purge();
-    g1fb_sweep(G1FB_DIR . '/rate', 86400);
-    g1fb_sweep(G1FB_DIR . '/count', 3 * 86400);
-    g1fb_sweep(G1FB_DIR . '/ids', 30 * 86400);
+    // Yesterday's summary, and the day before in case a run was missed.
+    for ($back = 2; $back >= 1; $back--) g1fb_summary(date('Y-m-d', strtotime("-$back day")));
+    g1fb_sweep(G1FB_DIR . '/rate', G1FB_DAY);
+    g1fb_sweep(G1FB_DIR . '/count', 3 * G1FB_DAY);
+    g1fb_sweep(G1FB_DIR . '/ids', 30 * G1FB_DAY);
     g1fb_sweep(G1FB_DIR . '/pow', 0);   // mtime = expiry: past it, spent for good
     return 0;
 }
@@ -540,11 +587,18 @@ $entry = g1fb_validate($in);
 if ($entry === null) g1fb_reply(400);
 
 if (!is_dir(G1FB_DIR) || !is_writable(G1FB_DIR)) g1fb_reply(503);
+// Never fill the server's disk: whatever the cause, stop storing in time.
+$free = @disk_free_space(G1FB_DIR);
+if ($free !== false && $free < G1FB_MIN_FREE) g1fb_reply(503);
 
 // A retry of something already stored: same answer, nothing done twice.
 if (!g1fb_first_time($entry['id'])) g1fb_reply(200);
 
-if (g1fb_count('stored') > G1FB_DAY_STORE) {
+// Daily limits on what is really stored, the address first: one that is
+// over its own limit must not use up its neighbours' share as well.
+// 429 is not final for the app: it keeps the message and tries later.
+if (!g1fb_rate_ok($ip, 'day', G1FB_PER_IP_DAY, G1FB_DAY)
+    || !g1fb_rate_ok($ip, 'net', G1FB_PER_NET_DAY, G1FB_DAY, true)) {
     @unlink(G1FB_DIR . '/ids/' . $entry['id']);   // let a later retry through
     g1fb_reply(429);
 }
@@ -558,4 +612,5 @@ ignore_user_abort(true);
 g1fb_reply(200, false);
 if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
 
+// Past the cap, the daily job sends one summary instead.
 if (g1fb_count('mailed') <= G1FB_DAY_MAIL) g1fb_notify($entry);
