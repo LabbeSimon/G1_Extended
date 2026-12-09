@@ -10,7 +10,6 @@ import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:android_package_manager/android_package_manager.dart';
 import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/bmp.dart';
-import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/command_guard.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/crc.dart';
