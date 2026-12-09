@@ -106,6 +106,68 @@ void main() {
     test('anything else is the plain arrow', () {
       expect(icon('Rue de Rivoli'), NavigationIcon.unknown);
     });
+
+    test('a roundabout keeps its direction', () {
+      expect(icon('Au rond-point, continuez tout droit'),
+          NavigationIcon.roundaboutStraight);
+      expect(icon('Au rond-point, tournez à gauche'), NavigationIcon.roundaboutLeft);
+      expect(icon('At the roundabout, turn right onto A4'),
+          NavigationIcon.roundaboutRight);
+      expect(icon('Au rond-point, faites demi-tour'), NavigationIcon.roundaboutUTurn);
+      expect(icon('At the roundabout, make a U-turn', left: true),
+          NavigationIcon.roundaboutUTurn + 1);
+      expect(icon('Quittez le rond-point'), NavigationIcon.roundaboutExit);
+      expect(icon('Au giratoire, prenez la 3e sortie'),
+          NavigationIcon.roundaboutCounterclockwise);
+    });
+
+    test('exits and ramps lean the way they leave', () {
+      expect(icon('Prenez la sortie à gauche vers Lyon'), NavigationIcon.slightLeft);
+      expect(icon('Take the exit on the left toward A1'), NavigationIcon.slightLeft);
+      expect(icon('Take exit 12 toward Paris'), NavigationIcon.slightRight);
+      expect(icon('Take the ramp to I-95 N'), NavigationIcon.slightRight);
+    });
+
+    test('forks and merges', () {
+      expect(icon("Restez à gauche à l'embranchement"), NavigationIcon.forkLeft);
+      expect(icon('À la bifurcation, prenez à droite'), NavigationIcon.forkRight);
+      expect(icon('Merge onto A6'), NavigationIcon.merge);
+      expect(icon('Rejoignez la A6 sur la droite'), NavigationIcon.mergeRight);
+    });
+
+    test('setting off is straight ahead', () {
+      expect(icon('Head toward Castlemore Ave'), NavigationIcon.straight);
+      expect(icon('Head north on Main St'), NavigationIcon.straight);
+      expect(icon('Dirigez-vous vers le nord sur Rue X'), NavigationIcon.straight);
+      expect(icon('Continuez sur la D3'), NavigationIcon.straight);
+    });
+
+    test('a road name that contains a side is not a turn', () {
+      expect(icon('Continue onto Bright Street'), NavigationIcon.straight);
+      expect(icon('Wrightwood Avenue'), NavigationIcon.unknown);
+      expect(icon('Turn left onto Wright Street'), NavigationIcon.left);
+    });
+
+    test('sharp and slight, in both languages', () {
+      expect(icon('Turn sharp left'), NavigationIcon.sharpLeft);
+      expect(icon('Bear right onto B1'), NavigationIcon.slightRight);
+      expect(icon('Tournez légèrement à droite'), NavigationIcon.slightRight);
+      expect(icon('Tournez fortement à gauche'), NavigationIcon.sharpLeft);
+    });
+
+    test('every arrow sent is one of the 35', () {
+      for (final text in [
+        'Au rond-point, tournez fortement à gauche',
+        'At the roundabout, make a U-turn',
+        'Quittez le rond-point',
+        'Keep left',
+        'Merge left',
+      ]) {
+        for (final left in [false, true]) {
+          expect(icon(text, left: left), inInclusiveRange(1, 35), reason: text);
+        }
+      }
+    });
   });
 
   group('Reading a notification', () {
@@ -113,8 +175,81 @@ void main() {
       final route = NavigationRoute.parse('200 m', 'Tournez à droite vers Rue de la Paix')!;
       expect(route.icon, NavigationIcon.right);
       expect(route.distance, '200 m');
-      expect(route.road, 'Tournez à droite vers Rue de la Paix');
+      expect(route.road, 'Rue de la Paix');
       expect(route.arrived, isFalse);
+      expect(route.isGuidance, isTrue);
+    });
+
+    test('the classic card: distance as title, road as text', () {
+      final route = NavigationRoute.parse('300 m', 'Rue de la République')!;
+      expect(route.icon, NavigationIcon.unknown);
+      expect(route.distance, '300 m');
+      expect(route.road, 'Rue de la République');
+      expect(route.isGuidance, isTrue);
+    });
+
+    test('the whole manoeuvre as title, nothing else', () {
+      final route = NavigationRoute.parse('Head toward Castlemore Ave', null)!;
+      expect(route.icon, NavigationIcon.straight);
+      expect(route.road, 'Castlemore Ave');
+      expect(route.distance, isEmpty);
+    });
+
+    test('a distance in front of the manoeuvre', () {
+      final route = NavigationRoute.parse(
+          'Dans 300 m, tournez à gauche sur Avenue Foch', '')!;
+      expect(route.icon, NavigationIcon.left);
+      expect(route.distance, '300 m');
+      expect(route.road, 'Avenue Foch');
+    });
+
+    test('distance and road in one field', () {
+      final route = NavigationRoute.parse('0 yd - High St', null)!;
+      expect(route.distance, '0 yd');
+      expect(route.road, 'High St');
+    });
+
+    test('the trip summary gives the time and distance left', () {
+      final route = NavigationRoute.parse(
+          '70 m', 'Rue Victor Hugo', )!;
+      expect(route.remainingTime, isEmpty);
+
+      final summary = NavigationRoute.parse(
+          'Turn right onto Main St', '10 min · 3.2 km · 12:36 AM ETA')!;
+      expect(summary.icon, NavigationIcon.right);
+      expect(summary.road, 'Main St');
+      expect(summary.distance, isEmpty, reason: 'the 3.2 km is the trip, not the turn');
+      expect(summary.remainingTime, '10 min');
+      expect(summary.remainingDistance, '3.2 km');
+    });
+
+    test('an arrival time alone stands in for the time left', () {
+      expect(
+          NavigationRoute.parse('Tournez à droite', 'Arrivée prévue à 14:32')!
+              .remainingTime,
+          '14:32');
+      expect(NavigationRoute.parse('Head north', 'Arrive 8:39 p.m.')!.remainingTime,
+          '8:39 p.m.');
+      final french = NavigationRoute.parse('1,2 km', '1 h 05 · 84 km · 14h32')!;
+      expect(french.remainingTime, '1 h 05');
+      expect(french.remainingDistance, '84 km');
+      expect(french.distance, '1,2 km');
+    });
+
+    test('another ongoing notification is not guidance', () {
+      expect(
+          NavigationRoute.parse('Partage de position', 'Marie voit votre position')!
+              .isGuidance,
+          isFalse);
+      expect(NavigationRoute.parse('Google Maps', 'Recherche du GPS…')!.isGuidance,
+          isFalse);
+    });
+
+    test('equal readings are equal', () {
+      expect(NavigationRoute.parse('200 m', 'Rue X'),
+          NavigationRoute.parse('200 m', 'Rue X'));
+      expect(NavigationRoute.parse('200 m', 'Rue X'),
+          isNot(NavigationRoute.parse('150 m', 'Rue X')));
     });
 
     test('a decimal distance with a comma', () {

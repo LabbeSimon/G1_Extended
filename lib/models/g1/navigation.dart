@@ -117,10 +117,13 @@ abstract final class NavigationProtocol {
   }
 }
 
-/// The glasses' built-in turn arrows, by the index the official app sends.
+/// The glasses' built-in turn arrows, by the index the official app sends
+/// (docs/protocol/notes-notifications-dashboard-navigation.md, section 7.8).
 ///
 /// The official app maps each Mapbox turn icon to one of these; this app
 /// reads the navigation app's wording instead, in French or English.
+/// Roundabout arrows come in pairs: the even index turns counterclockwise,
+/// as in right-hand traffic, the odd one clockwise.
 abstract final class NavigationIcon {
   static const int unknown = 1;
   static const int straight = 2;
@@ -133,65 +136,122 @@ abstract final class NavigationIcon {
   static const int uTurnCounterclockwise = 9;
   static const int uTurnClockwise = 10;
   static const int merge = 11;
+  static const int roundaboutSharpRight = 12;
+  static const int roundaboutRight = 14;
+  static const int roundaboutSlightRight = 16;
+  static const int roundaboutStraight = 18;
+  static const int roundaboutSlightLeft = 20;
+  static const int roundaboutLeft = 22;
+  static const int roundaboutSharpLeft = 24;
+  static const int roundaboutUTurn = 26;
   static const int roundaboutCounterclockwise = 28;
   static const int roundaboutClockwise = 29;
+  static const int roundaboutExit = 30;
   static const int mergeRight = 32;
   static const int mergeLeft = 33;
   static const int forkRight = 34;
   static const int forkLeft = 35;
 
   /// The arrow for an instruction. [leftHandTraffic] turns roundabouts and
-  /// U-turns the other way round. Most specific wording first: "slightly
-  /// right" must not read as "right", nor a roundabout exit as an exit.
+  /// U-turns the other way round.
+  ///
+  /// The kind of junction is read first, then the direction: "at the
+  /// roundabout, make a U-turn" is a roundabout arrow, not a U-turn, and a
+  /// motorway exit on the left must not point right.
   static int forInstruction(String instruction, {bool leftHandTraffic = false}) {
-    final text = plain(instruction);
+    final text = ' ${plain(instruction)} ';
     bool says(List<String> words) => words.any(text.contains);
+    final turn = _turn(text);
+    final side = _side(text);
 
-    if (says(['demi-tour', 'demi tour', 'u-turn', 'u turn'])) {
-      return leftHandTraffic ? uTurnClockwise : uTurnCounterclockwise;
-    }
     if (says(['rond-point', 'rond point', 'giratoire', 'roundabout',
         'traffic circle', 'rotary'])) {
-      return leftHandTraffic ? roundaboutClockwise : roundaboutCounterclockwise;
+      final leaving = says(['quittez le', 'sortez du', 'exit the roundabout',
+          'exit the traffic circle', 'leave the roundabout']);
+      final ccw = leaving
+          ? roundaboutExit
+          : switch (turn) {
+              _Turn.straight => roundaboutStraight,
+              _Turn.slightRight => roundaboutSlightRight,
+              _Turn.right => roundaboutRight,
+              _Turn.sharpRight => roundaboutSharpRight,
+              _Turn.slightLeft => roundaboutSlightLeft,
+              _Turn.left => roundaboutLeft,
+              _Turn.sharpLeft => roundaboutSharpLeft,
+              _Turn.uTurn => roundaboutUTurn,
+              _Turn.none => roundaboutCounterclockwise,
+            };
+      return leftHandTraffic ? ccw + 1 : ccw;
     }
-    if (says(['legerement a droite', 'slight right', 'slightly right',
-        'bear right'])) {
-      return slightRight;
+    if (turn == _Turn.uTurn) {
+      return leftHandTraffic ? uTurnClockwise : uTurnCounterclockwise;
     }
-    if (says(['legerement a gauche', 'slight left', 'slightly left',
-        'bear left'])) {
-      return slightLeft;
-    }
-    if (says(['fortement a droite', 'sharp right'])) return sharpRight;
-    if (says(['fortement a gauche', 'sharp left'])) return sharpLeft;
-    if (says(['restez a droite', 'serrez a droite', 'gardez la droite',
-        'tenez la droite', 'keep right'])) {
-      return forkRight;
-    }
-    if (says(['restez a gauche', 'serrez a gauche', 'gardez la gauche',
-        'tenez la gauche', 'keep left'])) {
-      return forkLeft;
+    if (side != null &&
+        says(['embranchement', 'bifurcation', 'fourche', ' fork',
+          'restez a', 'serrez a', 'gardez la', 'tenez la', 'keep '])) {
+      return side == _Side.right ? forkRight : forkLeft;
     }
     if (says(['inserez', 'rejoignez', 'merge'])) {
-      if (says(['droite', 'right'])) return mergeRight;
-      if (says(['gauche', 'left'])) return mergeLeft;
-      return merge;
+      return switch (side) {
+        _Side.right => mergeRight,
+        _Side.left => mergeLeft,
+        null => merge,
+      };
     }
-    if (says(['sortie', 'bretelle', 'take the exit', 'take exit', 'ramp'])) {
-      return slightRight;
+    if (says(['sortie', 'bretelle', ' exit', ' ramp'])) {
+      return side == _Side.left ? slightLeft : slightRight;
     }
-    if (says(['a droite', 'right'])) return right;
-    if (says(['a gauche', 'left'])) return left;
-    if (says(['tout droit', 'continuez', 'continue', 'straight', 'head '])) {
-      return straight;
-    }
-    return unknown;
+    return switch (turn) {
+      _Turn.straight => straight,
+      _Turn.slightRight => slightRight,
+      _Turn.right => right,
+      _Turn.sharpRight => sharpRight,
+      _Turn.slightLeft => slightLeft,
+      _Turn.left => left,
+      _Turn.sharpLeft => sharpLeft,
+      _Turn.uTurn => uTurnCounterclockwise,
+      _Turn.none => unknown,
+    };
   }
 
-  /// Lower case, French accents removed, so wording matches either way.
+  // Whole words only: "Bright Street" says nothing about turning right.
+  static final RegExp _right =
+      RegExp(r'(?:\ba |\bsur (?:la|votre) )droite\b|\bright\b');
+  static final RegExp _left =
+      RegExp(r'(?:\ba |\bsur (?:la|votre) )gauche\b|\bleft\b');
+
+  /// Which way the text points, by whichever side it names first.
+  static _Side? _side(String text) {
+    final r = _right.firstMatch(text)?.start;
+    final l = _left.firstMatch(text)?.start;
+    if (r == null) return l == null ? null : _Side.left;
+    if (l == null) return _Side.right;
+    return r < l ? _Side.right : _Side.left;
+  }
+
+  static _Turn _turn(String text) {
+    bool says(List<String> words) => words.any(text.contains);
+    final side = _side(text);
+    if (says(['demi-tour', 'demi tour', 'u-turn', 'u turn'])) return _Turn.uTurn;
+    if (side != null && says(['fortement', 'sharp'])) {
+      return side == _Side.right ? _Turn.sharpRight : _Turn.sharpLeft;
+    }
+    if (side != null && says(['legerement', 'slight', 'bear '])) {
+      return side == _Side.right ? _Turn.slightRight : _Turn.slightLeft;
+    }
+    if (side != null) return side == _Side.right ? _Turn.right : _Turn.left;
+    if (says(['tout droit', 'continuez', 'continue', 'straight',
+        'dirigez-vous', 'prenez la direction', ' head ', ' depart'])) {
+      return _Turn.straight;
+    }
+    return _Turn.none;
+  }
+
+  /// Lower case, French accents and curly apostrophes removed, so wording
+  /// matches either way.
   static String plain(String text) {
-    const from = 'àâäáéèêëíìîïóòôöúùûüçœ';
-    const to = 'aaaaeeeeiiiioooouuuuco';
+    const from = 'àâäáéèêëíìîïóòôöúùûüçœ’';
+    const to = "aaaaeeeeiiiioooouuuuco'";
     final buffer = StringBuffer();
     for (final char in text.toLowerCase().split('')) {
       final i = from.indexOf(char);
@@ -201,12 +261,28 @@ abstract final class NavigationIcon {
   }
 }
 
+enum _Side { right, left }
+
+enum _Turn {
+  straight,
+  slightRight,
+  right,
+  sharpRight,
+  slightLeft,
+  left,
+  sharpLeft,
+  uTurn,
+  none,
+}
+
 /// One turn instruction, read from a navigation app's notification.
 class NavigationRoute {
   const NavigationRoute({
     required this.icon,
     this.distance = '',
     this.road = '',
+    this.remainingTime = '',
+    this.remainingDistance = '',
     this.arrived = false,
   });
 
@@ -218,47 +294,173 @@ class NavigationRoute {
   /// The road, or failing that the instruction itself.
   final String road;
 
+  /// Time left, or failing that the arrival time: "18 min", "14:32".
+  final String remainingTime;
+
+  /// Distance left to the destination: "5,2 km".
+  final String remainingDistance;
+
   /// The navigation app says the trip is over.
   final bool arrived;
 
+  /// Whether this reads as guidance at all. A navigation app keeps other
+  /// ongoing notifications — location sharing, a GPS search — which carry
+  /// neither a distance nor a manoeuvre and must not open the screen.
+  bool get isGuidance =>
+      distance.isNotEmpty || icon != NavigationIcon.unknown || arrived;
+
+  static final RegExp _distance = RegExp(
+    r'(\d+(?:[.,]\d+)?)\s?(km|m|mi|ft|yd)\b',
+    caseSensitive: false,
+  );
+
+  /// A distance and whatever joins it to the rest: "Dans 300 m, ",
+  /// "In 0.2 mi ", "0 yd - ".
+  static final RegExp _distancePrefix = RegExp(
+    r'^(?:dans|in)?\s*\d+(?:[.,]\d+)?\s?(?:km|m|mi|ft|yd)\b\s*[-–·,:]?\s*',
+    caseSensitive: false,
+  );
+
+  /// Where a manoeuvre ends and the road it leads to begins.
+  static final RegExp _towards = RegExp(
+    r"\s(?:onto|towards?|to stay on|on(?! the (?:left|right))|"
+    r"sur(?! (?:la|votre) (?:droite|gauche))|vers|dans|"
+    r"en direction d(?:e|u|es|')|pour (?:prendre|rester sur|rejoindre))\s*",
+    caseSensitive: false,
+  );
+
+  static final RegExp _clock =
+      RegExp(r'\b\d{1,2}[:h]\d{2}(?:\s?[ap]\.?\s?m\b\.?)?', caseSensitive: false);
+  static final RegExp _duration = RegExp(
+    r'\b\d+\s?h(?:\s?\d+(?:\s?min)?)?\b|\b\d+\s?min\b',
+    caseSensitive: false,
+  );
+
   /// Reads the notification's two fields, whichever holds what.
+  ///
+  /// Google Maps has used several layouts: the distance as title and the
+  /// road as text, with the trip summary ("10 min · 3,2 km · 12:36 ETA")
+  /// beside them; or the whole manoeuvre as title ("Turn right onto
+  /// Main St"). Every field is classified rather than assumed.
   static NavigationRoute? parse(
     String? title,
     String? content, {
     bool leftHandTraffic = false,
   }) {
-    final first = title?.trim() ?? '';
-    final second = content?.trim() ?? '';
-    final both = '$first $second'.trim();
-    if (both.isEmpty) return null;
+    final fields = [title, content]
+        .map((f) => f?.trim() ?? '')
+        .where((f) => f.isNotEmpty)
+        .toList();
+    if (fields.isEmpty) return null;
 
-    final plain = NavigationIcon.plain(both);
+    var remainingTime = '';
+    var remainingDistance = '';
+    final guidance = <String>[];
+    for (final field in fields) {
+      final summary = _summary(field);
+      if (summary == null) {
+        guidance.add(field);
+      } else {
+        remainingTime = summary.$1;
+        remainingDistance = summary.$2;
+      }
+    }
+
+    final all = guidance.join(' ');
+    final plain = NavigationIcon.plain(all);
     final arrived = [
       'vous etes arrive',
       'destination atteinte',
+      'arrivee a destination',
       'you have arrived',
       "you've arrived",
       'arrived at',
     ].any(plain.contains);
 
-    final distance = RegExp(
-      r'(\d+(?:[.,]\d+)?)\s?(km|m|mi|ft|yd)\b',
-      caseSensitive: false,
-    ).firstMatch(both);
+    final distance = _distance.firstMatch(all);
 
-    // The road is whichever field is not just the distance.
-    final distanceOnly = RegExp(r'^\s*(dans\s+|in\s+)?\d+(?:[.,]\d+)?\s?(km|m|mi|ft|yd)\s*$',
-        caseSensitive: false);
-    final road = [second, first]
-        .firstWhere((f) => f.isNotEmpty && !distanceOnly.hasMatch(f),
-            orElse: () => '');
+    // The field that names a manoeuvre, with the distance in front of it
+    // taken away: "Dans 300 m, tournez à droite sur Rue X".
+    var icon = NavigationIcon.unknown;
+    String? manoeuvre;
+    for (final field in guidance) {
+      final found =
+          NavigationIcon.forInstruction(field, leftHandTraffic: leftHandTraffic);
+      if (found != NavigationIcon.unknown) {
+        icon = found;
+        manoeuvre = field.replaceFirst(_distancePrefix, '');
+        break;
+      }
+    }
+
+    // The road: what the manoeuvre leads to, else the field that is more
+    // than a distance, else the manoeuvre itself.
+    var road = '';
+    if (manoeuvre != null) {
+      final at = _towards.firstMatch(manoeuvre);
+      if (at != null) road = manoeuvre.substring(at.end).trim();
+    }
+    if (road.isEmpty) {
+      road = guidance
+          .map((f) => f.replaceFirst(_distancePrefix, '').trim())
+          .firstWhere(
+            (f) => f.isNotEmpty && f != manoeuvre,
+            orElse: () => manoeuvre ?? '',
+          );
+    }
 
     return NavigationRoute(
-      icon: NavigationIcon.forInstruction(both, leftHandTraffic: leftHandTraffic),
+      icon: icon,
       distance:
           distance == null ? '' : '${distance.group(1)} ${distance.group(2)}',
       road: road,
+      remainingTime: remainingTime,
+      remainingDistance: remainingDistance,
       arrived: arrived,
     );
   }
+
+  /// The time and distance left, when [field] is a trip summary: parts
+  /// joined by middle dots, or an arrival time ("Arrivée prévue à 14:32",
+  /// "Arrive 8:39 p.m.", "12:36 ETA").
+  static (String, String)? _summary(String field) {
+    final plain = NavigationIcon.plain(field);
+    final clock = _clock.firstMatch(field);
+    final parts = field.split(RegExp(r'\s*[·•]\s*'));
+    final saysArrival = RegExp(r'\beta\b|\barriv').hasMatch(plain);
+    final isSummary = (clock != null && saysArrival) ||
+        (parts.length >= 2 &&
+            parts.every((p) =>
+                _duration.hasMatch(p) ||
+                _distance.hasMatch(p) ||
+                _clock.hasMatch(p)));
+    if (!isSummary) return null;
+
+    // A clock time is not a duration, even though "14h32" reads as one.
+    final withoutClock = field.replaceAll(_clock, ' ');
+    final duration = _duration.firstMatch(withoutClock)?.group(0) ?? '';
+    final distance = _distance.firstMatch(withoutClock);
+    return (
+      duration.isNotEmpty ? duration : clock?.group(0) ?? '',
+      distance == null ? '' : '${distance.group(1)} ${distance.group(2)}',
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is NavigationRoute &&
+      other.icon == icon &&
+      other.distance == distance &&
+      other.road == road &&
+      other.remainingTime == remainingTime &&
+      other.remainingDistance == remainingDistance &&
+      other.arrived == arrived;
+
+  @override
+  int get hashCode => Object.hash(
+      icon, distance, road, remainingTime, remainingDistance, arrived);
+
+  @override
+  String toString() => 'NavigationRoute($icon, $distance, $road, '
+      '$remainingTime, $remainingDistance${arrived ? ', arrived' : ''})';
 }
