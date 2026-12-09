@@ -1599,9 +1599,7 @@ class BluetoothManager {
     // every 10 minutes sync G1Setup
     if (DateTime.now().minute % 10 == 0) await sendSetup();
 
-    // Sync silent mode setting with glasses
-    bool isDisplayEnabled = await _isGlassesDisplayEnabled();
-    await setSilentMode(!isDisplayEnabled);
+    await applySilentMode();
 
     if (isConnected) _setupBatteryMonitoring();
   }
@@ -1668,9 +1666,14 @@ class BluetoothManager {
 
   /// Whether the user wants content pushed to the glasses display at all.
   /// Stored locally; defaults to enabled.
+  ///
+  /// Read fresh from disk: the switch is set in the interface isolate, and
+  /// the one holding the glasses would otherwise go on putting the old
+  /// silent mode back at every sync until it restarts.
   Future<bool> _isGlassesDisplayEnabled() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       return prefs.getBool('glasses_display_enabled') ?? true;
     } catch (e) {
       debugPrint('Error checking glasses display preference: $e');
@@ -1683,6 +1686,21 @@ class BluetoothManager {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('glasses_display_enabled', enabled);
   }
+
+  /// Silent mode as the app wants it now: on while the display is switched
+  /// off, except during a trip.
+  ///
+  /// Analysed in the firmware 1.6.6: while silent mode is on, the glasses
+  /// close whatever is shown within a second — the navigation screen and
+  /// text alike — and report it with `F5 00`. Directions can only reach a
+  /// lens that is not silent, so a trip lifts it until it ends.
+  Future<bool> _silentWanted() async =>
+      !await _isGlassesDisplayEnabled() &&
+      !NavigationService.singleton.isNavigating;
+
+  /// Puts the glasses' silent mode where [_silentWanted] says: at each
+  /// sync, and when a trip starts or ends.
+  Future<void> applySilentMode() async => setSilentMode(await _silentWanted());
 
   Future<void> setSilentMode(bool enabled) async {
     if (!isConnected) {

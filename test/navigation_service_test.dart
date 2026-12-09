@@ -75,6 +75,7 @@ class _Rig {
       },
       connected: () => link.isConnected,
       textVersion: () => textVersion,
+      applySilence: () async => silence.add(service.isNavigating),
       now: () => _start.add(async.elapsed),
     );
   }
@@ -96,6 +97,10 @@ class _Rig {
 
   /// Moves when something else puts text on the lens.
   var textVersion = 0;
+
+  /// Each time silent mode was put where the app wants it, whether a trip
+  /// was under way then.
+  final silence = <bool>[];
 
   void post(ServiceNotificationEvent n) => unawaited(service.handle(n));
 
@@ -452,6 +457,36 @@ void main() {
         rig.end();
         async.elapse(const Duration(seconds: 2));
         expect(rig.lens, ['text', 'clear']);
+      });
+    });
+
+    test('silent mode is lifted once for the trip and put back after', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Rue X'));
+        async.flushMicrotasks();
+        expect(rig.silence, [true], reason: 'before the screen opens');
+        expect(rig.link.count(start), 2);
+
+        rig.post(_maps(1, '100 m', 'Rue X'));
+        async.elapse(const Duration(seconds: 3));
+        expect(rig.silence, [true], reason: 'once per trip');
+
+        rig.end();
+        async.flushMicrotasks();
+        expect(rig.silence, [true, false]);
+      });
+    });
+
+    test('a trip never shown does not touch silent mode', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.link.isConnected = false;
+        rig.post(_maps(1, '200 m', 'Rue X'));
+        async.elapse(const Duration(seconds: 2));
+        rig.end();
+        async.flushMicrotasks();
+        expect(rig.silence, isEmpty);
       });
     });
 

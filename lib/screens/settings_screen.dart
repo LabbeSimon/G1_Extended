@@ -345,7 +345,7 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
           const SizedBox(height: 4),
           Text(
             silent
-                ? 'Nothing reaches the lens until you turn this off.'
+                ? 'Only turn-by-turn directions reach the lens.'
                 : 'The timeline and notifications reach the lens.',
             style: Theme.of(context).textTheme.bodySmall,
           ),

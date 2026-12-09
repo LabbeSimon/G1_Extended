@@ -32,6 +32,7 @@ class NavigationService {
         _clearText = _sendClearScreen,
         _connected = (() => BluetoothManager.singleton.isConnected),
         _textVersion = (() => BluetoothManager.singleton.priorityTextVersion),
+        _applySilence = BluetoothManager.singleton.applySilentMode,
         _speed = (() => SpeedometerService.singleton.label),
         _now = DateTime.now,
         _leftHandTraffic = (() => _drivesOnTheLeft) {
@@ -46,6 +47,7 @@ class NavigationService {
     required Future<void> Function() clearText,
     required bool Function() connected,
     int Function()? textVersion,
+    Future<void> Function()? applySilence,
     String? Function()? speed,
     DateTime Function()? now,
   })  : _native = native,
@@ -53,6 +55,7 @@ class NavigationService {
         _clearText = clearText,
         _connected = connected,
         _textVersion = textVersion ?? (() => 0),
+        _applySilence = applySilence ?? (() async {}),
         _speed = speed ?? (() => null),
         _now = now ?? DateTime.now,
         _leftHandTraffic = (() => false) {
@@ -70,6 +73,11 @@ class NavigationService {
   /// [BluetoothManager.priorityTextVersion]: it moves whenever text takes
   /// the lens, which closes the navigation screen on the glasses.
   final int Function() _textVersion;
+
+  /// [BluetoothManager.applySilentMode]: silent mode closes the navigation
+  /// screen and text within a second, so it is lifted for the trip when the
+  /// display is switched off, and put back at the end.
+  final Future<void> Function() _applySilence;
   final String? Function() _speed;
   final DateTime Function() _now;
   final bool Function() _leftHandTraffic;
@@ -140,6 +148,9 @@ class NavigationService {
 
   /// [_textVersion] when the navigation screen was last drawn.
   int? _nativeTextVersion;
+
+  /// Whether silent mode was set for this trip, to be set back at its end.
+  bool _silenceLifted = false;
 
   /// Set when the wearer dismisses the screen: nothing is shown again until
   /// the manoeuvre changes.
@@ -396,6 +407,11 @@ class NavigationService {
     final interval = native ? nativeInterval : textInterval;
     if (_lastSent != null && now.difference(_lastSent!) < interval) return;
 
+    if (!_silenceLifted) {
+      _silenceLifted = true;
+      await _applySilence();
+    }
+
     _lastSent = now;
     if (native) {
       // Taken before the exchange: a text that lands during it means the
@@ -426,8 +442,8 @@ class NavigationService {
     _shownNative = false;
 
     final line = speed == null ? update.text : '${update.text}  ·  $speed';
-    // Directions bypass the display preference: someone who turned the
-    // display off is not navigating with it.
+    // Directions bypass the display preference, silent mode lifted above:
+    // someone who turned the display off is not navigating with it.
     await _showText(line);
     _shownKey = _keyFor(update, native: false);
     _shownText = true;
@@ -480,6 +496,11 @@ class NavigationService {
     _arrivalSent = false;
     _nativeRefusedAt = null;
     if (wasInTrip || _native.isOpen || _sending != null) await _takeDown();
+    if (_silenceLifted) {
+      _silenceLifted = false;
+      // No trip any more, so silent mode goes back to the display switch.
+      await _applySilence();
+    }
   }
 
   static Future<void> _sendPriorityText(String line) =>
