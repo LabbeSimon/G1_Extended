@@ -37,18 +37,24 @@ export 'package:g1_extended/models/yes_no.dart'
 ///    offline model.
 ///  * temples — a single tap: right is yes, left is no. A double tap closes
 ///    the question, as the firmware closes everything on it.
-///  * head — an upward nod is a yes. The glasses report only the head
-///    crossing the display angle, so a shake cannot be seen; a source that
-///    can see one is plugged in with [addHeadSource].
+///  * head — a nod is a yes. The head's pitch is polled with `#p` for the
+///    length of the question ([PitchNodSource]); glasses that do not answer
+///    it fall back to the head crossing the display angle
+///    ([TiltNodSource]), which only an upward nod reaches. A shake cannot
+///    be seen either way: the glasses do not report the head turning.
+///    Other sources are plugged in with [addHeadSource].
 class YesNoService {
   YesNoService._() {
     _temples.onHoldReleased = () => _voice?.holdReleased();
+    // One source, not two: the threshold one lowers the head-up angle as
+    // soon as it is watched, which is needless while #p answers.
+    addHeadSource(PitchNodSource(fallback: TiltNodSource()));
   }
   static final YesNoService instance = YesNoService._();
 
   final YesNoTempleRouter _temples = YesNoTempleRouter();
   _VoiceChannel? _voice;
-  final List<HeadGestureSource> _headSources = [TiltNodSource()];
+  final List<HeadGestureSource> _headSources = [];
 
   YesNoSession? _session;
 

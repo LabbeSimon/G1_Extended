@@ -322,9 +322,12 @@ abstract final class YesNoPrompt {
   /// it fits, and limited to the channels actually listening: a hint that
   /// promises a gesture nobody is watching for is worse than none.
   ///
-  /// "Nod up", not "nod": the head is only seen crossing the head-up angle,
-  /// and an ordinary nod, chin down first, may never reach it. A shake is
-  /// only promised when a head source that can see one is registered.
+  /// "Nod up", not "nod": the hint is drawn before it is known whether the
+  /// glasses answer `#p`. When they do, any nod counts; when they do not,
+  /// the head is only seen crossing the head-up angle, and an ordinary nod,
+  /// chin down first, may never reach it. "Nod up" works either way. A
+  /// shake is only promised when a head source that can see one is
+  /// registered.
   static List<String> hintLines({
     required int width,
     bool voice = true,
