@@ -381,7 +381,7 @@ class NowPlayingService {
     // The version is taken by the call itself, synchronously, before its
     // first await: read now it is this text's, read after the await it may
     // already belong to whatever replaced it.
-    final sending = bluetooth.sendPriorityText(text, preformatted: isCard);
+    final sending = bluetooth.sendPriorityText(text);
     final version = bluetooth.priorityTextVersion;
     _cardVersion = isCard ? version : null;
 

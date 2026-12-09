@@ -1005,7 +1005,6 @@ class BluetoothManager {
     String text, {
     Duration delay = const Duration(seconds: 5),
     int? cancelVersion,
-    bool preformatted = false,
   }) async {
     // The display has no glyphs for Cyrillic, Arabic and several other
     // scripts. Sending them anyway draws blank boxes, which reads as a broken
@@ -1013,7 +1012,6 @@ class BluetoothManager {
     final textMsg = TextMessage(
       GlassesText.prepare(text),
       charactersPerLine: LensTextWidth.current,
-      preformatted: preformatted,
     );
     List<List<int>> packets = textMsg.constructSendText();
 
@@ -1033,14 +1031,10 @@ class BluetoothManager {
   /// Send text to the glasses, bypassing the "display enabled" preference.
   /// Used for dictation feedback and system messages the user must see.
   /// and any in-flight sends are cancelled, keeping the display responsive.
-  ///
-  /// [preformatted]: [text] is already laid out line by line (see
-  /// [TextMessage.preformatted]).
   Future<void> sendPriorityText(
     String text, {
     Duration delay = const Duration(seconds: 5),
     bool streaming = false,
-    bool preformatted = false,
   }) async {
     _priorityTextVersion++;
     final version = _priorityTextVersion;
@@ -1050,7 +1044,6 @@ class BluetoothManager {
       final textMsg = TextMessage(
         text,
         charactersPerLine: LensTextWidth.current,
-        preformatted: preformatted,
       );
       final packet = textMsg.constructStreamingText();
       await sendCommandToGlasses(packet);
@@ -1061,7 +1054,6 @@ class BluetoothManager {
         text,
         delay: delay,
         cancelVersion: version,
-        preformatted: preformatted,
       );
     }
   }

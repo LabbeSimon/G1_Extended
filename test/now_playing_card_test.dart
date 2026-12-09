@@ -170,7 +170,7 @@ void main() {
       final card = NowPlayingCard.build(redbone, width: 40, source: 'Spotify')!;
       final emulator = LensEmulator();
       for (final packet
-          in TextMessage(card, preformatted: true).constructSendText()) {
+          in TextMessage(card).constructSendText()) {
         emulator.consume(packet);
       }
 
@@ -180,21 +180,6 @@ void main() {
           .where((line) => line.isNotEmpty)
           .toList();
       expect(shown, card.split('\n'));
-    });
-
-    test('without the layout flag the same card would be re-broken', () {
-      // The reason the flag exists: the ordinary wrapper counts across the
-      // newlines and breaks the bar in the middle.
-      final card = NowPlayingCard.build(redbone, width: 40, source: 'Spotify')!;
-      final emulator = LensEmulator();
-      for (final packet in TextMessage(card).constructSendText()) {
-        emulator.consume(packet);
-      }
-      final shown = emulator.state.text
-          .split('\n')
-          .where((line) => line.isNotEmpty)
-          .toList();
-      expect(shown, isNot(card.split('\n')));
     });
   });
 }
