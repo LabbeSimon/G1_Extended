@@ -61,3 +61,19 @@ abstract final class TouchpadTaps {
       'five restart the glasses, six unpair them, and ten or eleven erase '
       'them.';
 }
+
+/// When a single tap reaches the phone.
+///
+/// Analysed in the firmware 1.6.6, the touched temple sends F5 01 and does
+/// nothing else on a text page the phone sent (`4E`) with one of
+/// [textStatuses], on the teleprompter (`09`), during the head-angle
+/// calibration (`10`) and in onboarding. A text page sent with 0x70 or 0x71
+/// does not report taps. On the dashboard, a notification or the idle lens a
+/// tap is never sent: the glasses turn the dashboard page on one temple,
+/// move to the next notification on the other, or do nothing.
+abstract final class TouchpadTapReport {
+  static const Set<int> textStatuses = {0x30, 0x40, 0x50, 0x60};
+
+  /// Whether a text page sent with [status] reports the taps made on it.
+  static bool onTextPage(int status) => textStatuses.contains(status);
+}
