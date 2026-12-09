@@ -1456,11 +1456,15 @@ class BluetoothManager {
         if (clocks != null) clocks,
       ],
       // Replaces the firmware's own "Hold right touchbar to add quicknote"
-      // text, and only if a slot is going spare.
+      // text, and only if a slot is going spare. It used to promise a hold
+      // that starts a note and a second hold that saves it: the temple that
+      // records quick notes sends the app nothing on a hold (analysed in
+      // the firmware 1.6.6), so that toggle could never run. The glasses
+      // record while the temple is held; the app fetches and keeps it.
       hint: const SlotContent(
         name: 'G1 Extended',
-        text: 'Hold right temple to start\na spoken note, hold again\n'
-            'to save it',
+        text: 'Hold a temple and speak:\none side asks Even AI,\n'
+            'the other saves a note',
       ),
     );
   }

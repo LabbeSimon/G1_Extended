@@ -134,6 +134,7 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 
 ## 0x26 sub 0x07 - setPressHoldMode
 - Side: R, `sendOneSide`, 2 s timeout. Frame (6 bytes): `[0x26, 0x06, 0x00, syncId, 0x07, mode]`. mode: 0x01 = Quick Note (app enum index 0), 0x00 = Even AI (index 1). Success = reply `data[5] == 0xC9`. [certain]
+- **No effect in firmware 1.6.6** (analysed in the firmware 1.6.6): the mode is stored in flash, read back at boot, synchronised between the temples and returned by `3F 07`, but no logic reads it. What a hold does depends only on the temple: one opens Even AI and sends `F5 17` / `F5 18`, the other records the firmware's own quick note and sends no event. This app does not send the command.
 - Note: opcode family `0x3F <subject>` is a "get setting" family: 0x05 double tap, 0x06 glass luminance, 0x07 press-and-hold; and `0x26 <len> 0 seq <subject> ...` is the matching "set" family (subjects 0x05, 0x06, 0x07 plus 0x02 display and 0x04 brightness LUM). [certain]
 
 ## 0x01 - setBrightness

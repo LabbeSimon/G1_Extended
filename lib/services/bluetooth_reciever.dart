@@ -3,6 +3,7 @@ import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
+import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
@@ -165,7 +166,6 @@ class BluetoothReciever {
         await DictationService.singleton.record(
           _lastWords,
           source: DictationSource.phone,
-          saveAsNote: _captureSide == GlassSide.right,
         );
       } else {
         debugPrint('Final transcription is empty.');
@@ -357,17 +357,6 @@ class BluetoothReciever {
   /// True while a touchpad-initiated capture is running.
   bool _isCapturing = false;
 
-  /// Which temple started the running capture.
-  ///
-  /// The two mean different things: the left talks to the glasses —
-  /// commands, the assistant, plain display — while a dictation from the
-  /// right is saved as a note. On firmware 1.6.6 only the left starts one:
-  /// the right's notes come recorded from the glasses' flash. The
-  /// phone-microphone path reports its result through a callback that has
-  /// no idea which temple asked, so the side is kept here from begin to
-  /// finish.
-  GlassSide? _captureSide;
-
   /// A voice note was announced during the capture; its list is asked for
   /// again once the capture ends.
   bool _noteListDeferred = false;
@@ -388,7 +377,6 @@ class BluetoothReciever {
     // Asking again while the last answer is still up is how questions are
     // chained: its scheduled close must not land in this capture.
     DictationService.singleton.beginSession();
-    _captureSide = side;
 
     final bt = BluetoothManager();
 
@@ -408,10 +396,11 @@ class BluetoothReciever {
       }
     }
 
-    // A hold that never reports its release would record forever. The
-    // official app gives a held touchpad 33 s and then drops the session;
-    // here the capture ends as if released, and what was said is kept and
-    // transcribed rather than thrown away.
+    // A hold that never reports its release would record forever, and the
+    // firmware skips the release when the phone has changed its Even AI
+    // screen in between. The official app gives a held touchpad 33 s and
+    // then drops the session; here the capture ends as if released, and
+    // what was said is kept and transcribed rather than thrown away.
     _holdWatchdog?.cancel();
     _holdWatchdog = Timer(_holdLimit, () {
       debugPrint('[$side] No release after ${_holdLimit.inSeconds} s');
@@ -489,7 +478,7 @@ class BluetoothReciever {
       side: side,
       recording: kept.recording,
       pcm: kept.pcm,
-      saveAsNote: side == GlassSide.right,
+      saveAsNote: false,
     );
   }
 
@@ -529,39 +518,18 @@ class BluetoothReciever {
         voiceCollector.isRecording = false;
         break;
       case 23:
-        // Subcmd 23 (0x17) = TouchPad pressed and held.
-        //
-        // Analysed in firmware 1.6.6, only the left temple sends it, and only
-        // when both temples are linked to the phone. A right hold records a
-        // QuickNote into the glasses' flash instead, with no 0x17 and no
-        // microphone stream; that recording is announced afterwards with
-        // 0x21 and fetched from there. A 0x17 that does come from the right
-        // starts nothing: it used to toggle a capture of its own.
-        if (side != GlassSide.left) {
-          debugPrint('[$side] Hold from the right temple, not acted on');
-          break;
-        }
-        await _beginDictation(side);
-        break;
-
       case 24:
-        // Subcmd 24 (0x18) = TouchPad pressed and released. A release from
-        // the right never ends a hold of ours: the right temple sends no
-        // hold (analysed in firmware 1.6.6).
-        if (side != GlassSide.left) {
-          debugPrint('[$side] Release from the right temple, not acted on');
-          break;
-        }
-
-        // 0x18 is the release of the hold that sent 0x17, never a tap:
-        // analysed in the firmware 1.6.6, a single tap on the dashboard, a
-        // notification or the idle lens is not sent to the phone at all.
-        // This branch used to answer a "left tap" here, with a notification
-        // recall, and could only ever fire on a hold's release.
-        if (_isCapturing) {
-          await _finishDictation(side);
-        } else {
-          debugPrint('[$side] Hold released with no capture running');
+        // A hold (0x17) and its release (0x18), never a tap. They come from
+        // the temple that runs Even AI, whichever side that is; a hold on
+        // the other one is the firmware's quick note, fetched through 0x21
+        // below. See TouchpadHold.
+        switch (TouchpadHold.step(event: subcmd, capturing: _isCapturing)) {
+          case HoldStep.begin:
+            await _beginDictation(side);
+          case HoldStep.finish:
+            await _finishDictation(side);
+          case HoldStep.none:
+            debugPrint('[$side] Hold released with no capture running');
         }
         break;
 
