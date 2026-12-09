@@ -300,4 +300,72 @@ void main() {
       expect(ZeroCalibration.isAcknowledgement([0x10, 0x06]), isFalse);
     });
   });
+
+  group('Head pitch (#p)', () {
+    /// A reply as the firmware sends it: the text, its NUL, then whatever
+    /// was left in the 20-byte buffer.
+    List<int> reply(String text, {int filler = 0x00}) {
+      final bytes = [...text.codeUnits, 0x00];
+      while (bytes.length < 20) {
+        bytes.add(filler);
+      }
+      return bytes;
+    }
+
+    test('is the two ASCII bytes "#p"', () {
+      expect(HeadPitch.buildCommand(), [0x23, 0x70]);
+    });
+
+    test('reads a positive pitch in hundredths of a degree', () {
+      expect(HeadPitch.parse(reply('pitch: 1234')), 1234);
+      expect(HeadPitch.parse(reply('pitch: 0')), 0);
+    });
+
+    test('reads a negative pitch', () {
+      expect(HeadPitch.parse(reply('pitch: -275')), -275);
+      expect(HeadPitch.parse(reply('pitch: -9000')), -9000);
+    });
+
+    test('does not read past the NUL', () {
+      expect(HeadPitch.parse(reply('pitch: 42', filler: 0x37)), 42);
+    });
+
+    test('refuses a cut-off frame, whose number may have lost digits', () {
+      // "pitch: 1234" cut after two digits would otherwise read as 0.12°.
+      expect(HeadPitch.parse('pitch: 12'.codeUnits), isNull);
+      expect(HeadPitch.parse('pitch: '.codeUnits), isNull);
+      expect(HeadPitch.parse('pitc'.codeUnits), isNull);
+      expect(HeadPitch.parse([...'pitch: -'.codeUnits, 0x00]), isNull);
+      expect(HeadPitch.parse(const []), isNull);
+    });
+
+    test('refuses noise', () {
+      expect(HeadPitch.parse(reply('pitch: 12a')), isNull);
+      expect(HeadPitch.parse(reply('pitch: 1 2')), isNull);
+      expect(HeadPitch.parse(reply('pitch: +12')), isNull);
+      expect(HeadPitch.parse(reply('pitch:12')), isNull);
+      expect(HeadPitch.parse(reply('Pitch: 12')), isNull);
+      expect(HeadPitch.parse(reply(' pitch: 12')), isNull);
+      // An arcsine never leaves ±90°.
+      expect(HeadPitch.parse(reply('pitch: 9001')), isNull);
+      expect(HeadPitch.parse(reply('pitch: -2147483648')), isNull);
+    });
+
+    test('is told apart from the other headerless replies', () {
+      final pitch = reply('pitch: 310');
+      expect(HeadPitch.isReply(pitch), isTrue);
+      expect(DeviceInfo.isFirmwareReply(pitch), isFalse);
+
+      final build = <int>[
+        0x02, 0x03, 0x20, 0xcf, 0x00, 0xcb,
+        ...'net build time: 2024-12-28, ver 1.4.5'.codeUnits,
+      ];
+      expect(HeadPitch.isReply(build), isFalse);
+      // The glasses' debug log may well print the pitch: it is not a reply.
+      expect(HeadPitch.isReply([0xF4, ...reply('pitch: 310')]), isFalse);
+      // Nor is a heartbeat or a touchpad event.
+      expect(HeadPitch.isReply([0x25, 0x06, 0x00, 0x01, 0x04, 0x01]), isFalse);
+      expect(HeadPitch.isReply([0xF5, 0x02]), isFalse);
+    });
+  });
 }

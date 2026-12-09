@@ -251,6 +251,60 @@ abstract final class DeviceInfo {
   }
 }
 
+/// The head's pitch, read on demand with `#p` (`23 70`).
+///
+/// Per the analysed firmware (1.6.6): the temple answers with a 20-byte
+/// frame holding the NUL-terminated text `pitch: <n>`, n being the pitch
+/// its IMU fusion currently holds, in hundredths of a degree. Nothing else
+/// is in the frame — no command byte, no status — so the reply is
+/// recognised by its text, like the `23 74` one. The answer does not
+/// depend on any display mode, and asking changes nothing on the glasses.
+///
+/// Not established: which temple carries the IMU (only one computes the
+/// pitch; ask both) and which way is positive (the detection must not care).
+abstract final class HeadPitch {
+  static const int _p = 0x70;
+
+  static Uint8List buildCommand() =>
+      Uint8List.fromList([SettingsCommands.deviceInfo, _p]);
+
+  static final List<int> _prefix = 'pitch: '.codeUnits;
+
+  /// The pitch is an arcsine: it cannot leave ±90°. Anything beyond is not
+  /// a pitch reply, whatever it looks like.
+  static const int limit = 9000;
+
+  /// Hundredths of a degree, or null when [data] is not a whole `#p` reply.
+  ///
+  /// Whole means the number ends on the NUL the firmware writes after it:
+  /// the longest possible text, `pitch: -2147483648`, still leaves room for
+  /// it in the 20 bytes, so a frame without one was cut short and its
+  /// number may have lost digits. Bytes after the NUL are not read.
+  static int? parse(List<int> data) {
+    if (data.length <= _prefix.length) return null;
+    for (var i = 0; i < _prefix.length; i++) {
+      if (data[i] != _prefix[i]) return null;
+    }
+    var at = _prefix.length;
+    final negative = data[at] == 0x2D; // '-'
+    if (negative) at++;
+    final digitsFrom = at;
+    var value = 0;
+    while (at < data.length && data[at] >= 0x30 && data[at] <= 0x39) {
+      value = value * 10 + (data[at] - 0x30);
+      // Past the limit already: no need to keep reading a runaway number.
+      if (value > limit) return null;
+      at++;
+    }
+    if (at == digitsFrom) return null;
+    if (at >= data.length || data[at] != 0x00) return null;
+    return negative ? -value : value;
+  }
+
+  /// True when a frame is a `#p` reply, for the receiver's next-frame path.
+  static bool isReply(List<int> data) => parse(data) != null;
+}
+
 /// The serial number each temple carries, as the official app reads it.
 abstract final class TempleSerial {
   /// `34`, sent to one temple at a time: the reply does not say which one
