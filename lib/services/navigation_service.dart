@@ -31,6 +31,7 @@ class NavigationService {
         _showText = _sendPriorityText,
         _clearText = _sendClearScreen,
         _connected = (() => BluetoothManager.singleton.isConnected),
+        _textVersion = (() => BluetoothManager.singleton.priorityTextVersion),
         _speed = (() => SpeedometerService.singleton.label),
         _now = DateTime.now,
         _leftHandTraffic = (() => _drivesOnTheLeft) {
@@ -44,12 +45,14 @@ class NavigationService {
     required Future<void> Function(String line) showText,
     required Future<void> Function() clearText,
     required bool Function() connected,
+    int Function()? textVersion,
     String? Function()? speed,
     DateTime Function()? now,
   })  : _native = native,
         _showText = showText,
         _clearText = clearText,
         _connected = connected,
+        _textVersion = textVersion ?? (() => 0),
         _speed = speed ?? (() => null),
         _now = now ?? DateTime.now,
         _leftHandTraffic = (() => false) {
@@ -63,6 +66,10 @@ class NavigationService {
   final Future<void> Function(String line) _showText;
   final Future<void> Function() _clearText;
   final bool Function() _connected;
+
+  /// [BluetoothManager.priorityTextVersion]: it moves whenever text takes
+  /// the lens, which closes the navigation screen on the glasses.
+  final int Function() _textVersion;
   final String? Function() _speed;
   final DateTime Function() _now;
   final bool Function() _leftHandTraffic;
@@ -126,6 +133,9 @@ class NavigationService {
   DateTime? _lastSent;
   DateTime? _nativeRefusedAt;
   bool _sending = false;
+
+  /// [_textVersion] when the navigation screen was last drawn.
+  int? _nativeTextVersion;
 
   /// Set when the wearer dismisses the screen: nothing is shown again until
   /// the manoeuvre changes.
@@ -348,6 +358,18 @@ class NavigationService {
     final update = _latest;
     if (update == null || !_connected()) return;
 
+    // Text sent by anything else — an answer, a dictation — takes the lens
+    // from the navigation screen: analysed in the firmware 1.6.6, a 0x4E
+    // text closes the screen it replaces. Its heartbeat would go on keeping
+    // a screen that is no longer there, so it is closed here, and the
+    // directions wait for the next manoeuvre as after a dismissal.
+    if (_shownNative && _textVersion() != _nativeTextVersion) {
+      await _native.close();
+      _shownNative = false;
+      _shownKey = null;
+      _quietFor = _manoeuvreOf(update);
+    }
+
     if (_quietFor != null) {
       if (_quietFor == _manoeuvreOf(update)) return;
       _quietFor = null;
@@ -365,9 +387,13 @@ class NavigationService {
 
     _lastSent = now;
     if (native) {
+      // Taken before the exchange: a text that lands during it means the
+      // glasses may have ignored the screen.
+      final version = _textVersion();
       if (await _native.show(update.route, speed: speed ?? '')) {
         _shownKey = key;
         _shownNative = true;
+        _nativeTextVersion = version;
         if (update.route.arrived && !_arrivalSent) {
           _arrivalSent = true;
           await _native.arrive(
@@ -377,11 +403,16 @@ class NavigationService {
       }
       debugPrint('NavigationService: no navigation screen, using text');
       _nativeRefusedAt = now;
-      // A screen that took the start but not the route would otherwise sit
-      // over the text with its heartbeat running.
-      if (_native.isOpen) await _native.close();
-      _shownNative = false;
     }
+
+    // One screen at a time. The text would replace the navigation screen
+    // on the glasses anyway, but its heartbeat would keep running and,
+    // answered for a screen that is gone, read as the wearer's dismissal.
+    // This is the way from the screen to text, whether the screen was
+    // refused, switched off in the settings or left for a notification
+    // that is not guidance.
+    if (_shownNative || _native.isOpen) await _native.close();
+    _shownNative = false;
 
     final line = speed == null ? update.text : '${update.text}  ·  $speed';
     // Directions bypass the display preference: someone who turned the
@@ -392,7 +423,11 @@ class NavigationService {
   }
 
   bool _nativeWanted(_Update update, DateTime now) {
-    if (!update.route.isGuidance || !_nativeOn) return false;
+    if (!_nativeOn) return false;
+    // A rewrite of the trip's notification that is not guidance — Maps
+    // recalculating — stays on a screen already open, under the default
+    // arrow, rather than swapping the screen for text and back.
+    if (!update.route.isGuidance && !_shownNative) return false;
     final refused = _nativeRefusedAt;
     return refused == null || now.difference(refused) >= nativeRetryAfter;
   }

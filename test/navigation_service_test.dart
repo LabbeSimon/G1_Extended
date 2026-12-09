@@ -58,9 +58,13 @@ class _Rig {
     native = NativeNavigation(link: link, wearerEvents: events.stream);
     service = NavigationService.test(
       native: native,
-      showText: (line) async => texts.add(line),
+      showText: (line) async {
+        textOverScreen.add(native.isOpen);
+        texts.add(line);
+      },
       clearText: () async => clears++,
       connected: () => link.isConnected,
+      textVersion: () => textVersion,
       now: () => _start.add(async.elapsed),
     );
   }
@@ -71,7 +75,13 @@ class _Rig {
   late final NativeNavigation native;
   late final NavigationService service;
   final texts = <String>[];
+
+  /// For each text sent, whether the navigation screen was still open.
+  final textOverScreen = <bool>[];
   var clears = 0;
+
+  /// Moves when something else puts text on the lens.
+  var textVersion = 0;
 
   void post(ServiceNotificationEvent n) => unawaited(service.handle(n));
 
@@ -329,6 +339,73 @@ void main() {
         async.flushMicrotasks();
         expect(rig.service.isNavigating, isFalse);
         expect(rig.native.isOpen, isFalse);
+      });
+    });
+
+    test('switched to text mid-trip: the screen closes before the text', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Tournez à droite vers Rue X'));
+        async.flushMicrotasks();
+        expect(rig.native.isOpen, isTrue);
+
+        // Written by the other isolate, read at the next reload.
+        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        async.elapse(NavigationService.settingsFreshFor);
+        rig.post(_maps(1, '150 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.texts, hasLength(1));
+        expect(rig.textOverScreen, [false]);
+        expect(rig.link.count(exit), 2);
+
+        final beats = rig.link.count(NavigationProtocol.heartbeatSub);
+        async.elapse(const Duration(seconds: 5));
+        expect(rig.link.count(NavigationProtocol.heartbeatSub), beats,
+            reason: 'no heartbeat for a screen that is closed');
+        rig.end();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a recalculation keeps the screen rather than sending text', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(seconds: 1));
+        rig.post(_maps(1, "Recalcul de l'itinéraire…", null));
+        async.elapse(const Duration(seconds: 2));
+        expect(rig.texts, isEmpty);
+        expect(rig.native.isOpen, isTrue);
+        expect(rig.link.count(route), 4);
+        expect(rig.link.count(exit), 0);
+        rig.end();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('text from elsewhere took the lens: the screen is let go', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Tournez à droite vers Rue X'));
+        async.flushMicrotasks();
+        expect(rig.native.isOpen, isTrue);
+
+        rig.textVersion++; // an answer from the assistant, say
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.native.isOpen, isFalse);
+        expect(rig.link.count(exit), 2);
+        final beats = rig.link.count(NavigationProtocol.heartbeatSub);
+
+        rig.post(_maps(1, '100 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(seconds: 3));
+        expect(rig.link.count(start), 2, reason: 'same turn: left alone');
+        expect(rig.link.count(NavigationProtocol.heartbeatSub), beats);
+
+        rig.post(_maps(1, '400 m', 'Tournez à gauche vers Rue Y'));
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.link.count(start), 4, reason: 'the next turn');
+        rig.end();
+        async.flushMicrotasks();
       });
     });
 
