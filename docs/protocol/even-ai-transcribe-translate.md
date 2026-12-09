@@ -2,6 +2,7 @@
 
 Source: analysis of the official Even G1 app 1.6.5. Protocol facts only.
 Tags: **certain** = seen directly in the app; **probable** = deduced.
+Section 5.1 and the lines marked "analysed in firmware 1.6.6" come from the glasses firmware 1.6.6, not from the app: **[analysed]** = traced in that firmware; **[not established]** = still open, to be measured on the glasses.
 
 ## Summary table (details and certainty in the sections below; L then R = R is sent only after L's reply passed the check)
 | opcode | sub-cmd | name (app 1.6.5) | side | length | response checked by the app |
@@ -18,8 +19,8 @@ Tags: **certain** = seen directly in the app; **probable** = deduced.
 | 0x54 | 0x04 | sendAICmd (index + text) | L then R | 10 + text | `54`, len > 9, byte4 = 04, byte9 != CA |
 | 0x55 | 0x05 | sendAIHeartBeat | L then R | 6 | `55`, len > 6, byte4 = 05 (no status byte) |
 | 0x56 | 0x08 | exitDashboardWhileBeAwake | L then R | 6 | `56`, len > 5, byte4 = 08, byte5 = 00 |
-| 0x0E | value 01 | micOn | one arm (default R) | 2 | byte1 = C9 |
-| 0x0E | value 00 | micOff | one arm (R if connected) | 2 | byte1 or byte2 = C9 |
+| 0x0E | value 01 | micOn | one arm (default R); R only, see 5.1 | 2 | byte1 = C9 (reply is 20 bytes, see 5.1) |
+| 0x0E | value 00 | micOff | one arm (R if connected); only R closes, see 5.1 | 2 | byte1 or byte2 = C9 |
 | 0x18 | - | Proto.exit ("exit all func") | one arm, R preferred | 1 | len > 1, byte1 = C9 |
 | 0x18 | - | exitFeature | both, L then R | 1 | `18`, len > 1, byte1 = C9 |
 | 0x50 | 0x01 | featureRequestStart | R | 6 | `50`, len >= 6, byte4 = 01; byte5 1 = start_now, 2 = wait_close |
@@ -27,8 +28,8 @@ Tags: **certain** = seen directly in the app; **probable** = deduced.
 | 0x1C | - | sendTranslatorState (0 start / 1 stop, from, to) | L, then R only if L = C9 | 4 | byte1 = C9 on L; R: any reply |
 | 0x0F | - | sendTranslatorSrc (packets) | L then R (requestList) | 7 + up to 193 per packet | each packet: byte1 = C9 or CB |
 | 0x0D | - | sendTranslatorDst (packets) | L then R (requestList) | 7 + up to 193 per packet | each packet: byte1 = C9 or CB |
-| inbound 0xF5 | 0x17 / 0x18 | long press / release (Even AI) | either arm | >= 2 | - |
-| inbound 0xF1 | seq | mic audio (LC3) | mic arm | 202 | - |
+| inbound 0xF5 | 0x17 / 0x18 | long press / release (Even AI) | app accepts either arm; sent by L only (analysed in firmware 1.6.6, see 5.1) | >= 2 | - |
+| inbound 0xF1 | seq | mic audio (LC3) | mic arm (R, see 5.1) | 202 | - |
 No 0x4E frame is built anywhere in app 1.6.5 (replaced by 0x54 sub 0x03).
 
 ## Conventions (certain unless noted)
@@ -199,9 +200,9 @@ Frame (6 bytes, certain): `56 06 00 E 08 00` (E = `_aiSeqExitDashboard & 0xFF`).
 App states: IDLE, COMMAND_DETECTION, COMMAND_LLM_ANALYSING, AI_REPLY_ANSWERING, SINGLE_COMMAND_EXECUTION, CONTINUOUS_COMMAND_STARTING. Wake types: voice (wake word), touchBar (long press).
 
 ## 4.1 Touch-bar session (long press)
-1. Glasses -> app `F5 17` (either arm; the side is not checked). Handler responseToTouchBarLongPressed: ignored if it comes less than 500 ms after the previous `F5 17`. Then: reset the session, subscribe to inbound `F1` frames and append bytes [2..end] of every frame (LC3 payload; the 2-byte header `F1 seq` is dropped) to an audio buffer; handleWake(touchBar, isTouchBarPressed = true).
+1. Glasses -> app `F5 17` (the app does not check the side; analysed in firmware 1.6.6, only the left arm sends it, and only when both arms are connected to the phone; see 5.1). Handler responseToTouchBarLongPressed: ignored if it comes less than 500 ms after the previous `F5 17`. Then: reset the session, subscribe to inbound `F1` frames and append bytes [2..end] of every frame (LC3 payload; the 2-byte header `F1 seq` is dropped) to an audio buffer; handleWake(touchBar, isTouchBarPressed = true).
 2. handleWake: if the phone has no network -> network-error path (4.4). Otherwise state = COMMAND_DETECTION, then startGlassStreamASR(isTouchBarPressed = true, touchBar), which for the touch bar ONLY starts two timers: a 33 s recording watchdog and the AI heartbeat. NO frame is sent: no `0E` (mic on), no `54 01` status. The glasses open the mic and the AI screen by themselves.
-3. Glasses stream `F1 seq <200 bytes LC3>` while the touchpad is held.
+3. Glasses stream `F1 seq <200 bytes LC3>` while the touchpad is held. (Analysed in firmware 1.6.6: from the right arm, which opens its microphone itself; the release does not close it, see 5.1.)
 4. Glasses -> app `F5 18` (release). Handler responseToTouchBarReleased: stops the `F1` subscription at once (audio after the release is discarded), ignored if less than 500 ms after the previous `F5 18`, cancels the 33 s watchdog, then handleTouchBarAIRecordingOver().
    - If no `F5 18` arrives within 33 s of the long press, the watchdog sends Proto.exit (`18`, see section 6) and clears the session.
 5. handleTouchBarAIRecordingOver (only when state = COMMAND_DETECTION):
@@ -255,17 +256,50 @@ Text layout: UiUtils.splitTextIntoLines(text, 450.0): the text is split on "\n",
 - One BleManager.request, default timeout 500 ms, no retry inside micOn.
 - Reply: success when byte 1 = 0xC9 (reply `0E C9 ...`). A timeout or any other byte = failure.
 - The app records the start time of the audio as the midpoint between send time and reply time (used to align audio timestamps).
-- Callers: teleprompter AI (voice-follow) mode, Transcribe (start / resume) and Translate when the PHONE microphone is the input (PhoneAudio.micOn -> TransAudio.micOn -> Proto.micOn: the app records on the phone and still sends `0E 01`). NOT Even AI (the glasses open the mic themselves on `F5 17` and stream for the wake word). NOT Translate with the glasses microphone: no call path from GlassAudio to Proto.micOn exists; the app sends `1C 00 <from> <to>` and then waits up to 5 s for the first `F1` frame (MicMonitor.startMonitoring), exiting with "mic start error" if none arrives (certain for the wait; probable that `1C 00` is what opens the mic).
+- Callers: teleprompter AI (voice-follow) mode, Transcribe (start / resume) and Translate when the PHONE microphone is the input (PhoneAudio.micOn -> TransAudio.micOn -> Proto.micOn: the app records on the phone and still sends `0E 01`). NOT Even AI (the glasses open the mic themselves on `F5 17` and stream for the wake word). NOT Translate with the glasses microphone: no call path from GlassAudio to Proto.micOn exists; the app sends `1C 00 <from> <to>` and then waits up to 5 s for the first `F1` frame (MicMonitor.startMonitoring), exiting with "mic start error" if none arrives (certain for the wait). Analysed in firmware 1.6.6, `1C` does NOT open the mic: it only pauses and resumes the sending of a capture already running (5.1), and neither `0D` nor `0F` opens it. Where the audio of the official app's glasses-mic translation comes from is [not established].
 
 ## 0x0E mic off - micOff(side, mode)
 - Frame (2 bytes): `0E 00`. (certain)
 - Side: same debug-flag rule; callers pass "R" when both arms or only R are connected, else "L".
 - Timeout 500 ms.
 - The `mode` string ("modeTelepromt", "modeAsr", debug "DebugSavePcm"/"DebugClean"; "modeAsrStableDst" is mapped to "modeAsr") goes only to the native Android layer in the same "send" method-channel call (map keys data/lr/mode); it is NOT transmitted over BLE.
-- Callers retry immediately (no pause): teleprompter up to 6 sends, transcribe and translate (TransAudio.closeMic) up to 5, until the reply has 0xC9 at byte 1 OR at byte 2 (both accepted).
+- Callers retry immediately (no pause): teleprompter up to 6 sends, transcribe and translate (TransAudio.closeMic) up to 5, until the reply has 0xC9 at byte 1 OR at byte 2 (both accepted). Analysed in firmware 1.6.6, byte 1 of the answer to a close is always 0xC9 and byte 2 echoes the requested value (0x00), which is why "byte 2" also seemed to work.
 
 ## Audio after mic on
 - Inbound `F1 seq <200 bytes LC3>` frames (see [transport.md](transport.md) for the codec). Even AI drops the 2-byte header and keeps the payload; the wake-word listener decodes it natively (lc3ToPcm) and accepts at most one packet per 20 ms.
+
+## 5.1 Microphone in the glasses (analysed in firmware 1.6.6)
+Everything in this section is [analysed] unless marked otherwise.
+
+**Which arm.** `0x0E` is handled by the arm that receives it and is not relayed to the other. Opening has no check of the arm's role; closing works only on the master arm. The master is the right arm: deduced from the firmware (its long press records a QuickNote, the left's starts Even AI) and consistent with the official app's choice of R; [not established] by a measurement.
+- `0E 01` opens the microphone on the right arm only. Sent to the left, it starts a capture that no `0E 00` can stop: **never send `0E 01` to the left.** Whether the left arm has a microphone at all: [not established].
+- `0E xx` with xx != 01 closes, on the right arm. On the left it does nothing and is still answered C9.
+
+**Reply.** 20 bytes: `0E st v 00 ... 00`. st = `C9` (accepted) or `CA` (refused); v = byte 1 of the request, copied (so `01` for an open, `00` for a close). The request length is not checked.
+
+**When `0E 01` is accepted.** One of: the glasses are awake with nothing on screen; asleep with nothing on screen and no feature run since start-up; or the last feature run (even if it has ended) is one of teleprompter, transcription, QuickNote, Even AI (`0x54` or long press), the older Even AI flow, or one more whose origin is [not established]. Otherwise — the dashboard on screen, for instance — it is refused with `CA` and nothing happens. A refusal depends on that state, not on chance: resending at once gets `CA` again.
+
+**C9 does not mean sound.** The capture does not start in some of the glasses' power modes (low power, charging), and that is not reported. Only inbound `F1` frames prove the microphone is open. The first comes at least 100 ms after the C9 (one block of audio).
+
+**How long it stays open.** Indefinitely. Nothing times out a capture opened by `0E 01` with nothing on screen: not `18`, not a double tap, not a series of failed BLE sends. Only `0E 00` to the right arm closes it. (With a feature screen open, leaving it — `18`, double tap, repeated send failures — also closes it, and the Even AI and transcription screens close it after 20 s and 30 s without their own traffic.)
+
+**Close then open too fast.** After a `0E 00` the capture takes up to about 100 ms to end. A `0E 01` arriving within that time is answered C9 and does nothing: the microphone stays closed. Wait at least 150 ms (or until the `F1` frames stop) before opening again.
+
+**`1C`.** `1C a f t` (master only): a = 0 resumes sending, a != 0 pauses it. It never opens the microphone. Paused, the capture and the encoding go on, the ten-packet queue keeps turning and nothing is sent; on resume up to 1 s of older audio goes first. Sent while the microphone is closed, `1C 00` clears the "closed" flag, and the openers that test it (dashboard wake, Even AI long press) then open nothing until a `0E 00` sets it again.
+
+**Side effect.** The capture runs in the glasses' main thread: work queued there, such as saving settings to flash, waits until the microphone is closed.
+
+**`F1` stream.** `F1 | seq | 200 bytes` = ten LC3 frames of 20 bytes (16 kHz, 10 ms, 16 kbit/s), one packet per 100 ms of audio: 10 packets a second, 2,020 bytes a second. No frame is split across packets.
+- `seq` is one byte, 255 wraps to 0, and it is one counter for the life of the glasses: it starts at 0 at boot and is never set back to zero between sessions.
+- `seq` is taken at sending, once per attempt: a missing number is a packet lost on the way. Audio lost before that leaves no gap: when the link falls a second behind, the queue (10 packets) drops its oldest; during a `1C` pause nothing is sent either.
+- 202-byte notifications need an ATT MTU of at least 205 (a BLE rule). What the glasses do with a smaller MTU: [not established].
+- During a QuickNote recording (below) no `F1` is sent: the audio goes to flash.
+
+**Long press.**
+- Right arm: records a QuickNote into the glasses' flash. No `F5 17`, no `F5 18`, no `F1`. The recording is announced afterwards with `21` (see [notes-notifications-dashboard-navigation.md](notes-notifications-dashboard-navigation.md), section 1). If an app had opened the microphone, the end of the QuickNote closes it.
+- Left arm: starts Even AI. If both arms are connected to the phone, the left arm sends `F5 17`, and the right arm then opens its microphone by itself and streams `F1`: no `0E` is needed (a `0E 01` is accepted and changes nothing). Otherwise nothing is sent and the microphone is not opened.
+- Left release: `F5 18` from the left arm. **The release does not close the microphone.** It stays open while the Even AI screen is up, and that screen can reopen it when it refreshes, until its 20 s watchdog (no `54`/`55`/`56`), an exit, or a `0E 00`. Exact moment of each refresh: [not established].
+- Older Even AI flow: the right arm sends `F5 18` and closes the microphone when it ends.
 
 # 6. Feature exit / start coordination (0x18, 0x50, 0x51) (certain unless noted)
 
@@ -334,7 +368,7 @@ Text content and fields:
 
 ## Translation session sequence (TransSvc)
 1. Native speech session started (method channel, outside BLE).
-2. `1C 00 <from> <to>`.
+2. `1C 00 <from> <to>`. (Analysed in firmware 1.6.6: this does not open the microphone, see 5.1.)
 3. Audio source started: the glasses mic, unless the user chose the phone mic and the app is in the foreground. Phone mic: the app also sends `0E 01` (section 5). Glasses mic: no frame.
 4. `0F "\r"` and `0D "\r"` (clear).
 5. The app waits up to 5 s for the first inbound `F1` frame, else "mic start error" and exit. While running, if no decoded voice chunk arrives for 10 s the mic monitor stops.
