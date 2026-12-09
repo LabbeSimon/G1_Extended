@@ -174,8 +174,20 @@ class FeedbackOutbox {
       });
 
   /// Stores the message, then tries to send it straight away.
-  Future<FeedbackSendResult> submit(FeedbackPayload payload) async {
+  ///
+  /// [onQueued] runs as soon as the message is stored, before any network:
+  /// from then on it is safe, and the form that wrote it can forget it even
+  /// if the send takes a while or the form is closed in the meantime.
+  Future<FeedbackSendResult> submit(
+    FeedbackPayload payload, {
+    FutureOr<void> Function()? onQueued,
+  }) async {
     await enqueue(payload);
+    try {
+      await onQueued?.call();
+    } catch (e) {
+      debugPrint('FeedbackOutbox: onQueued failed: $e');
+    }
     return _lock.protect(() => _attempt(payload.id));
   }
 
@@ -305,12 +317,18 @@ class FeedbackOutbox {
 /// What the user had typed, kept when they leave the form without sending.
 class FeedbackDraft {
   const FeedbackDraft({
+    this.id,
     this.type = FeedbackType.feature,
     this.message = '',
     this.rating,
     this.email = '',
   });
 
+  /// The id the message will be sent under, chosen once per draft and
+  /// kept with it. Sending the same draft again, after leaving the form
+  /// mid-send and coming back, then reaches the outbox and the server under
+  /// the same id, and both store it once.
+  final String? id;
   final FeedbackType type;
   final String message;
   final int? rating;
@@ -327,6 +345,7 @@ class FeedbackDraft {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
       return FeedbackDraft(
+        id: map['id'] as String?,
         type: FeedbackType.fromWire(map['type'] as String?),
         message: map['message'] as String? ?? '',
         rating: map['rating'] as int?,
@@ -346,6 +365,7 @@ class FeedbackDraft {
     await prefs.setString(
       _key,
       jsonEncode({
+        if (id != null) 'id': id,
         'type': type.wire,
         'message': message,
         if (rating != null) 'rating': rating,

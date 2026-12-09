@@ -172,6 +172,18 @@ void main() {
       expect(await outbox.entries(), hasLength(FeedbackOutbox.capacity));
     });
 
+    test('onQueued runs once the message is stored, before any request',
+        () async {
+      var storedFirst = false;
+      await outbox.submit(payload(uuid(1)), onQueued: () async {
+        storedFirst =
+            (await outbox.entries()).single.payload.id == uuid(1) &&
+                requests.isEmpty;
+      });
+      expect(storedFirst, isTrue);
+      expect(await outbox.entries(), isEmpty);
+    });
+
     test('the same message is stored once', () async {
       offline = true;
       await outbox.submit(payload(uuid(1)));
@@ -283,6 +295,11 @@ void main() {
 
       await FeedbackDraft.clear();
       expect((await FeedbackDraft.load()).isEmpty, isTrue);
+    });
+
+    test('keeps the id its message will be sent under', () async {
+      await FeedbackDraft(id: uuid(7), message: 'half written').save();
+      expect((await FeedbackDraft.load()).id, uuid(7));
     });
 
     test('an empty draft is not stored', () async {
