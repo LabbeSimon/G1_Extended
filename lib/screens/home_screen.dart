@@ -627,7 +627,6 @@ class _HomeScreenState extends State<HomeScreen>
                     const SizedBox(height: 8),
                     CaseBatteryReadout(
                       percentage: _caseBattery!.percentage,
-                      suspected: !_caseBattery!.isConfirmed,
                     ),
                   ],
                   const SizedBox(height: 16),

@@ -173,22 +173,12 @@ class BluetoothManager {
   Stream<CaseBattery> get caseBatteryStream =>
       _caseBatteryController.stream;
 
-  /// Records a case reading, preferring the source we trust.
-  ///
-  /// A documented state change always wins. The byte guessed out of a polled
-  /// reply is only accepted while nothing better has arrived, and never
-  /// overwrites a confirmed value — otherwise a poll every ninety seconds
-  /// would quietly replace a known-good number with a suspected one, and the
-  /// display would flicker between two truths.
+  /// Records a case reading (`F5 0F`, sent only while the glasses are in
+  /// the case).
   void updateCaseBattery(CaseBattery reading) {
     final current = _caseBattery;
 
-    if (current != null && current.isConfirmed && !reading.isConfirmed) {
-      return;
-    }
-    if (current != null &&
-        current.percentage == reading.percentage &&
-        current.source == reading.source) {
+    if (current != null && current.percentage == reading.percentage) {
       return;
     }
 

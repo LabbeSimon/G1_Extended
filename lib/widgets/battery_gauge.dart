@@ -314,28 +314,18 @@ class CaseBatteryReadout extends StatelessWidget {
   const CaseBatteryReadout({
     super.key,
     required this.percentage,
-    this.suspected = false,
   });
 
   final int? percentage;
-
-  /// True when the value came from a byte believed to be the case level
-  /// rather than the documented state change.
-  final bool suspected;
 
   @override
   Widget build(BuildContext context) {
     final value = percentage;
     if (value == null) return const SizedBox.shrink();
 
-    // A guess is not shown at all. It used to appear with a question mark,
-    // on the reasoning that a marked guess beats no information — but a
-    // number on a screen is read as a number, the mark is not, and being
-    // told 40% when the case holds 90% is worse than being told nothing.
-    // The byte it came from is consistent with the case level and equally
-    // consistent with a duplicate of something else; until a capture
-    // settles that, silence is the honest output.
-    if (suspected) return const SizedBox.shrink();
+    // Only F5 0F carries the case's level (analysed in the firmware
+    // 1.6.6). A byte of the 2C reply was once taken for it and hidden as a
+    // guess; it was a value from the other temple, and is no longer read.
 
     // The same gauge as the glasses' own line, at the same width, labelled
     // with the case glyph where the pair's line carries L and R. The case

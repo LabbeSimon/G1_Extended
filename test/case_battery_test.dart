@@ -7,7 +7,6 @@ void main() {
       final reading = CaseBatteryParser.fromStateChange([0xF5, 0x0F, 0x4B]);
       expect(reading?.percentage, 75);
       expect(reading?.source, CaseBatterySource.stateChange);
-      expect(reading?.isConfirmed, isTrue);
     });
 
     test('accepts both ends of the range', () {
@@ -40,35 +39,15 @@ void main() {
     });
   });
 
-  group('Polled reply, the suspected source', () {
-    test('reads the candidate byte and says it is only a candidate', () {
-      // The real frame from a capture: both temples at 100, case plugged in.
-      final reading = CaseBatteryParser.fromPolledReply(
-        [0x2C, 0x66, 0x64, 0x64, 0xEF, 0x86, 0x19],
-      );
-      expect(reading?.percentage, 100);
-      expect(reading?.source, CaseBatterySource.polledCandidate);
-      expect(reading?.isConfirmed, isFalse);
-    });
-
-    test('gives nothing when the byte cannot be a percentage', () {
-      // If the hypothesis is wrong, this is what usually happens, and
-      // returning null is what keeps a wrong number off the screen.
+  group('The polled reply', () {
+    test('is never read as the case level', () {
+      // Byte 3 of 2C is a value copied from the other temple (analysed in
+      // the firmware 1.6.6), and a 2C is not an F5 0F.
       expect(
-        CaseBatteryParser.fromPolledReply([0x2C, 0x66, 0x64, 0xE6, 0x5D]),
+        CaseBatteryParser.fromStateChange(
+            [0x2C, 0x66, 0x64, 0x64, 0xEF, 0x86, 0x19]),
         isNull,
       );
-    });
-
-    test('ignores a frame that is not a battery reply', () {
-      expect(
-        CaseBatteryParser.fromPolledReply([0x29, 0x65, 0x15, 0x01]),
-        isNull,
-      );
-    });
-
-    test('does not read past the end of a short frame', () {
-      expect(CaseBatteryParser.fromPolledReply([0x2C, 0x66, 0x64]), isNull);
     });
   });
 }
