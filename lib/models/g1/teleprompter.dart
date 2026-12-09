@@ -1,5 +1,5 @@
-import 'dart:convert';
 import 'dart:typed_data';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 /// How the start frame tells the glasses the script will move.
 enum TeleprompterMode {
@@ -164,7 +164,7 @@ abstract final class TeleprompterProtocol {
     required List<int> fields,
     required String text,
   }) {
-    final body = utf8.encode(text);
+    final body = HashCommands.encode(text);
     final last = packetIndex == packetCount;
     final length = _headerLength + body.length + (last ? _trailerLength : 0);
     final frame = BytesBuilder(copy: false)

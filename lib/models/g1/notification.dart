@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:g1_extended/utils/emoji.dart';
 import 'package:intl/intl.dart';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 class G1Notification {
   final NCSNotification ncsNotification;
@@ -21,7 +22,7 @@ class G1Notification {
   }
 
   Uint8List toBytes() {
-    return Uint8List.fromList(utf8.encode(jsonEncode(toJson())));
+    return Uint8List.fromList(HashCommands.encode(jsonEncode(toJson())));
   }
 
   Future<List<Uint8List>> constructNotification() async {

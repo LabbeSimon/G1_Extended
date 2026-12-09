@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:g1_extended/models/g1/glasses_settings.dart';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 /// Feeding the dashboard's secondary pane with our own content.
 ///
@@ -152,7 +153,8 @@ class NewsCard {
     ];
   }
 
-  static List<int> _clip(String value, int limit) {
+  static List<int> _clip(String text, int limit) {
+    final value = HashCommands.neutralize(text);
     final encoded = utf8.encode(value);
     if (encoded.length <= limit) return encoded;
 

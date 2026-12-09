@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/services/notification_apps.dart';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 class G1Setup {
   bool calendarEnable;
@@ -78,7 +79,7 @@ class G1Setup {
   }
 
   Uint8List toBytes() {
-    return Uint8List.fromList(utf8.encode(jsonEncode(toJson())));
+    return Uint8List.fromList(HashCommands.encode(jsonEncode(toJson())));
   }
 
   Future<List<Uint8List>> constructSetup() async {

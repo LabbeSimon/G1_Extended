@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 /// The glasses' own navigation screen, command 0x0A: a turn arrow from the
 /// glasses' built-in set, the distance to it, the road, and the trip's
@@ -61,7 +62,7 @@ abstract final class NavigationProtocol {
     required String text,
     bool complete = false,
   }) =>
-      _framed(seq, arriveSub, [complete ? 2 : 1, ...utf8.encode(text), 0x00]);
+      _framed(seq, arriveSub, [complete ? 2 : 1, ...HashCommands.encode(text), 0x00]);
 
   /// The answer to [sent]: same command, sequence and sub-command. Picks
   /// the reply out of the stream; whether it says yes is [succeeded].
@@ -89,10 +90,11 @@ abstract final class NavigationProtocol {
 
   /// UTF-8 cut to [max] bytes with an ellipsis, as the official app does,
   /// never mid-character, then the zero that ends the field.
-  static List<int> field(String text, int max) {
-    var bytes = utf8.encode(text.trim());
+  static List<int> field(String raw, int max) {
+    final text = HashCommands.neutralize(raw).trim();
+    var bytes = utf8.encode(text);
     if (bytes.length > max) {
-      var runes = text.trim().runes.toList();
+      var runes = text.runes.toList();
       do {
         runes = runes.sublist(0, runes.length - 1);
         bytes = utf8.encode('${String.fromCharCodes(runes).trimRight()}…');

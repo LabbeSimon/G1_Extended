@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/even_ai.dart';
 import 'package:flutter/foundation.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 // Define AIStatus and ScreenAction constants
 class AIStatus {
@@ -63,7 +62,7 @@ class TextMessage {
     int screenStatus = ScreenAction.NEW_CONTENT | AIStatus.DISPLAYING,
     int seq = 0,
   }) {
-    List<int> textBytes = utf8.encode(textMessage);
+    List<int> textBytes = HashCommands.encode(textMessage);
 
     SendResultPacket result = SendResultPacket(
       command: Commands.SEND_RESULT,

@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:g1_extended/models/g1/commands.dart';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 class NoteConstants {
   static const int FIXED_BYTE = 0x00;
@@ -64,8 +64,8 @@ class Note {
   }
 
   Uint8List buildAddCommand() {
-    Uint8List nameBytes = Uint8List.fromList(utf8.encode(name));
-    Uint8List textBytes = Uint8List.fromList(utf8.encode(text));
+    Uint8List nameBytes = Uint8List.fromList(HashCommands.encode(name));
+    Uint8List textBytes = Uint8List.fromList(HashCommands.encode(text));
 
     int payloadLength = _calculatePayloadLength(nameBytes, textBytes);
     int versioningByte = _getVersioningByte();
