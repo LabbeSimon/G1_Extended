@@ -16,9 +16,8 @@ class Commands {
   /// Always followed by the notification's 4-byte id: see
   /// [ClearNotification], the one builder. Seen in traffic by the community
   /// rather than documented, and never tried here — the app has always
-  /// waited the banner out. Sent
-  /// to both temples, like 0x4B: the spec calls both left-arm commands, and
-  /// routing the notification that way is what made it never appear.
+  /// waited the banner out. Routed like 0x4B: the left temple first, then
+  /// the right.
   static const int CLEAR_NOTIFICATION = 0x4C;
   static const int SILENT_MODE = 0x03;
   static const int BRIGHTNESS = 0x01;

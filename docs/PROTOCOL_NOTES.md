@@ -19,7 +19,7 @@ speaks to a line below, the line says so.
 | | |
 |---|---|
 | `0x4B` notification header | Four bytes: command, notifyId, chunk count, chunk index. The three-byte shape inherited from the fork made the firmware read the count as the id and discard the notification without a sound. Fixed in v1.2.3-beta.6, and pinned by `test/protocol_routing_test.dart` |
-| `0x4B` routing | Both temples. The circulating protocol document calls it a left-arm command; routing it that way is what made notifications never appear. The official app 1.6.5 sends it to the left temple only, with byte 1 at `0x00` and an acknowledgement per packet |
+| `0x4B` routing | Both temples, the left first, as this app sends it and as works on these glasses. Analysed in the firmware 1.6.6, the left temple is where a notification enters: it hands it to the right one, which confirms it to both. So the left is required, the left alone is enough, and the right alone does not go through that handshake. Left-only routing was once blamed for notifications never appearing, while the header above was still missing its notifyId byte. The official app 1.6.5 sends it to the left temple only, with byte 1 at `0x00` and an acknowledgement per packet. All routing: [transport.md](protocol/transport.md#17-which-temple-each-command-goes-to-firmware-166) |
 | `0xF5` sub-code `0x0F` | The charging case's level, 0x00 to 0x64 |
 | `0x06` layout framing | Command, length as a little-endian short counting the header, sync id, then the payload. Every dashboard command this app sends is built this way and works |
 | Text pagination | Five lines to a screen |
