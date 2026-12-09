@@ -23,6 +23,10 @@ dependencies:
   android_package_manager: ^0.7.1
   permission_handler: ^11.3.1
   device_info_plus: ^10.1.0
+  # Our own, in this repository: Android media sessions, so the temples can
+  # drive Spotify or any player without a vendor SDK or an API key.
+  media_sessions:
+    path: packages/media_sessions
 
   # --- Credentials ---
   # Back after being removed with the account system. An assistant endpoint
