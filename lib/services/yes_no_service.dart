@@ -258,6 +258,11 @@ class _GlassesVoice {
   final BluetoothManager _bt = BluetoothManager.singleton;
 
   vosk.Recognizer? _recognizer;
+
+  /// One decoder for the whole question, so the codec carries on from one
+  /// drain to the next. Opened with the microphone, closed after the last
+  /// drain.
+  Lc3LiveDecoder? _decoder;
   Timer? _drainTimer;
   Timer? _silenceTimer;
   Future<void>? _draining;
@@ -286,6 +291,7 @@ class _GlassesVoice {
     final collector = _receiver.voiceCollector;
     collector.reset();
     collector.isRecording = true;
+    _decoder = Lc3LiveDecoder();
     await _bt.setMicrophone(true);
     _micOpen = true;
     if (_stopped) {
@@ -312,14 +318,16 @@ class _GlassesVoice {
   Future<void> _drain({bool finalise = false}) async {
     final recognizer = _recognizer;
     if (_stopped || recognizer == null) return;
-    final encoded = await _receiver.voiceCollector.getAllDataAndReset();
+    final decoder = _decoder;
+    if (decoder == null) return;
+    final packets = await _receiver.voiceCollector.takePackets();
     if (_stopped) return;
-    if (encoded.isNotEmpty) _heard = true;
+    if (packets.isNotEmpty) _heard = true;
 
     try {
       var ended = false;
-      if (encoded.isNotEmpty) {
-        final pcm = await LC3.decodeLC3(Uint8List.fromList(encoded));
+      if (packets.isNotEmpty) {
+        final pcm = await decoder.decode(packets);
         if (_stopped) return;
         if (pcm.isNotEmpty) ended = await recognizer.acceptWaveformBytes(pcm);
       }
@@ -381,6 +389,8 @@ class _GlassesVoice {
 
     // The recogniser is native: not freed under a chunk still being fed.
     await _draining;
+    _decoder?.close();
+    _decoder = null;
     await _release();
   }
 

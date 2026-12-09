@@ -31,6 +31,7 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
   final BluetoothManager _bluetooth = BluetoothManager();
 
   Timer? _drainTimer;
+  Lc3LiveDecoder? _decoder;
   LiveTranscription? _session;
   StreamSubscription<String>? _textSubscription;
   Translate? _display;
@@ -148,10 +149,14 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
 
     _textSubscription = _session!.text.listen(_onCaption);
 
+    // One decoder for the session: the codec carries on from one drain to
+    // the next, and a lost packet is concealed rather than skipped.
+    final decoder = Lc3LiveDecoder();
+    _decoder = decoder;
     _drainTimer = Timer.periodic(_drainInterval, (_) async {
-      final encoded = await receiver.voiceCollector.getAllDataAndReset();
-      if (encoded.isEmpty) return;
-      final pcm = await LC3.decodeLC3(Uint8List.fromList(encoded));
+      final packets = await receiver.voiceCollector.takePackets();
+      if (packets.isEmpty) return;
+      final pcm = await decoder.decode(packets);
       if (pcm.isNotEmpty) await _session?.feed(pcm);
     });
 
@@ -207,6 +212,8 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     _translateDebounce = null;
     _drainTimer?.cancel();
     _drainTimer = null;
+    _decoder?.close();
+    _decoder = null;
 
     await _textSubscription?.cancel();
     _textSubscription = null;
