@@ -6,6 +6,7 @@ import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/bluetooth_background_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/glasses_microphone.dart';
+import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:android_package_manager/android_package_manager.dart';
 import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/bmp.dart';
@@ -221,6 +222,8 @@ class BluetoothManager {
     if (!connected) {
       _stopBatteryMonitoring();
       microphone.connectionLost();
+      // Read again at the next connection rather than trusted from before.
+      GlassesState.instance.reset();
       // Update the notification to show disconnected state, but keep the
       // background service running so it can attempt reconnection.
       _updateBackgroundServiceNotification();
@@ -231,6 +234,7 @@ class BluetoothManager {
       // The allowlist first: until the glasses have it, they discard every
       // notification that arrives.
       unawaited(sendSetup());
+      _readGlassModeSoon();
 
       // A microphone closed while the link was down is still open on the
       // glasses; one still in use is opened again.
@@ -1337,6 +1341,22 @@ class BluetoothManager {
 
   Future<void> sync() async {
     await _sync();
+  }
+
+  /// Reads back whether the glasses are worn, in the case, or in silent
+  /// mode (`2B`). The glasses report those as changes only and do not send
+  /// them again after a reconnection; without this, the app would know
+  /// nothing until the next change. Each temple answers for itself; the
+  /// right one, read last, has the final word.
+  void _readGlassModeSoon() {
+    Future.delayed(const Duration(seconds: 3), () async {
+      for (final side in [GlassSide.left, GlassSide.right]) {
+        if (!isConnected) return;
+        final mode = await GlassesSettingsService.singleton.readGlassMode(side);
+        debugPrint('Glass mode ($side): $mode');
+        if (mode != null) GlassesState.instance.onModeRead(mode);
+      }
+    });
   }
 
   /// Fetches the recordings the glasses made while the phone was away. Asked

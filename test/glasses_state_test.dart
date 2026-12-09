@@ -72,4 +72,48 @@ void main() {
       expect(state.closeCause(), ScreenCloseCause.wearerOrOther);
     });
   });
+
+  group('Read back after a reconnection (2B)', () {
+    test('silent and worn', () {
+      final mode = GlassMode.parse([0x2B, 0x69, 0x0C, 0x06]);
+      expect(mode?.silent, isTrue);
+      expect(mode?.wear, WearState.worn);
+    });
+
+    test('normal, in the case with the lid closed', () {
+      final mode = GlassMode.parse([0x2B, 0x69, 0x0A, 0x0B]);
+      expect(mode?.silent, isFalse);
+      expect(mode?.wear, WearState.inCaseLidClosed);
+    });
+
+    test('a state never reported is not invented', () {
+      expect(GlassMode.parse([0x2B, 0x69, 0x0A, 0xFF])?.wear, isNull);
+      expect(GlassMode.parse([0x2B, 0x69, 0x0A, 0x00])?.wear, isNull);
+      expect(GlassMode.parse([0x2B, 0x69, 0x0A])?.wear, isNull);
+      expect(GlassMode.parse([0x2B, 0x69, 0x33, 0x07])?.silent, isNull);
+    });
+
+    test('not a 2B reply', () {
+      expect(GlassMode.parse([0x2C, 0x66, 0x0C, 0x06]), isNull);
+      expect(GlassMode.parse([0x2B, 0x69]), isNull);
+    });
+
+    test('seeds what the events would have said', () {
+      final state = GlassesState();
+      state.onModeRead(GlassMode.parse([0x2B, 0x69, 0x0A, 0x07])!);
+      expect(state.closeCause(), ScreenCloseCause.notWorn);
+      state.onModeRead(GlassMode.parse([0x2B, 0x69, 0x0C, 0x06])!);
+      expect(state.closeCause(), ScreenCloseCause.silentMode);
+    });
+
+    test('an unreadable byte keeps what was known', () {
+      final state = GlassesState()..onEvent(StateEvent.glassesRemoved.id);
+      state.onModeRead(GlassMode.parse([0x2B, 0x69, 0x33, 0xFF])!);
+      expect(state.wear, WearState.notWorn);
+    });
+
+    test('the command is the single byte', () {
+      expect(GlassMode.buildCommand(), [0x2B]);
+    });
+  });
 }

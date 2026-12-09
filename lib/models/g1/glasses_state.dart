@@ -56,9 +56,44 @@ enum ScreenCloseCause {
   bool get byTheGlasses => this != wearerOrOther;
 }
 
+/// The `2B` reply, analysed in the firmware 1.6.6: `2B 69 <mode> <state>`.
+///
+/// Byte 2 is the display mode, 0x0C in silent mode and 0x0A otherwise.
+/// Byte 3 is the last wear or case state the temple reported (F5 06, 07, 08
+/// or 0B). The glasses do not send that state again after a reconnection —
+/// they only report a change — so this is how it is read back.
+class GlassMode {
+  const GlassMode({required this.silent, this.wear});
+
+  static const int command = 0x2B;
+  static const int _silent = 0x0C;
+  static const int _normal = 0x0A;
+
+  /// Null when byte 2 is neither known value.
+  final bool? silent;
+
+  /// Null when byte 3 is not a wear or case code (nothing reported yet).
+  final WearState? wear;
+
+  static List<int> buildCommand() => const [command];
+
+  static GlassMode? parse(List<int> data) {
+    if (data.length < 3 || data[0] != command) return null;
+    final mode = data[2];
+    return GlassMode(
+      silent: mode == _silent ? true : (mode == _normal ? false : null),
+      wear: data.length > 3 ? WearState.fromCode(data[3]) : null,
+    );
+  }
+
+  @override
+  String toString() => 'silent: $silent, wear: ${wear?.name}';
+}
+
 /// What the glasses last said about themselves: silent mode, wear, case.
 ///
-/// Fed by every F5 event and by the app's own silent-mode command. Lives in the isolate that holds the
+/// Fed by every F5 event, by the app's own silent-mode command and by the
+/// `2B` read after each connection. Lives in the isolate that holds the
 /// glasses, with the receiver.
 class GlassesState {
   GlassesState();
@@ -84,6 +119,11 @@ class GlassesState {
   /// The app turned silent mode on or off itself (`03`). The glasses send
   /// no F5 04 / 05 for it.
   void onSilentSet(bool enabled) => _silent = enabled;
+
+  void onModeRead(GlassMode mode) {
+    _silent = mode.silent ?? _silent;
+    _wear = mode.wear ?? _wear;
+  }
 
   /// Forgets everything, on disconnection: the next connection reads it
   /// again.

@@ -73,6 +73,22 @@ class GlassesSettingsService {
         SilentMode.parseResponse,
       );
 
+  /// Reads one temple's display mode and last wear or case state (`2B`).
+  ///
+  /// The glasses report a wear or case change once and never repeat it, so
+  /// after a reconnection this is the only way to know it again.
+  Future<GlassMode?> readGlassMode(GlassSide side) async {
+    if (!_bluetooth.isConnected) return null;
+    final reply = _receiver.awaitReply(
+      GlassMode.command,
+      side: side,
+      timeout: const Duration(seconds: 1),
+    );
+    await _bluetooth.sendTo(side, GlassMode.buildCommand());
+    final data = await reply;
+    return data == null ? null : GlassMode.parse(data);
+  }
+
   /// Reads one temple's firmware build string (`23 74`).
   ///
   /// [_ask] matches a reply by the command byte the glasses echo back, and
