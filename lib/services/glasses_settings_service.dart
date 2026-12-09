@@ -295,9 +295,13 @@ class GlassesSettingsService {
     await _remember('glasses_wear_detection', enabled);
   }
 
-  Future<void> setSilentMode(bool enabled) async {
+  /// Sets silent mode, then returns the state the glasses report — not
+  /// the one asked for: the `03` answer is C9 whatever happened. Null when
+  /// they do not say.
+  Future<bool?> setSilentMode(bool enabled) async {
     GlassesState.instance.onSilentSet(enabled);
     await _sendBoth(SilentMode.buildSetCommand(enabled));
+    return readSilentMode();
   }
 
   int _nextSequence() => _displaySequence = (_displaySequence + 1) & 0xFF;

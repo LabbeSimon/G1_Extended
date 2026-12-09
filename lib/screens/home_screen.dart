@@ -453,8 +453,9 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _toggleSilentMode() async {
     if (!_bluetooth.isConnected) return;
     final next = !_silentMode;
-    await GlassesSettingsService.singleton.setSilentMode(next);
-    if (mounted) setState(() => _silentMode = next);
+    // What the glasses say they are in, which the 03 answer does not tell.
+    final now = await GlassesSettingsService.singleton.setSilentMode(next);
+    if (mounted) setState(() => _silentMode = now ?? next);
   }
 
   @override

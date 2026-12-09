@@ -186,6 +186,10 @@ abstract final class SilentMode {
 
   /// `03 0C 00` to enable, `03 0A 00` to disable — both arms. The official
   /// app always sends the third byte.
+  ///
+  /// The answer says nothing: per the firmware 1.6.6 (analysed) it is
+  /// `03 C9` every time, a mode the glasses refuse included. Whether the
+  /// mode took is read back with [buildGetCommand].
   static Uint8List buildSetCommand(bool enabled) => Uint8List.fromList([
         SettingsCommands.setSilentMode,
         enabled ? _on : _off,

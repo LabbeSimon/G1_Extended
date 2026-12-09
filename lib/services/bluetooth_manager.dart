@@ -12,6 +12,7 @@ import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/bmp.dart';
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/command_guard.dart';
+import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/crc.dart';
 import 'package:g1_extended/models/g1/dashboard.dart';
 import 'package:g1_extended/models/g1/setup.dart';
@@ -1623,9 +1624,8 @@ class BluetoothManager {
     // The glasses send no F5 04 / 05 for a mode the app sets: noted here, so
     // the screen closings it causes are not taken for the wearer's.
     GlassesState.instance.onSilentSet(enabled);
-    // Send silent mode command to glasses
-    List<int> command = [0x03, enabled ? 0x0C : 0x0A];
-    await sendCommandToGlasses(command);
+    // The answer, 03 C9, comes whatever the glasses did with it.
+    await sendCommandToGlasses(SilentMode.buildSetCommand(enabled));
   }
 
   Future<void> clearGlassesDisplay() async {

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 
@@ -96,6 +98,25 @@ void main() {
     test('parses both states from a get response', () {
       expect(SilentMode.parseResponse([0x2B, 0x69, 0x0C, 0x06]), isTrue);
       expect(SilentMode.parseResponse([0x2B, 0x69, 0x0A, 0x08]), isFalse);
+    });
+
+    test('the state is read back with 2B, never taken from the 03 answer',
+        () {
+      // 03 is answered C9 whatever the glasses did (firmware 1.6.6).
+      final service =
+          File('lib/services/glasses_settings_service.dart').readAsStringSync();
+      final set = service.indexOf('Future<bool?> setSilentMode(');
+      expect(set, greaterThan(0));
+      final body = service.substring(set, service.indexOf('\n  }\n', set));
+      expect(body, contains('readSilentMode()'));
+    });
+
+    test('every silent mode write is the three-byte one', () {
+      for (final entity in Directory('lib').listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        expect(entity.readAsStringSync().contains('[0x03, enabled'), isFalse,
+            reason: entity.path);
+      }
     });
   });
 
