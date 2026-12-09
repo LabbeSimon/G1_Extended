@@ -446,16 +446,17 @@ class GlassesSettingsService {
     }
   }
 
-  /// Every settings command, every reply-carrying request included.
+  /// Every settings command, every reply-carrying request included, to the
+  /// temples the routing table names. Despite the name, kept to spare a
+  /// rename, that is not always both.
   ///
-  /// These used to go to the right arm alone, on the strength of the
-  /// protocol notes — the same notes that turned out to route notifications
-  /// and the allowlist to the wrong arm too. even_glasses, a reference this
-  /// app was never forked from and so shares no bug with, sends every
-  /// settings command to both temples unconditionally; nothing here has
-  /// been confirmed as genuinely one-arm. A reply reaching both radios
-  /// completes the request on the first arrival and the second is logged
-  /// and dropped, harmlessly.
+  /// Analysed in the firmware 1.6.6: most settings are applied by each
+  /// temple on its own and go to both; a reply reaching both radios
+  /// completes the request on the first arrival and the second is dropped,
+  /// harmlessly. The head-up angle and its read, the horizontal pitch of the
+  /// calibration and the dashboard lock belong to the right temple, the
+  /// master, which alone runs the IMU: they go to the right only, so the
+  /// value read back is the one in use. See `CommandRouting`.
   Future<void> _sendBoth(List<int> command) async {
     await _bluetooth.sendCommandToGlasses(command);
   }

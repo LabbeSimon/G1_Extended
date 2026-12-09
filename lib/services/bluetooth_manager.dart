@@ -11,6 +11,7 @@ import 'package:android_package_manager/android_package_manager.dart';
 import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/bmp.dart';
 import 'package:g1_extended/models/g1/command_guard.dart';
+import 'package:g1_extended/models/g1/command_routing.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/crc.dart';
 import 'package:g1_extended/models/g1/dashboard.dart';
@@ -36,6 +37,7 @@ import 'package:g1_extended/services/notification_history.dart';
 import 'package:g1_extended/services/voice_command_runner.dart';
 import 'package:g1_extended/services/notifications_listener.dart';
 import 'package:g1_extended/services/stops_manager.dart';
+import 'package:g1_extended/services/temple_router.dart';
 import 'package:g1_extended/services/open_meteo_weather_service.dart';
 import 'package:g1_extended/utils/glasses_text.dart';
 import 'package:g1_extended/utils/utils.dart';
@@ -908,17 +910,6 @@ class BluetoothManager {
     });
   }
 
-  /// Sends to the left temple only.
-  ///
-  /// The protocol assigns each command an arm: notifications (0x4B) and
-  /// their allowlist (0x04) are documented left-arm commands, and
-  /// broadcasting them to the pair is how a notification could be built
-  /// correctly, chunked correctly, sent — and never appear.
-  Future<bool> sendToLeft(List<int> command) {
-    LensEmulator.mirror.consume(command);
-    return _writeTo(leftGlass, command);
-  }
-
   /// Sends to one temple only, for requests whose reply does not name the
   /// side that answered.
   ///
@@ -946,34 +937,52 @@ class BluetoothManager {
 
   static const int _writeAttempts = 3;
 
-  /// Sends the same bytes to both temples, and cares whether they arrive.
+  late final TempleRouter _router = TempleRouter(
+    write: (side, frame) =>
+        _writeTo(side == GlassSide.left ? leftGlass : rightGlass, frame),
+    awaitRightReply: (frame, timeout) => BluetoothReciever.singleton.awaitReply(
+      frame[0],
+      side: GlassSide.right,
+      timeout: timeout,
+      accept: CommandRouting.replyMatcher(frame),
+    ),
+  );
+
+  /// Sends a frame to the temples [CommandRouting] names for it, and cares
+  /// whether it arrives.
+  ///
+  /// Analysed in the firmware 1.6.6: the right temple is the master, and
+  /// nothing written to one temple is replayed to the other. Content goes
+  /// to both, the left first, then the right, whose answer is waited for;
+  /// notifications need the left; the settings the right relays and what
+  /// only the right runs (the IMU, voice recordings) go to the right alone;
+  /// the rest to each temple. See [TempleRoute].
   ///
   /// Failures used to be swallowed one level down, so a write landing on the
   /// left and dropped on the right returned as a success and left the two
   /// lenses disagreeing until something else happened to write to them.
   ///
-  /// Returns true only when both sides took it.
+  /// Returns true only when every temple the route requires took it.
   Future<bool> sendCommandToGlasses(List<int> command) async {
     // The mirror is fed here rather than inside _writeTo: this is the one
     // place a command passes exactly once, and a mirror that saw the same
     // bytes twice would reassemble every chunked transfer wrong.
     LensEmulator.mirror.consume(command);
 
-    final left = await _writeTo(leftGlass, command);
-    final right = await _writeTo(rightGlass, command);
+    final result = await _router.send(command);
 
-    if (left != right) {
+    if (result.outOfStep) {
       // One temple has the new content and the other has the old. Flag it so
       // the next sync rewrites everything rather than leaving the pair
       // mismatched for as long as nothing else is displayed.
       debugPrint('BluetoothManager: write reached '
-          '${left ? "left" : "right"} only — lenses out of step');
+          '${result.left ? "left" : "right"} only — lenses out of step');
       _displayOutOfStep = true;
-    } else if (left && right) {
+    } else if (result.route == TempleRoute.display && result.ok) {
       _displayOutOfStep = false;
     }
 
-    return left && right;
+    return result.ok;
   }
 
   /// Writes to one temple, retrying a few times before giving up.
@@ -1162,16 +1171,17 @@ class BluetoothManager {
     G1Notification notif = G1Notification(ncsNotification: notification);
     List<Uint8List> notificationChunks = await notif.constructNotification();
 
-    // Both arms, as the reference implementation sends it — not left-arm
-    // only.
+    // Routed as a notification: the left temple first, then the right.
     //
-    // The protocol document names 0x4B a left-arm command, with a question
-    // mark on the byte range that suggests the writer was not certain
-    // either. Routing it to the left arm alone, on the strength of that
-    // document, is what actually broke delivery: notifications stopped
-    // reaching the lens entirely. The upstream app this was forked from
-    // sends every notification to both temples and is the one known-working
-    // reference here; the document loses to it.
+    // Analysed in the firmware 1.6.6, the left temple is where a
+    // notification enters: it hands it to the right one, which confirms it
+    // to both. The left alone is enough and both work; the right alone is
+    // not. Both are kept, as this app has always sent them and as works on
+    // real glasses, but only the left's write decides success.
+    //
+    // Left-only routing was once blamed for notifications never showing;
+    // the header was missing its notifyId byte at the time too (see
+    // docs/PROTOCOL_NOTES.md), and the firmware says the left is enough.
     for (Uint8List chunk in notificationChunks) {
       await sendCommandToGlasses(chunk);
       await Future.delayed(
@@ -1400,8 +1410,8 @@ class BluetoothManager {
   Future<void> sendSetup() async {
     if (!isConnected) return;
     try {
-      // Both arms — see sendNotification for why the document's left-arm
-      // claim is not trusted here.
+      // Both temples: each keeps its own allowlist, and the left one, which
+      // takes notifications in, must have it.
       final setup = await (await G1Setup.generateSetup()).constructSetup();
       for (final command in setup) {
         await sendCommandToGlasses(command);
