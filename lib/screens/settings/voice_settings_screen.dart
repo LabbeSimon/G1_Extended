@@ -263,28 +263,23 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
           const Divider(),
 
           _header('Temple gestures'),
-          FutureBuilder<SharedPreferences>(
-            future: SharedPreferences.getInstance(),
-            builder: (context, snapshot) {
-              final prefs = snapshot.data;
-              final on = prefs?.getBool('recall_on_left_tap') ?? false;
-              return SwitchListTile(
-                value: on,
-                title: const Text('Left tap recalls a notification'),
-                subtitle: const Text(
-                  'Off by default, because the glasses already use this '
-                  'gesture: on the dashboard it opens their own notification '
-                  'list. Turning it on puts two handlers on one tap, and the '
-                  'firmware usually wins — you get Even AI instead.',
-                ),
-                onChanged: prefs == null
-                    ? null
-                    : (value) async {
-                        await prefs.setBool('recall_on_left_tap', value);
-                        if (context.mounted) setState(() {});
-                      },
-              );
-            },
+          // There used to be a "left tap recalls a notification" switch
+          // here. Analysed in the firmware 1.6.6, a tap on the dashboard, a
+          // notification or the idle lens never reaches the phone, so the
+          // switch could not work; it only ever fired on a hold's release.
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              'Hold the temple that starts Even AI and speak: the app '
+              'records while you hold and transcribes when you let go. A '
+              'hold on the other temple records the glasses\' own quick '
+              'note, which the app fetches and turns into a note.\n\n'
+              'Single taps only reach the app on its own text pages (an '
+              'answer, a question, the music card, the teleprompter). On '
+              'the dashboard, a notification or the idle lens the glasses '
+              'keep them, so the app cannot give them a meaning there.',
+              style: TextStyle(fontSize: 12),
+            ),
           ),
           const Divider(),
 

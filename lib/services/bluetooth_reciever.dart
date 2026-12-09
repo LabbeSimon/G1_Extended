@@ -7,7 +7,6 @@ import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/dictation_service.dart';
-import 'package:g1_extended/services/notification_history.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/models/g1/voice_note.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
@@ -16,7 +15,6 @@ import 'package:g1_extended/services/voice_recordings.dart';
 import 'package:g1_extended/services/yes_no_service.dart';
 import 'package:g1_extended/utils/lc3.dart';
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // Added import
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -380,35 +378,6 @@ class BluetoothReciever {
   /// How long the official app lets the touchpad be held for Even AI.
   static const Duration _holdLimit = Duration(seconds: 33);
 
-  /// Puts a recent notification back on the lens.
-  ///
-  /// Repeated taps walk further back, which is why the history keeps a
-  /// cursor rather than only the newest.
-  /// Whether we answer the left tap ourselves. Off by default: the glasses
-  /// already do something with it.
-  Future<bool> _recallOnLeftTap() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool('recall_on_left_tap') ?? false;
-  }
-
-  Future<void> _recallNotification() async {
-    // The tap is handled in whichever isolate holds the glasses; the
-    // notifications were recorded in whichever isolate the stream reached.
-    // The file bridges the two — without this line, "Nothing recent" on a
-    // phone that buzzed all morning.
-    await NotificationHistory.singleton.ensureLoaded();
-    final recalled = NotificationHistory.singleton.recallNext();
-    final bt = BluetoothManager();
-
-    try {
-      await bt.sendPriorityText(
-        recalled?.forGlasses() ?? 'Nothing recent',
-      );
-    } catch (e) {
-      debugPrint('Could not recall a notification: $e');
-    }
-  }
-
   /// Start capturing speech after a touchpad press.
   Future<void> _beginDictation(GlassSide side) async {
     if (_isCapturing) {
@@ -584,24 +553,15 @@ class BluetoothReciever {
           break;
         }
 
+        // 0x18 is the release of the hold that sent 0x17, never a tap:
+        // analysed in the firmware 1.6.6, a single tap on the dashboard, a
+        // notification or the idle lens is not sent to the phone at all.
+        // This branch used to answer a "left tap" here, with a notification
+        // recall, and could only ever fire on a hold's release.
         if (_isCapturing) {
           await _finishDictation(side);
-          break;
-        }
-
-        // A tap on the left temple is the firmware's own gesture, and it
-        // already means something there: on the dashboard it opens the
-        // notification list, inside it it moves to the next one. Answering
-        // it ourselves put two handlers on one gesture and the firmware won
-        // — what the wearer saw was Even AI opening instead of a recall.
-        //
-        // So we stand aside by default. The recall still exists and is
-        // still useful when the firmware's own list is not what you want;
-        // it is behind a setting rather than fighting for the gesture.
-        if (await _recallOnLeftTap()) {
-          await _recallNotification();
         } else {
-          debugPrint('[$side] Left tap left to the firmware');
+          debugPrint('[$side] Hold released with no capture running');
         }
         break;
 
