@@ -110,6 +110,21 @@ void main() {
     expect(backup, contains('souffleur'));
   });
 
+  test('pending feedback and the invitation stay on this install', () async {
+    SharedPreferences.setMockInitialValues({
+      'feedback_outbox_v1': '[{"id":"abc","message":"Please add maps"}]',
+      'feedback_draft_v1': 'half a sentence',
+      'feedback_invite_days': 4,
+      'wake_word': 'souffleur',
+    });
+
+    final backup = await SettingsBackup.export();
+    expect(backup, isNot(contains('Please add maps')));
+    expect(backup, isNot(contains('half a sentence')));
+    expect(backup, isNot(contains('feedback_invite_days')));
+    expect(backup, contains('souffleur'));
+  });
+
   group('Refusals a person can act on', () {
     test('not JSON', () async {
       expect(() => SettingsBackup.restore('hello'),
