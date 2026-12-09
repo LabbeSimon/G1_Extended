@@ -3,6 +3,11 @@ import 'dart:typed_data';
 
 /// The glasses microphone, as it arrives: LC3 at 16 kHz, 10 ms frames of 20
 /// bytes, ten frames to a `F1 seq …` packet.
+///
+/// Analysed in firmware 1.6.6: a live packet is `F1 | seq | 200 bytes`, ten
+/// whole frames, one packet per 100 ms of audio — ten a second. Recordings
+/// fetched from the glasses' flash are the same frames, joined end to end
+/// and cut into 190-byte chunks, so there a frame can straddle two chunks.
 class GlassesAudio {
   GlassesAudio._();
 
@@ -35,6 +40,13 @@ class VoicePacket {
 /// ahead means packets were lost in between), up to 128 behind is a late
 /// arrival, zero is a repeat. Nothing here assumes the packet 255 arrives,
 /// which is what the wrap used to hinge on.
+///
+/// Analysed in firmware 1.6.6, the number is one counter for the life of
+/// the glasses: it is never set back to zero between two sessions, so a
+/// stream starts anywhere and [reset] is needed at every new one. It is
+/// taken when a packet is sent, not when its audio is captured: a missing
+/// number is a packet lost on the way to the phone, but audio the glasses
+/// dropped themselves leaves no gap in the numbers (see [Lc3StreamDecoder]).
 class PacketSequence {
   int? _newest;
 
@@ -79,6 +91,13 @@ abstract class Lc3FrameDecoder {
 /// together. Here the decoder carries over, a gap is concealed for as long
 /// as it lasted (up to [maxConcealedFrames]), and the bytes of a frame split
 /// across two packets are joined.
+///
+/// Only losses on the link can be concealed. Analysed in firmware 1.6.6,
+/// the glasses queue ten packets (one second); when the link falls further
+/// behind they drop the oldest, and while the stream is paused with `1C`
+/// nothing is sent at all — and the sequence number skips neither time,
+/// since it is given at sending. That audio is gone without a trace: the
+/// packets on either side of it decode as if they followed on.
 class Lc3StreamDecoder {
   Lc3StreamDecoder(
     this._decoder, {
