@@ -208,12 +208,12 @@ void main() {
 
         async.elapse(const Duration(milliseconds: 950));
         expect(seen, isEmpty);
-        // Both asked twice, then the silent one left alone.
-        expect(asked.where((side) => side == GlassSide.left), hasLength(2));
+        // The right answers: the left is never asked.
+        expect(asked.where((side) => side == GlassSide.left), isEmpty);
 
         async.elapse(const Duration(seconds: 1));
         expect(seen, [HeadGesture.nod]);
-        expect(asked.where((side) => side == GlassSide.left), hasLength(2));
+        expect(asked.where((side) => side == GlassSide.left), isEmpty);
         // About ten requests a second.
         expect(asked.where((side) => side == GlassSide.right).length,
             inInclusiveRange(18, 21));
@@ -238,13 +238,16 @@ void main() {
       });
     });
 
-    test('both temples answer: the one whose pitch moves is kept', () {
+    test('the right silent at first, both answer: the one that moves is kept',
+        () {
       fakeAsync((async) {
         final asked = <GlassSide>[];
         final source = sourceFor(
           async,
           (side, elapsed) {
             if (side == GlassSide.left) return 0; // no IMU running
+            // Two requests lost: both temples are asked after that.
+            if (elapsed < const Duration(milliseconds: 150)) return null;
             // A head at rest is never quite still.
             return noddingAt(elapsed) + (elapsed.inMilliseconds ~/ 100) % 2;
           },
@@ -255,7 +258,7 @@ void main() {
         async.elapse(const Duration(seconds: 2));
         expect(seen, [HeadGesture.nod]);
         expect(asked.where((side) => side == GlassSide.left).length,
-            lessThanOrEqualTo(3));
+            inInclusiveRange(1, 3));
         subscription.cancel();
         async.flushMicrotasks();
       });
@@ -275,10 +278,11 @@ void main() {
         final subscription = source.watch().listen(seen.add);
         async.elapse(const Duration(milliseconds: 500));
         expect(fallback.watching, 1);
-        // Two rounds of asking, then no more.
-        expect(asked, hasLength(4));
+        // Two rounds of asking the right, two of asking both, then no more.
+        expect(asked, hasLength(6));
+        expect(asked.take(2), everyElement(GlassSide.right));
         async.elapse(const Duration(seconds: 2));
-        expect(asked, hasLength(4));
+        expect(asked, hasLength(6));
 
         fallback.nod();
         async.flushMicrotasks();

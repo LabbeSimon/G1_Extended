@@ -404,11 +404,13 @@ typedef PitchReader = Future<int?> Function(GlassSide side);
 
 /// Nods from the head's pitch, polled with `#p` while a question waits.
 ///
-/// Asks both temples at first — only one carries the IMU, and which one is
-/// not known — and keeps those that answer with a pitch. If both do, the
-/// one whose pitch moves is kept as soon as the other's has not. Each
-/// reading goes through a [PitchNodDetector]; what the nods mean is up to
-/// [meaning].
+/// Asks the right temple first: analysed in the firmware 1.6.6, it is the
+/// master, the only one that runs the IMU. The left one is never asked
+/// while the right answers. Should the right stay silent for
+/// [probeRounds] rounds, both are asked, as before that was known, and
+/// those that answer with a pitch are kept; if both do, the one whose pitch
+/// moves is kept as soon as the other's has not. Each reading goes through
+/// a [PitchNodDetector]; what the nods mean is up to [meaning].
 ///
 /// When no temple answers, or answers stop, [fallback] takes over for the
 /// rest of the question — the head-up threshold, which then lowers the
@@ -441,9 +443,9 @@ class PitchNodSource implements HeadGestureSource {
   /// two bytes and each reply twenty.
   static const Duration defaultPollEvery = Duration(milliseconds: 100);
 
-  /// Rounds of asking both temples before deciding `#p` gets no answer.
-  /// One lost frame is not a firmware without `#p`; more would only delay
-  /// the fallback.
+  /// Rounds of asking the right temple, then both, before deciding `#p`
+  /// gets no answer. One lost frame is not a firmware without `#p`; more
+  /// would only delay the fallback.
   static const int probeRounds = 2;
 
   /// Requests in a row a temple may leave unanswered before it is given
@@ -513,10 +515,9 @@ class _PitchWatch {
   }
 
   Future<void> _poll() async {
-    final tracks = {
-      for (final side in GlassSide.values)
-        side: _PitchTrack(source._detector()),
-    };
+    // The right temple alone first; both only if it stays silent.
+    final tracks = {GlassSide.right: _PitchTrack(source._detector())};
+    var rightFirst = true;
     var probing = true;
     var round = 0;
 
@@ -546,6 +547,22 @@ class _PitchWatch {
       if (probing) {
         final allAnswered = tracks.values.every((track) => track.answered);
         if (!allAnswered && round < PitchNodSource.probeRounds) {
+          await _pace(started);
+          continue;
+        }
+        if (rightFirst && !allAnswered) {
+          // Not the firmware the right temple was found to be the master
+          // in: ask both, and keep whichever answers and moves.
+          debugPrint('PitchNodSource: the right temple does not answer #p, '
+              'asking both');
+          rightFirst = false;
+          round = 0;
+          tracks
+            ..clear()
+            ..addAll({
+              for (final side in GlassSide.values)
+                side: _PitchTrack(source._detector()),
+            });
           await _pace(started);
           continue;
         }
