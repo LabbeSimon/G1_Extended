@@ -8,6 +8,7 @@ import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/dictation_service.dart';
 import 'package:g1_extended/services/notification_history.dart';
+import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/models/g1/voice_note.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/services/voice_recordings.dart';
@@ -511,6 +512,11 @@ class BluetoothReciever {
     // A running teleprompter takes the taps itself; switching the microphone
     // off here would also stop it following the reader's voice.
     if (GlassesTeleprompter.isActive && (subcmd == 0 || subcmd == 1)) return;
+
+    // The player's gestures: the double-tap shortcut, and taps while the
+    // now-playing card is up. Whatever it does not claim carries on below,
+    // and a tap off the card is never claimed.
+    if (await NowPlayingService.singleton.handleGesture(side, subcmd)) return;
 
     final bt = BluetoothManager();
     switch (subcmd) {
