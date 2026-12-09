@@ -106,6 +106,16 @@ class TextMessage {
     );
   }
 
+  /// Five lines to a page, and never fewer than one page.
+  ///
+  /// This read `((lines + 4) / 5).ceil()`, a rounding-up written twice: the
+  /// division was not an integer one, so two to five lines came out as two
+  /// pages, six to ten as three. The glasses were told of a page that never
+  /// came, and the streaming path asked for lines past the end of the text.
+  @visibleForTesting
+  static int pagesFor(int lineCount) =>
+      lineCount <= 0 ? 1 : (lineCount + 4) ~/ 5;
+
   /// The text as lens lines. See [LensLayout.wrap] for why a line break in
   /// the text is honoured rather than counted as part of a word.
   List<String> _formatTextLines(String textMessage) =>
@@ -113,7 +123,7 @@ class TextMessage {
 
   List<List<int>> constructSendText() {
     List<String> lines = _formatTextLines(text);
-    int totalPages = ((lines.length + 4) / 5).ceil(); // 5 lines per page
+    int totalPages = pagesFor(lines.length);
 
     List<List<int>> packets = [];
 
@@ -174,7 +184,7 @@ class TextMessage {
   /// Used during streaming to avoid re-sending all pages on every update.
   List<int> constructStreamingText() {
     List<String> lines = _formatTextLines(text);
-    int totalPages = ((lines.length + 4) / 5).ceil();
+    int totalPages = pagesFor(lines.length);
 
     // Get the last page's lines
     int lastPageStart = (totalPages - 1) * 5;
