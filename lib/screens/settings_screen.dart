@@ -11,6 +11,7 @@ import 'package:g1_extended/screens/settings/clocks_screen.dart';
 import 'package:g1_extended/screens/settings/extensions_screen.dart';
 import 'package:g1_extended/screens/settings/sensors_screen.dart';
 import 'package:g1_extended/screens/settings/custom_cards_screen.dart';
+import 'package:g1_extended/screens/settings/device_information_screen.dart';
 import 'package:g1_extended/screens/settings/dashboard_screen.dart';
 import 'package:g1_extended/screens/settings/notifications_screen.dart';
 import 'package:g1_extended/screens/settings/display_settings_screen.dart';
@@ -217,20 +218,30 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    PixelArt(
-                      rows: PixelArtwork.glasses,
-                      size: 18,
-                      color:
-                          _isConnected ? AppColors.ink : AppColors.inkFaint,
-                    ),
-                    const SizedBox(width: 14),
-                    Text(
-                      _isConnected ? 'My G1' : 'Not connected',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ],
+                // The name leads to what the glasses are: serial number,
+                // firmware, addresses — and unpairing.
+                InkWell(
+                  onTap: _openDeviceInformation,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Row(
+                    children: [
+                      PixelArt(
+                        rows: PixelArtwork.glasses,
+                        size: 18,
+                        color:
+                            _isConnected ? AppColors.ink : AppColors.inkFaint,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          _isConnected ? 'My G1' : 'Not connected',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right,
+                          size: 20, color: AppColors.inkFaint),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 18),
                 if (_isConnected) ...[
@@ -258,6 +269,15 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _openDeviceInformation() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const DeviceInformationScreen()),
+    );
+    // Unpairing there leaves nothing to show here.
+    if (mounted) _loadSerials();
   }
 
   /// One line when both temples report the same serial, one per temple
@@ -401,6 +421,12 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
         title: 'World clocks',
         subtitle: 'Other places\' time, in a note slot.',
         builder: (_) => const ClocksScreen(),
+      ),
+      _SettingsEntry(
+        pixels: PixelArtwork.glasses,
+        title: 'Device information',
+        subtitle: 'Serial number, firmware, Bluetooth address, unpair.',
+        builder: (_) => const DeviceInformationScreen(),
       ),
       _SettingsEntry(
         pixels: PixelArtwork.info,
