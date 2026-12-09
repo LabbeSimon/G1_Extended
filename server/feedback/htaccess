@@ -2,6 +2,11 @@
 # /g1/feedback           -> feedback.php (POST, the message)
 # /g1/feedback/challenge -> feedback.php (GET, the proof-of-work puzzle)
 # Everything else under /g1/ is untouched (index.php still redirects to /G1/).
+
+# Apache refuses a body over 16 KiB (413) before PHP reads a byte of it;
+# feedback.php keeps its own, tighter 8 KiB limit behind this one.
+LimitRequestBody 16384
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /g1/
