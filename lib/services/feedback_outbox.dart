@@ -10,7 +10,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/feedback.dart';
-import 'package:g1_extended/models/g1/device_information.dart';
 import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:g1_extended/services/proof_of_work.dart';
 
@@ -386,10 +385,7 @@ Future<FeedbackTechInfo> collectFeedbackTechInfo() async {
   }
 
   try {
-    final versions =
-        await GlassesSettingsService.singleton.cachedFirmwareVersions();
-    firmware = FirmwareVersion.describe(
-        left: versions.left, right: versions.right);
+    firmware = await GlassesSettingsService.singleton.cachedFirmwareVersion();
   } catch (e) {
     debugPrint('Feedback: no firmware version: $e');
   }

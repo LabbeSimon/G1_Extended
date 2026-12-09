@@ -69,11 +69,17 @@ abstract final class GlassesAdvertisement {
       serial != null && serial.length >= 14 ? 'Even G1 $serial' : 'Even G1';
 }
 
-/// The firmware version carried by the `2C` device-information reply.
+/// The firmware versions carried by the `2C` device-information reply.
 ///
-/// The reply holds two version triplets: bytes 7 to 9 and bytes 10 to 12.
-/// The official app shows the first when the right temple answered and the
-/// second when the left one did, and treats "0.0.0" as "not known".
+/// The reply holds two version triplets, and per the firmware 1.6.6
+/// (analysed) they are the same in either temple's reply: bytes 7 to 9 are
+/// the version of the master temple, bytes 10 to 12 that of the slave.
+/// Which temple is the master is set by the hardware; which side that is
+/// on a given pair is not established. The official app reads the first
+/// triplet when the right temple answered and the second when the left
+/// one did — that is, it takes the right temple for the master. This app
+/// no longer does: it names them master and slave. "0.0.0" means "not
+/// known".
 abstract final class FirmwareVersion {
   static const int command = 0x2C;
 
@@ -81,11 +87,18 @@ abstract final class FirmwareVersion {
   /// The same bytes the battery poll sends: one request feeds both.
   static Uint8List buildCommand() => Uint8List.fromList([command, 0x01]);
 
-  static String? fromDeviceInfo(List<int> data, GlassSide side) {
+  /// Both versions from one reply, whichever temple sent it.
+  static ({String? master, String? slave})? fromDeviceInfo(List<int> data) {
     if (data.length < 13 || data[0] != command) return null;
-    final at = side == GlassSide.right ? 7 : 10;
-    final version = '${data[at]}.${data[at + 1]}.${data[at + 2]}';
-    return version == '0.0.0' ? null : version;
+    String? at(int i) {
+      final version = '${data[i]}.${data[i + 1]}.${data[i + 2]}';
+      return version == '0.0.0' ? null : version;
+    }
+
+    final master = at(7);
+    final slave = at(10);
+    if (master == null && slave == null) return null;
+    return (master: master, slave: slave);
   }
 
   /// The version inside the `23 74` build string ("... ver 1.4.5, ...").
@@ -94,8 +107,18 @@ abstract final class FirmwareVersion {
     return RegExp(r'ver\s*(\d+\.\d+\.\d+)').firstMatch(build)?.group(1);
   }
 
-  /// Both temples' versions as one line: one number when they agree.
-  static String? describe({String? left, String? right}) {
+  /// The `2C` versions as one line: one number when they agree.
+  static String? describe({String? master, String? slave}) {
+    if (master == null && slave == null) return null;
+    if (master == null || slave == null || master == slave) {
+      return 'V ${master ?? slave}';
+    }
+    return 'Master V $master · Slave V $slave';
+  }
+
+  /// The versions each temple gives of itself in its build string, for
+  /// when `2C` goes unanswered: here the side is known.
+  static String? describeTemples({String? left, String? right}) {
     if (left == null && right == null) return null;
     if (left == null || right == null || left == right) {
       return 'V ${left ?? right}';

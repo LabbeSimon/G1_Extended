@@ -136,49 +136,62 @@ class GlassesSettingsService {
     return HeadPitch.parse(data);
   }
 
-  /// Reads both temples' firmware versions from the `2C` reply, as the
-  /// official app does, one temple after the other: the reply does not say
-  /// which temple answered. A temple that stays silent falls back to the
-  /// version in its build string, then to the last one read.
-  Future<({String? left, String? right})> readFirmwareVersions() async {
-    final left = await _readFirmwareVersion(GlassSide.left);
-    final right = await _readFirmwareVersion(GlassSide.right);
-    return (left: left, right: right);
-  }
-
-  /// The versions from the last successful read.
-  Future<({String? left, String? right})> cachedFirmwareVersions() async {
+  /// Reads the glasses' firmware versions, as one line for display.
+  ///
+  /// One `2C` reply carries both — the master temple's and the slave's,
+  /// whichever temple sends it — so the left temple is asked, and the
+  /// right one only if the left stays silent. When neither answers, each
+  /// temple's build string gives its own version; then the last line read.
+  Future<String?> readFirmwareVersion() async {
     final prefs = await SharedPreferences.getInstance();
-    return (
-      left: prefs.getString(_firmwareKey(GlassSide.left)),
-      right: prefs.getString(_firmwareKey(GlassSide.right)),
+    if (!_bluetooth.isConnected) return prefs.getString(_firmwareKey);
+
+    String? described;
+    for (final side in GlassSide.values) {
+      final reply = _receiver.awaitReply(
+        FirmwareVersion.command,
+        side: side,
+        timeout: const Duration(seconds: 2),
+      );
+      await _bluetooth.sendTo(side, FirmwareVersion.buildCommand());
+      final data = await reply;
+      final versions = data == null ? null : FirmwareVersion.fromDeviceInfo(data);
+      if (versions != null) {
+        described = FirmwareVersion.describe(
+          master: versions.master,
+          slave: versions.slave,
+        );
+        break;
+      }
+    }
+
+    described ??= FirmwareVersion.describeTemples(
+      left: FirmwareVersion.fromBuildString(
+        await readFirmwareBuild(GlassSide.left),
+      ),
+      right: FirmwareVersion.fromBuildString(
+        await readFirmwareBuild(GlassSide.right),
+      ),
     );
+    if (described == null) return prefs.getString(_firmwareKey);
+    await prefs.setString(_firmwareKey, described);
+    return described;
   }
 
-  static String _firmwareKey(GlassSide side) =>
-      'glasses_firmware_${side == GlassSide.left ? 'left' : 'right'}';
-
-  Future<String?> _readFirmwareVersion(GlassSide side) async {
+  /// The line from the last successful read.
+  Future<String?> cachedFirmwareVersion() async {
     final prefs = await SharedPreferences.getInstance();
-    final key = _firmwareKey(side);
-    if (!_bluetooth.isConnected) return prefs.getString(key);
-
-    final reply = _receiver.awaitReply(
-      FirmwareVersion.command,
-      side: side,
-      timeout: const Duration(seconds: 2),
-    );
-    await _bluetooth.sendTo(side, FirmwareVersion.buildCommand());
-    final data = await reply;
-
-    final version = (data == null
-            ? null
-            : FirmwareVersion.fromDeviceInfo(data, side)) ??
-        FirmwareVersion.fromBuildString(await readFirmwareBuild(side));
-    if (version == null) return prefs.getString(key);
-    await prefs.setString(key, version);
-    return version;
+    return prefs.getString(_firmwareKey);
   }
+
+  static const String _firmwareKey = 'glasses_firmware';
+
+  /// Where versions were kept per temple, when `2C` was read as "right
+  /// temple first": no longer written, removed on unpair.
+  static const List<String> _legacyFirmwareKeys = [
+    'glasses_firmware_left',
+    'glasses_firmware_right',
+  ];
 
   Future<Duration?> readUptime() => _ask(
         DeviceInfo.buildUptimeCommand(),
@@ -371,8 +384,11 @@ class GlassesSettingsService {
     await _bluetooth.forgetGlasses();
 
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_firmwareKey);
+    for (final key in _legacyFirmwareKeys) {
+      await prefs.remove(key);
+    }
     for (final side in GlassSide.values) {
-      await prefs.remove(_firmwareKey(side));
       await prefs.remove(
         'glasses_serial_${side == GlassSide.left ? 'left' : 'right'}',
       );

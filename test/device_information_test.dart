@@ -72,7 +72,7 @@ void main() {
 
   group('FirmwareVersion', () {
     // 2C, status, battery, second byte, voltage, current, temperature,
-    // then the right triplet and the left triplet, padded to 20 bytes.
+    // then the master's triplet and the slave's, padded to 20 bytes.
     final reply = [
       0x2C, 0x66, 0x64, 0x64, 0xEF, 0x80, 0x19,
       1, 6, 5, //
@@ -84,28 +84,23 @@ void main() {
       expect(FirmwareVersion.buildCommand(), [0x2C, 0x01]);
     });
 
-    test('reads bytes 7 to 9 from the right temple', () {
-      expect(FirmwareVersion.fromDeviceInfo(reply, GlassSide.right), '1.6.5');
-    });
-
-    test('reads bytes 10 to 12 from the left temple', () {
-      expect(FirmwareVersion.fromDeviceInfo(reply, GlassSide.left), '1.6.4');
+    test('reads the master at 7 to 9 and the slave at 10 to 12', () {
+      final versions = FirmwareVersion.fromDeviceInfo(reply);
+      expect(versions?.master, '1.6.5');
+      expect(versions?.slave, '1.6.4');
     });
 
     test('treats 0.0.0 as unknown', () {
+      final noSlave = [...reply]..setRange(10, 13, [0, 0, 0]);
+      expect(FirmwareVersion.fromDeviceInfo(noSlave)?.slave, isNull);
+      expect(FirmwareVersion.fromDeviceInfo(noSlave)?.master, '1.6.5');
       final blank = [...reply]..setRange(7, 13, [0, 0, 0, 0, 0, 0]);
-      expect(FirmwareVersion.fromDeviceInfo(blank, GlassSide.right), isNull);
+      expect(FirmwareVersion.fromDeviceInfo(blank), isNull);
     });
 
     test('refuses short replies and other commands', () {
-      expect(
-        FirmwareVersion.fromDeviceInfo(reply.sublist(0, 12), GlassSide.left),
-        isNull,
-      );
-      expect(
-        FirmwareVersion.fromDeviceInfo([0x34, ...reply.skip(1)], GlassSide.right),
-        isNull,
-      );
+      expect(FirmwareVersion.fromDeviceInfo(reply.sublist(0, 12)), isNull);
+      expect(FirmwareVersion.fromDeviceInfo([0x34, ...reply.skip(1)]), isNull);
     });
 
     test('pulls the version out of the build string', () {
@@ -120,12 +115,23 @@ void main() {
       expect(FirmwareVersion.fromBuildString(null), isNull);
     });
 
-    test('describes both temples in one line', () {
-      expect(FirmwareVersion.describe(left: '1.6.5', right: '1.6.5'), 'V 1.6.5');
-      expect(FirmwareVersion.describe(right: '1.6.5'), 'V 1.6.5');
-      expect(FirmwareVersion.describe(left: '1.6.4', right: '1.6.5'),
-          'L V 1.6.4 · R V 1.6.5');
+    test('describes master and slave in one line, never as left and right',
+        () {
+      expect(FirmwareVersion.describe(master: '1.6.5', slave: '1.6.5'),
+          'V 1.6.5');
+      expect(FirmwareVersion.describe(slave: '1.6.5'), 'V 1.6.5');
+      expect(FirmwareVersion.describe(master: '1.6.5', slave: '1.6.4'),
+          'Master V 1.6.5 · Slave V 1.6.4');
       expect(FirmwareVersion.describe(), isNull);
+    });
+
+    test('build strings, which each temple gives of itself, keep the side',
+        () {
+      expect(FirmwareVersion.describeTemples(left: '1.6.6', right: '1.6.6'),
+          'V 1.6.6');
+      expect(FirmwareVersion.describeTemples(left: '1.6.4', right: '1.6.5'),
+          'L V 1.6.4 · R V 1.6.5');
+      expect(FirmwareVersion.describeTemples(), isNull);
     });
   });
 

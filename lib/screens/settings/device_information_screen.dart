@@ -16,8 +16,8 @@ typedef _Pair = ({String? left, String? right});
 /// shows it, and the button that forgets them.
 ///
 /// Each value is read the way the official app reads it: the name and the
-/// serial number from the temples' advertisement, the firmware version from
-/// the `2C` reply, the addresses from the Bluetooth link. The warranty
+/// serial number from the temples' advertisement, the firmware versions from
+/// the `2C` reply (the master temple's and the slave's, not left and right), the addresses from the Bluetooth link. The warranty
 /// period is left out on purpose: the official app asks Even Realities'
 /// server for it, by serial number, and this app talks to no server of
 /// theirs. A row that could only ever say "unavailable" would be noise.
@@ -35,7 +35,7 @@ class _DeviceInformationScreenState extends State<DeviceInformationScreen> {
 
   _Pair _advertised = (left: null, right: null);
   _Pair _templeSerials = (left: null, right: null);
-  _Pair _firmware = (left: null, right: null);
+  String? _firmware;
   ({String? id, String? name}) _left = (id: null, name: null);
   ({String? id, String? name}) _right = (id: null, name: null);
   String? _appVersion;
@@ -54,7 +54,7 @@ class _DeviceInformationScreenState extends State<DeviceInformationScreen> {
     final info = await PackageInfo.fromPlatform();
     final advertised = await _bluetooth.advertisedSerials();
     final templeSerials = await _service.cachedSerials();
-    final firmware = await _service.cachedFirmwareVersions();
+    final firmware = await _service.cachedFirmwareVersion();
     final left = await _bluetooth.savedTemple(GlassSide.left);
     final right = await _bluetooth.savedTemple(GlassSide.right);
     if (!mounted) return;
@@ -71,7 +71,7 @@ class _DeviceInformationScreenState extends State<DeviceInformationScreen> {
     setState(() => _reading = true);
     try {
       if (_bluetooth.isConnected) {
-        final fresh = await _service.readFirmwareVersions();
+        final fresh = await _service.readFirmwareVersion();
         if (mounted) setState(() => _firmware = fresh);
         final serials = await _service.readSerials();
         if (mounted) setState(() => _templeSerials = serials);
@@ -149,7 +149,7 @@ class _DeviceInformationScreenState extends State<DeviceInformationScreen> {
       ),
       _Row(
         'Firmware version',
-        FirmwareVersion.describe(left: _firmware.left, right: _firmware.right),
+        _firmware,
         missing: 'Read when connected',
       ),
       _Row(
