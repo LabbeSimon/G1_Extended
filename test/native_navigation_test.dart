@@ -97,13 +97,18 @@ void main() {
     expect(link.sent, hasLength(sent), reason: 'already gone, nothing to close');
   });
 
-  test('silent mode ends the screen too', () async {
+  test('a double tap ends the screen, a single tap or silent mode does not',
+      () async {
     final events = StreamController<int>();
-    final nav = NativeNavigation(link: _Link(), wearerEvents: events.stream);
+    final link = _Link();
+    final nav = NativeNavigation(link: link, wearerEvents: events.stream);
     final ended = nav.ended.first;
     expect(await nav.show(_route), isTrue);
-    events.add(0x01); // a single tap is only a page turn
-    events.add(0x04);
+    events.add(0x01); // a page turn
+    events.add(0x04); // silent mode: left to the heartbeat
+    await Future<void>.delayed(Duration.zero);
+    expect(nav.isOpen, isTrue);
+    events.add(0x00);
     expect(await ended, NavigationEnd.wearer);
     expect(nav.isOpen, isFalse);
     await events.close();

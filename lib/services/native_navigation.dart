@@ -10,8 +10,8 @@ import 'package:g1_extended/services/glasses_teleprompter.dart';
 
 /// Why the navigation screen went away without being closed from here.
 enum NavigationEnd {
-  /// The wearer dismissed it: a double tap, silent mode, or a heartbeat
-  /// answer saying the screen is gone. They do not want it back right away.
+  /// The wearer dismissed it: a double tap, or a heartbeat answer saying
+  /// the screen is gone. They do not want it back right away.
   wearer,
 
   /// The link was lost: the glasses disconnected, or stopped answering the
@@ -160,13 +160,15 @@ class NativeNavigation {
     }));
   }
 
-  /// A double tap leaves any screen on the glasses, and silent mode mutes
-  /// them; the official app ends its navigation on either.
+  /// A double tap leaves any screen on the glasses; the official app ends
+  /// its navigation on it. It also does on silent mode, but this app sets
+  /// silent mode itself at every sync when the display is switched off, so
+  /// that one is left to the heartbeat: if the screen is really gone, its
+  /// next answer says so.
   void _onWearerEvent(int subcommand) {
     if (!_open) return;
-    if (subcommand == StateEvent.touchbarDoubleTap.id ||
-        subcommand == StateEvent.silentModeOn.id) {
-      _end(NavigationEnd.wearer, 'event 0x${subcommand.toRadixString(16)}');
+    if (subcommand == StateEvent.touchbarDoubleTap.id) {
+      _end(NavigationEnd.wearer, 'double tap');
     }
   }
 
