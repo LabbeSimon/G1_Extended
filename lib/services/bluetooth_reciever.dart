@@ -56,6 +56,14 @@ class BluetoothReciever {
   /// official app uses the crc as a recording's identity the same way.
   final Set<int> _savedNoteCrcs = {};
 
+  /// Downloads that arrived damaged, by the crc (or minus the id) of the
+  /// recording, with how many times. One gets a second fetch; after that
+  /// what arrived is kept, the glasses copy is left alone, and it is not
+  /// fetched again during this run.
+  final Map<int, int> _damagedNotes = {};
+
+  static int _noteKey(VoiceNote note) => note.crc ?? -note.index;
+
   bool get _noteDownloadInFlight {
     final started = _noteDownloadStarted;
     return _noteDownload != null &&
@@ -73,7 +81,9 @@ class BluetoothReciever {
     await right.sendData(VoiceNote.buildListCommand(_noteSyncId++));
   }
 
-  /// Rolls with each 0x1E exchange, echoed back by the firmware.
+  /// Rolls with each 0x1E exchange. Analysed in firmware 1.6.6, only the
+  /// delete (04) answer echoes it; the list (01) and the download chunks
+  /// (02) carry a counter of the glasses' own instead.
   int _noteSyncId = 0;
 
   // Speech to text setup
@@ -686,7 +696,11 @@ class BluetoothReciever {
       for (final entry in notif.entries) {
         if (entry.crc != null && _savedNoteCrcs.contains(entry.crc)) {
           // Already on the phone; its delete did not take. Ask again.
-          right.sendData(entry.buildDeleteCommand(_noteSyncId++));
+          if (entry.isDeletable) {
+            right.sendData(entry.buildDeleteCommand(_noteSyncId++));
+          }
+        } else if ((_damagedNotes[_noteKey(entry)] ?? 0) >= 2) {
+          // Kept as it arrived, twice damaged: not fetched again this run.
         } else {
           next ??= entry;
         }
@@ -744,6 +758,36 @@ class BluetoothReciever {
     _noteDownloadCrc = null;
     _noteDownloadStarted = null;
 
+    final bt = BluetoothManager();
+
+    // Chunks are not acknowledged: counted complete, a transfer can still
+    // miss one, with a repeat counted in its place. The list's crc covers
+    // exactly what is downloaded (analysed in firmware 1.6.6), so a damaged
+    // transfer is fetched once more before anything is saved or deleted.
+    var keepGlassesCopy = false;
+    if (!download.isIntact(crc)) {
+      final note = VoiceNote(index: index, crc: crc);
+      final damaged = (_damagedNotes[_noteKey(note)] ?? 0) + 1;
+      _damagedNotes[_noteKey(note)] = damaged;
+      final why = download.isWhole
+          ? 'crc ${download.crc.toRadixString(16)}, '
+              'listed ${crc?.toRadixString(16)}'
+          : 'chunks missing';
+      debugPrint('[$side] Voice note #$index damaged ($why), try $damaged');
+      if (damaged < 2) {
+        final right = bt.rightGlass;
+        if (right != null) {
+          _noteDownload = VoiceNoteDownload(index);
+          _noteDownloadCrc = crc;
+          _noteDownloadStarted = DateTime.now();
+          await right.sendData(note.buildFetchCommand(_noteSyncId++));
+        }
+        return;
+      }
+      // Damaged twice: what arrived is kept, and so is the original.
+      keepGlassesCopy = true;
+    }
+
     if (encoded.isEmpty) {
       debugPrint('[$side] Voice note carried no audio; glasses copy kept');
       return;
@@ -758,8 +802,6 @@ class BluetoothReciever {
       encoded: encoded,
       source: RecordingSource.glassesNote,
     );
-
-    final bt = BluetoothManager();
 
     if (raw == null) {
       // Nothing reached disk, so the glasses hold the only copy and it
@@ -779,10 +821,15 @@ class BluetoothReciever {
     // decoder runs, so that a decoder taking the app down cannot leave the
     // same recording on the glasses to be fetched, and fail, at every
     // connection. The id to delete is the one the list gave, which is what
-    // the download echoed back.
-    if (crc != null) _savedNoteCrcs.add(crc);
-    await bt.rightGlass
-        ?.sendData(VoiceNote(index: index).buildDeleteCommand(_noteSyncId++));
+    // the download echoed back. A damaged copy does not free the slot.
+    final note = VoiceNote(index: index);
+    if (keepGlassesCopy) {
+      debugPrint('[$side] Voice note #$index kept as it arrived; '
+          'the glasses copy stays');
+    } else if (note.isDeletable) {
+      if (crc != null) _savedNoteCrcs.add(crc);
+      await bt.rightGlass?.sendData(note.buildDeleteCommand(_noteSyncId++));
+    }
 
     final kept = await _decodeKept(side: side, raw: raw, encoded: encoded);
     await _transcribeKept(

@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' show getCrc32;
 import 'package:g1_extended/models/g1/commands.dart';
-import 'package:flutter/foundation.dart';
 
 class NoteSubCommands {
   static const int REQUEST_AUDIO_INFO = 0x01;
@@ -46,7 +46,16 @@ class VoiceNote {
     ]);
   }
 
+  /// The glasses hold four recordings, ids 1 to 4. Analysed in firmware
+  /// 1.6.6, a delete (04) with any id from 5 up erases all of them, so no
+  /// other id is ever sent one.
+  bool get isDeletable => index >= 1 && index <= 4;
+
+  /// Deletes this recording. Check [isDeletable] first.
   Uint8List buildDeleteCommand(int syncid) {
+    if (!isDeletable) {
+      throw ArgumentError.value(index, 'index', 'not a recording id (1-4)');
+    }
     return Uint8List.fromList([
       Commands.QUICK_NOTE_ADD,
       0x06,
@@ -66,6 +75,12 @@ class VoiceNote {
 /// which is how the official Even app decides a transfer is done. It never
 /// trusts an index to be the last one, only the running count, so a dropped
 /// or reordered packet cannot end the transfer early.
+///
+/// Analysed in firmware 1.6.6: the chunks carry at most 190 bytes, are not
+/// acknowledged, and are numbered from 1 to `total`. The crc the list gives
+/// for a recording is the standard CRC-32 (zlib) of exactly the bytes the
+/// download carries, so [isIntact] can tell a whole transfer from one with
+/// a hole or a repeat counted in its place.
 class VoiceNoteDownload {
   VoiceNoteDownload(this.id);
 
@@ -112,18 +127,43 @@ class VoiceNoteDownload {
     return true;
   }
 
+  /// Every chunk, indices 1 to [total], arrived.
+  bool get isWhole {
+    if (_total == 0 || _chunks.length != _total) return false;
+    for (var index = 1; index <= _total; index++) {
+      if (!_chunks.containsKey(index)) return false;
+    }
+    return true;
+  }
+
+  /// The chunks joined in order, exactly as the glasses stored them.
+  Uint8List get bytes {
+    final ordered = _chunks.keys.toList()..sort();
+    final out = BytesBuilder(copy: false);
+    for (final key in ordered) {
+      out.add(_chunks[key]!);
+    }
+    return out.takeBytes();
+  }
+
+  /// CRC-32 (zlib) of [bytes].
+  int get crc => getCrc32(bytes);
+
+  /// Whether the transfer is whole and, when the list gave one, matches
+  /// [expectedCrc].
+  bool isIntact(int? expectedCrc) {
+    if (!isWhole) return false;
+    return expectedCrc == null || crc == expectedCrc;
+  }
+
   /// The joined audio with the opening click removed, as the official app
   /// stores it. Empty until at least one packet has arrived.
   Uint8List get audio {
-    final ordered = _chunks.keys.toList()..sort();
-    final out = <int>[];
-    for (final key in ordered) {
-      out.addAll(_chunks[key]!);
-    }
+    final out = bytes;
     if (out.length > leadingBytesToDrop) {
-      return Uint8List.fromList(out.sublist(leadingBytesToDrop));
+      return Uint8List.sublistView(out, leadingBytesToDrop);
     }
-    return Uint8List.fromList(out);
+    return out;
   }
 }
 

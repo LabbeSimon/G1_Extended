@@ -29,6 +29,54 @@ List<int> packet({
 }
 
 void main() {
+  group('Checking a download', () {
+    // CRC-32 (zlib) of the ASCII bytes "123456789", the standard check value.
+    const check = 0xCBF43926;
+    final digits = '123456789'.codeUnits;
+
+    test('chunks numbered from 1, whole, matching the listed crc', () {
+      final d = VoiceNoteDownload(2);
+      d.add(packet(total: 2, index: 2, id: 2, payload: digits.sublist(5)));
+      d.add(packet(total: 2, index: 1, id: 2, payload: digits.sublist(0, 5)));
+      expect(d.isComplete, isTrue);
+      expect(d.isWhole, isTrue);
+      expect(d.bytes, digits);
+      expect(d.crc, check);
+      expect(d.isIntact(check), isTrue);
+      expect(d.isIntact(null), isTrue);
+    });
+
+    test('a different crc is a damaged transfer', () {
+      final d = VoiceNoteDownload(1);
+      d.add(packet(total: 1, index: 1, id: 1, payload: digits));
+      expect(d.isIntact(check ^ 1), isFalse);
+    });
+
+    test('a repeat counted in place of a lost chunk is not whole', () {
+      final d = VoiceNoteDownload(1);
+      d.add(packet(total: 2, index: 1, id: 1, payload: digits.sublist(0, 5)));
+      d.add(packet(total: 2, index: 1, id: 1, payload: digits.sublist(0, 5)));
+      expect(d.isComplete, isTrue, reason: 'counted as the official app does');
+      expect(d.isWhole, isFalse);
+      expect(d.isIntact(null), isFalse);
+    });
+
+    test('an index from 0 is not the firmware numbering', () {
+      final d = VoiceNoteDownload(1);
+      d.add(packet(total: 2, index: 0, id: 1, payload: [1]));
+      d.add(packet(total: 2, index: 1, id: 1, payload: [2]));
+      expect(d.isWhole, isFalse);
+    });
+
+    test('the crc covers the opening bytes the audio drops', () {
+      final body = List.generate(500, (i) => i & 0xFF);
+      final d = VoiceNoteDownload(1);
+      d.add(packet(total: 1, index: 1, id: 1, payload: body));
+      expect(d.bytes.length, 500);
+      expect(d.audio.length, 100);
+    });
+  });
+
   group('VoiceNoteDownload', () {
     test('joins chunks in index order, not arrival order', () {
       final d = VoiceNoteDownload(7);
