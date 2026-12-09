@@ -542,6 +542,10 @@ function g1fb_daily(): int
 
 /* ---------------------------------------------------------------- main */
 
+// Included with G1FB_LIBRARY defined (an SMTP check run under PHP-FPM, for
+// instance): the functions only, no request handled.
+if (defined('G1FB_LIBRARY')) return;
+
 if (PHP_SAPI === 'cli') {
     if (($argv[1] ?? '') === 'daily') exit(g1fb_daily());
     fwrite(STDERR, "usage: sudo -u www php feedback.php daily\n");
