@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
+import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
 
 /// A movement of the head that means something.
@@ -15,12 +19,12 @@ enum HeadGesture {
 
 /// Anything that can tell a nod or a shake from the glasses.
 ///
-/// An interface because the one source known today is a poor one: the
-/// glasses report no motion, only the head crossing the display angle (see
-/// [TiltNodSource]). If a better signal turns up in the firmware — a raw
-/// IMU stream, or a gesture command nobody has named yet — it plugs in here
-/// with YesNoService.addHeadSource, and the yes/no question gains it
-/// without anything else changing.
+/// Two exist. [PitchNodSource] polls the head's pitch with `#p` and sees a
+/// nod from any position; [TiltNodSource] only sees the head crossing the
+/// display angle, and is what remains for glasses that do not answer `#p`.
+/// Neither can see a shake: the glasses do not report the head turning
+/// about the vertical. A source plugs in with YesNoService.addHeadSource,
+/// and the yes/no question gains it without anything else changing.
 abstract class HeadGestureSource {
   /// For logs.
   String get name;
@@ -362,5 +366,246 @@ class TiltNodSource implements HeadGestureSource {
       },
     );
     return controller.stream;
+  }
+}
+
+/// What the nods seen in the pitch mean.
+///
+/// Today every nod is a yes and nothing reads as no: a shake turns the
+/// head about the vertical, which the glasses do not report over BLE. If
+/// another movement is chosen for no — two nods close together, say — it
+/// is a [NodMeaning] that reports [HeadGesture.shake] and lists it in
+/// [gestures], handed to [PitchNodSource]; nothing else changes. Which
+/// movement that should be is not decided.
+abstract class NodMeaning {
+  /// What [read] may report. The question on the lens promises these.
+  Set<HeadGesture> get gestures;
+
+  /// The answers, from the nods as they come. Free to hold a nod back for
+  /// a while to see whether another follows.
+  Stream<HeadGesture> read(Stream<PitchNod> nods);
+}
+
+/// Every nod is a yes.
+class NodIsYes implements NodMeaning {
+  const NodIsYes();
+
+  @override
+  Set<HeadGesture> get gestures => const {HeadGesture.nod};
+
+  @override
+  Stream<HeadGesture> read(Stream<PitchNod> nods) =>
+      nods.map((_) => HeadGesture.nod);
+}
+
+/// One temple's pitch, in hundredths of a degree, or null when it did not
+/// answer.
+typedef PitchReader = Future<int?> Function(GlassSide side);
+
+/// Nods from the head's pitch, polled with `#p` while a question waits.
+///
+/// Asks both temples at first — only one carries the IMU, and which one is
+/// not known — and keeps those that answer with a pitch. If both do, the
+/// one whose pitch moves is kept as soon as the other's has not. Each
+/// reading goes through a [PitchNodDetector]; what the nods mean is up to
+/// [meaning].
+///
+/// When no temple answers, or answers stop, [fallback] takes over for the
+/// rest of the question — the head-up threshold, which then lowers the
+/// head-up angle as it always has. While `#p` answers, the fallback is not
+/// watched at all, so the angle is left alone.
+///
+/// Nothing is written to the glasses but the request itself.
+class PitchNodSource implements HeadGestureSource {
+  PitchNodSource({
+    this.fallback,
+    PitchReader? read,
+    this.meaning = const NodIsYes(),
+    this.pollEvery = defaultPollEvery,
+    DateTime Function()? now,
+    PitchNodDetector Function()? detector,
+  })  : _read = read ?? _readGlasses,
+        _now = now ?? DateTime.now,
+        _detector = detector ?? _defaultDetector;
+
+  static Future<int?> _readGlasses(GlassSide side) =>
+      GlassesSettingsService.singleton.readHeadPitch(side);
+
+  static PitchNodDetector _defaultDetector() => PitchNodDetector(
+        log: (message) => debugPrint('PitchNodSource: $message'),
+      );
+
+  /// About 10 Hz. The glasses refresh the pitch about 12 times a second
+  /// with the head down and 26 with it up; a nod is away from rest for
+  /// 300 ms or more, so it is read at least three times. Each request is
+  /// two bytes and each reply twenty.
+  static const Duration defaultPollEvery = Duration(milliseconds: 100);
+
+  /// Rounds of asking both temples before deciding `#p` gets no answer.
+  /// One lost frame is not a firmware without `#p`; more would only delay
+  /// the fallback.
+  static const int probeRounds = 2;
+
+  /// Requests in a row a temple may leave unanswered before it is given
+  /// up: half a second or more without a pitch, longer than a nod.
+  static const int maxMisses = 5;
+
+  final HeadGestureSource? fallback;
+  final NodMeaning meaning;
+  final Duration pollEvery;
+  final PitchReader _read;
+  final DateTime Function() _now;
+  final PitchNodDetector Function() _detector;
+
+  @override
+  String get name => 'head pitch (#p)';
+
+  /// Drawn on the lens before anyone knows whether `#p` will answer, so
+  /// the fallback's gestures are included.
+  @override
+  Set<HeadGesture> get gestures =>
+      {...meaning.gestures, ...?fallback?.gestures};
+
+  @override
+  Stream<HeadGesture> watch() {
+    _PitchWatch? watch;
+    late final StreamController<HeadGesture> controller;
+    controller = StreamController<HeadGesture>(
+      onListen: () {
+        watch = _PitchWatch(this, controller)..start();
+      },
+      onCancel: () => watch?.stop(),
+    );
+    return controller.stream;
+  }
+}
+
+/// One temple being polled during a question.
+class _PitchTrack {
+  _PitchTrack(this.detector);
+
+  final PitchNodDetector detector;
+  int? first;
+  bool answered = false;
+
+  /// True once its pitch has changed: a temple whose IMU is not running
+  /// may answer, but always with the same value.
+  bool moving = false;
+  int misses = 0;
+}
+
+/// The polling for one question, from [start] to [stop].
+class _PitchWatch {
+  _PitchWatch(this.source, this.out);
+
+  final PitchNodSource source;
+  final StreamController<HeadGesture> out;
+  final StreamController<PitchNod> _nods = StreamController<PitchNod>();
+  StreamSubscription<HeadGesture>? _answers;
+  StreamSubscription<HeadGesture>? _fallback;
+  bool _stopped = false;
+
+  void start() {
+    _answers = source.meaning
+        .read(_nods.stream)
+        .listen(out.add, onError: out.addError);
+    unawaited(_poll());
+  }
+
+  Future<void> _poll() async {
+    final tracks = {
+      for (final side in GlassSide.values)
+        side: _PitchTrack(source._detector()),
+    };
+    var probing = true;
+    var round = 0;
+
+    while (!_stopped) {
+      final started = source._now();
+      final sides = tracks.keys.toList();
+      final readings = await Future.wait(sides.map(source._read));
+      if (_stopped) return;
+      final at = source._now();
+      round++;
+
+      for (var i = 0; i < sides.length; i++) {
+        final track = tracks[sides[i]]!;
+        final pitch = readings[i];
+        if (pitch == null) {
+          track.misses++;
+          continue;
+        }
+        track.answered = true;
+        track.misses = 0;
+        final first = track.first ??= pitch;
+        if (pitch != first) track.moving = true;
+        final nod = track.detector.onSample(pitch, at);
+        if (nod != null) _nods.add(nod);
+      }
+
+      if (probing) {
+        final allAnswered = tracks.values.every((track) => track.answered);
+        if (!allAnswered && round < PitchNodSource.probeRounds) {
+          await _pace(started);
+          continue;
+        }
+        probing = false;
+        tracks.removeWhere((_, track) => !track.answered);
+        if (tracks.isEmpty) {
+          _fallBack('no temple answers #p');
+          return;
+        }
+        debugPrint('PitchNodSource: #p answered by '
+            '${tracks.keys.map((side) => side.name).join(' and ')}');
+      } else {
+        tracks.removeWhere((side, track) {
+          final lost = track.misses >= PitchNodSource.maxMisses;
+          if (lost) {
+            debugPrint('PitchNodSource: ${side.name} stopped answering');
+          }
+          return lost;
+        });
+        if (tracks.isEmpty) {
+          _fallBack('#p stopped answering');
+          return;
+        }
+      }
+
+      // Both answer and only one moves: the other is not running an IMU.
+      final moving = [
+        for (final entry in tracks.entries)
+          if (entry.value.moving) entry.key,
+      ];
+      if (tracks.length > 1 && moving.length == 1) {
+        tracks.removeWhere((side, _) => side != moving.single);
+        debugPrint('PitchNodSource: the pitch comes from the '
+            '${moving.single.name} temple');
+      }
+
+      await _pace(started);
+    }
+  }
+
+  /// Waits out the rest of the polling period begun at [started].
+  Future<void> _pace(DateTime started) async {
+    final wait = source.pollEvery - source._now().difference(started);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+  }
+
+  void _fallBack(String why) {
+    final fallback = source.fallback;
+    debugPrint('PitchNodSource: $why'
+        '${fallback == null ? '' : ', falling back to ${fallback.name}'}');
+    if (fallback == null || _stopped) return;
+    _fallback = fallback.watch().listen(out.add, onError: out.addError);
+  }
+
+  Future<void> stop() async {
+    _stopped = true;
+    // Both let go at once: the fallback's own cleanup (putting the head-up
+    // angle back) does not wait behind the other cancel.
+    final cancels = [_answers?.cancel(), _fallback?.cancel()];
+    unawaited(_nods.close());
+    await Future.wait(cancels.nonNulls);
   }
 }
