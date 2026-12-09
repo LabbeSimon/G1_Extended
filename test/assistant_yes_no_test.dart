@@ -215,16 +215,49 @@ void main() {
       expect(result['tool_use_id'], 'x');
     });
 
-    test('a question too long for the lens is cut to fit', () async {
+    test('a question too long for the lens is never cut, nor asked',
+        () async {
+      final asked = <String>[];
+      assistant.askWearer = (question) async {
+        asked.add(question);
+        return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
+      };
+      final requests = await talk([
+        _asks('Voulez-vous vraiment ${'très ' * 60}longtemps ?'),
+        _says('D\'accord.')
+      ], () async => assistant.ask('?'));
+      expect(asked, isEmpty);
+      final result = ((requests[1]['messages'] as List)[2]['content'] as List)
+          .single as Map;
+      expect(result['is_error'], isTrue);
+      expect(result['content'], YesNoRefusal.tooLong.explanation);
+    });
+
+    test('a question that fits is shown whole', () async {
       final asked = <String>[];
       assistant.askWearer = (question) async {
         asked.add(question);
         return null;
       };
-      await talk([_asks('Voulez-vous vraiment ${'très ' * 60}longtemps ?'),
-        _says('D\'accord.')], () async => assistant.ask('?'));
+      // 150 characters: four lines at 40, the most a question may take.
+      final question = '${'word ' * 29}ok?';
+      await talk([_asks(question), _says('D\'accord.')],
+          () async => assistant.ask('?'));
+      expect(asked.single, question);
       expect(LensLayout.wrap(asked.single, 40).length,
           lessThanOrEqualTo(WearerQuestions.questionLines));
+    });
+
+    test('a question the glasses refuse to show is an error for Claude',
+        () async {
+      assistant.askWearer =
+          (_) async => throw const YesNoNotAsked(YesNoRefusal.tooLong);
+      final requests = await talk(
+          [_asks('On y va ?'), _says('Rien n\'a été fait.')],
+          () async => assistant.ask('Lance le minuteur'));
+      final result = ((requests[1]['messages'] as List)[2]['content'] as List)
+          .single as Map;
+      expect(result['is_error'], isTrue);
     });
   });
 

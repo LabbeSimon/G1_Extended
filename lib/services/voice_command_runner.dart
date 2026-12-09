@@ -70,7 +70,7 @@ class VoiceCommandRunner {
   Future<String> _house(String sentence) async {
     final result = await HomeAssistantService.singleton.converse(sentence);
     return switch (result) {
-      HaOk(:final text) => text,
+      HaOk(:final text) => HomeAssistantService.shorten(text),
       HaFailure(:final reason) => reason,
     };
   }

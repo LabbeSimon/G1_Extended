@@ -531,9 +531,14 @@ class AssistantService {
     }
 
     final shown = WearerQuestions.forLens(question, width: width);
+    if (shown == null) {
+      return WearerQuestions.notAskedBlock(id, YesNoRefusal.tooLong);
+    }
     YesNoResult? result;
     try {
       result = await askWearer(shown);
+    } on YesNoNotAsked catch (e) {
+      return WearerQuestions.notAskedBlock(id, e.reason);
     } catch (e) {
       // Whatever went wrong on the glasses, the model still gets its
       // result, and "no answer" is what the wearer experienced.
@@ -660,10 +665,16 @@ class AssistantService {
             return AssistantAnswer(shorten(ok.text));
           }
 
-          final shown = WearerQuestions.forLens(ok.text, width: width);
+          final shown =
+              WearerQuestions.houseQuestionForLens(ok.text, width: width);
+          // A question the wearer never read: the thread is let go, so a
+          // "oui" dictated later cannot confirm it either.
+          if (shown == null) return _notAsked(YesNoRefusal.tooLong);
           YesNoResult? answer;
           try {
             answer = await askWearer(shown);
+          } on YesNoNotAsked catch (e) {
+            return _notAsked(e.reason);
           } catch (e) {
             debugPrint('AssistantService: the yes/no question failed: $e');
           }
@@ -682,6 +693,11 @@ class AssistantService {
           );
       }
     }
+  }
+
+  AssistantAnswer _notAsked(YesNoRefusal reason) {
+    _houseConversation = null;
+    return AssistantAnswer(reason.explanation);
   }
 
   /// Whether a Home Assistant answer is a question for the yes/no service.

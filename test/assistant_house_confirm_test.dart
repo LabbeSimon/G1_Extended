@@ -10,6 +10,7 @@ import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/yes_no_service.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 String _house(String speech, {bool? waiting}) => jsonEncode({
       'conversation_id': 'thread-1',
@@ -125,6 +126,59 @@ void main() {
       house([_house('Vous saviez que le salon est allumé ?', waiting: false)]);
       await assistant.ask('Quoi de neuf ?');
       expect(asked, 0);
+    });
+
+    test('a long answer keeps its question whole, the lead-in is cut',
+        () async {
+      const question = 'Voulez-vous toutes les éteindre ?';
+      final asked = <String>[];
+      assistant.askWearer = (shown) async {
+        asked.add(shown);
+        return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
+      };
+      final bodies = house([
+        _house(
+            'J\'ai trouvé 5 lumières allumées : salon, cuisine, chambre, '
+            'bureau, entrée, garage, cellier, buanderie, véranda, grenier, '
+            'salle de bain, dressing, couloir, bibliothèque, atelier, '
+            'abri de jardin et terrasse. $question',
+            waiting: true),
+        _house('C\'est fait.', waiting: false),
+      ]);
+
+      await assistant.ask('Éteins tout');
+
+      final shown = asked.single;
+      expect(shown, endsWith(question));
+      expect(shown, startsWith('J\'ai trouvé'));
+      expect(LensLayout.wrap(shown, 40).length,
+          lessThanOrEqualTo(WearerQuestions.questionLines));
+      expect(bodies[1]['text'], 'oui');
+    });
+
+    test('a question that does not fit alone is never asked nor confirmed',
+        () async {
+      var asked = 0;
+      assistant.askWearer = (_) async {
+        asked++;
+        return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
+      };
+      final bodies = house([
+        _house(
+            'Voulez-vous éteindre ${'la lampe du salon et ' * 12}le reste ?',
+            waiting: true),
+      ]);
+
+      final outcome = await assistant.ask('Éteins tout');
+      expect(asked, 0);
+      expect(bodies, hasLength(1));
+      expect((outcome as AssistantAnswer).text,
+          YesNoRefusal.tooLong.explanation);
+
+      // A "oui" dictated afterwards opens a new thread: it cannot confirm
+      // the question nobody read.
+      await assistant.ask('oui');
+      expect(bodies[1]['conversation_id'], isNull);
     });
 
     test('an older Home Assistant is judged on the wording', () {

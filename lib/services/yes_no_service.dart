@@ -21,7 +21,7 @@ import 'package:g1_extended/utils/glasses_text.dart';
 import 'package:g1_extended/utils/lc3.dart';
 
 export 'package:g1_extended/models/yes_no.dart'
-    show YesNoAnswer, YesNoSource, YesNoResult;
+    show YesNoAnswer, YesNoSource, YesNoResult, YesNoRefusal, YesNoNotAsked;
 
 /// Asks the wearer a closed question and waits for a yes or a no, given by
 /// voice ("oui" / "non"), by the head (nod / shake) or by the temples.
@@ -77,10 +77,19 @@ class YesNoService {
   void removeHeadSource(HeadGestureSource source) =>
       _headSources.remove(source);
 
+  /// Throws [YesNoNotAsked], before anything is shown, when the question
+  /// cannot be put to the wearer as it is — see [YesNoRefusal].
   Future<YesNoResult?> ask(
     String question, {
     Duration timeout = const Duration(seconds: 15),
   }) async {
+    final width = LensTextWidth.current;
+    final text = GlassesText.prepare(question);
+    if (!YesNoPrompt.fitsWhole(text, width: width)) {
+      debugPrint('YesNo: question too long for the lens, not asked');
+      throw const YesNoNotAsked(YesNoRefusal.tooLong);
+    }
+
     // The newest question is the one on the lens; the older one ends
     // unanswered rather than taking the newer one's answer — and is let go
     // entirely first, or its microphone would close under the new one.
@@ -96,8 +105,8 @@ class YesNoService {
     final heads = List.of(_headSources);
     final seen = {for (final head in heads) ...head.gestures};
     final prompt = YesNoPrompt.layout(
-      GlassesText.prepare(question),
-      width: LensTextWidth.current,
+      text,
+      width: width,
       head: seen.contains(HeadGesture.nod),
       headShake: seen.contains(HeadGesture.shake),
     );

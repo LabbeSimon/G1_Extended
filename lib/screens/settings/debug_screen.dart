@@ -77,9 +77,17 @@ class _DebugPageSate extends State<DebugPage> {
     }
     final typed = _textController.text.trim();
     setState(() => _askingYesNo = true);
-    final result = await YesNoService.instance.ask(
-      typed.isEmpty ? 'Can you read this question?' : typed,
-    );
+    final YesNoResult? result;
+    try {
+      result = await YesNoService.instance.ask(
+        typed.isEmpty ? 'Can you read this question?' : typed,
+      );
+    } on YesNoNotAsked catch (e) {
+      if (!mounted) return;
+      setState(() => _askingYesNo = false);
+      _toast(e.reason.explanation);
+      return;
+    }
     if (!mounted) return;
     setState(() => _askingYesNo = false);
     _toast(result == null

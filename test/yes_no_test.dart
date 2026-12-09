@@ -344,6 +344,13 @@ void main() {
       expect(page[4], 'R yes · L no');
     });
 
+    test('only a question that fits whole may be asked', () {
+      expect(YesNoPrompt.fitsWhole('word ' * 32, width: 40), isTrue);
+      expect(YesNoPrompt.fitsWhole('word ' * 33, width: 40), isFalse);
+      expect(YesNoPrompt.fitsWhole('word ' * 31, width: 20), isFalse);
+      expect(YesNoPrompt.fitsWhole('   ', width: 40), isFalse);
+    });
+
     test('narrow lenses get the short hints', () {
       expect(YesNoPrompt.hintLines(width: 25),
           ['Yes: say/tap R/nod up', 'No: say/tap L']);

@@ -352,6 +352,10 @@ class HomeAssistantService implements DashboardWidget {
   ///
   /// The shape is nested deeply enough that reading it inline at the call
   /// site would hide a mistake; every level is checked rather than cast.
+  ///
+  /// Whole, not shortened: a confirmation comes last ("…5 lights on. Turn
+  /// them all off?"), and cut here it reached the assistant without the
+  /// question it was asking. Whoever shows the text fits it to the lens.
   @visibleForTesting
   static String? speechFrom(String body) {
     try {
@@ -370,7 +374,7 @@ class HomeAssistantService implements DashboardWidget {
       final text = plain['speech'];
       if (text is! String) return null;
 
-      return shorten(text);
+      return text.replaceAll(RegExp(r'\s+'), ' ').trim();
     } catch (e) {
       debugPrint('HomeAssistantService: unreadable answer: $e');
       return null;
@@ -381,7 +385,6 @@ class HomeAssistantService implements DashboardWidget {
   ///
   /// Cut on a sentence boundary when there is one near the end, so the
   /// wearer reads a finished thought rather than half a clause.
-  @visibleForTesting
   static String shorten(String text) {
     final collapsed = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (collapsed.length <= maxSpokenLength) return collapsed;

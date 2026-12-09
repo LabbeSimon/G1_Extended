@@ -27,6 +27,34 @@ class YesNoResult {
   String toString() => '${answer.name} (${source.name})';
 }
 
+/// Why a question was never put to the wearer.
+enum YesNoRefusal {
+  /// The question does not fit on the lens whole, beside how to answer it.
+  tooLong(
+      'The question does not fit on the glasses: nothing was shown or '
+      'confirmed.');
+
+  const YesNoRefusal(this.explanation);
+
+  /// Said to whoever asked: the assistant, or the person testing.
+  final String explanation;
+}
+
+/// Thrown by an ask that showed nothing and listened to nothing.
+///
+/// Not a null answer: "no answer" means the wearer saw the question and
+/// let it go, and the caller may treat the two differently — a question
+/// that was never seen must never be taken as confirmed, nor left waiting
+/// for a reply by voice.
+class YesNoNotAsked implements Exception {
+  const YesNoNotAsked(this.reason);
+
+  final YesNoRefusal reason;
+
+  @override
+  String toString() => 'YesNoNotAsked(${reason.name})';
+}
+
 /// The words that count as an answer, in the two languages the speech
 /// models cover.
 ///
@@ -270,6 +298,19 @@ abstract final class YesNoPrompt {
   /// A question this short keeps two hint lines, one for yes and one for
   /// no, with a blank line between them and it when there is room.
   static const int roomyQuestionLines = LensLayout.linesPerScreen - 2;
+
+  /// Lines a question may take at most: one screen less the single hint
+  /// line.
+  static const int maxQuestionLines = LensLayout.linesPerScreen - 1;
+
+  /// Whether [question] goes on the lens whole. [layout] cuts one that does
+  /// not, and a cut question must never be asked: the part cut is the part
+  /// that says what a yes would do.
+  static bool fitsWhole(String question, {required int width}) {
+    final flat = question.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return flat.isNotEmpty &&
+        LensLayout.fits(flat, width: width, maxLines: maxQuestionLines);
+  }
 
   /// The text for the lens, line breaks included. The sender centres it.
   static String layout(
