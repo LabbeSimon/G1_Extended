@@ -139,6 +139,36 @@ class NavigationService {
   /// can stand aside.
   bool get isNavigating => _inTrip;
 
+  /// The two switches, as last read for the trip.
+  bool _enabled = true;
+  bool _nativeOn = true;
+  DateTime? _settingsReadAt;
+
+  /// How long a reading of the switches is trusted. Notifications arrive
+  /// several times a second; the switches change once in a blue moon.
+  static const Duration settingsFreshFor = Duration(seconds: 10);
+
+  /// Reads the switches again when the last reading is old.
+  ///
+  /// The settings screen writes them from the interface isolate, while the
+  /// notifications are handled in the background service's, whose copy of
+  /// the preferences only changes on a reload — without one, turning the
+  /// directions off would take effect at the next start of the app.
+  Future<void> _readSettings() async {
+    final now = _now();
+    final read = _settingsReadAt;
+    if (read != null && now.difference(read) < settingsFreshFor) return;
+    _settingsReadAt = now;
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await prefs.reload();
+    } catch (e) {
+      debugPrint('NavigationService: could not reload the settings: $e');
+    }
+    _enabled = prefs.getBool(_enabledKey) ?? true;
+    _nativeOn = prefs.getBool(_nativeKey) ?? true;
+  }
+
   Future<bool> isEnabled() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_enabledKey) ?? true;
@@ -147,6 +177,7 @@ class NavigationService {
   Future<void> setEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_enabledKey, enabled);
+    _enabled = enabled;
     if (!enabled) await _endTrip();
   }
 
@@ -161,6 +192,7 @@ class NavigationService {
   Future<void> setNativeEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_nativeKey, enabled);
+    _nativeOn = enabled;
     // Whatever is on the lens is in the other form: take it down, and the
     // keeper shows the trip again in the new one.
     await _takeDown();
@@ -208,7 +240,11 @@ class NavigationService {
     }
     if (!isNavigation(notification)) return false;
     if (notification.hasRemoved == true) return true;
-    if (!await isEnabled()) return true;
+    await _readSettings();
+    if (!_enabled) {
+      if (_inTrip) await _endTrip();
+      return true;
+    }
 
     final route = NavigationRoute.parse(
       notification.title,
@@ -318,9 +354,7 @@ class NavigationService {
     }
 
     final now = _now();
-    final native = await _nativeWanted(update, now);
-    // The trip may have ended while the setting was read.
-    if (!identical(update, _latest)) return;
+    final native = _nativeWanted(update, now);
     final speed = _speed();
     final key = _keyFor(update, native: native, speed: speed);
     final arrival = native && update.route.arrived && !_arrivalSent;
@@ -357,8 +391,8 @@ class NavigationService {
     _shownText = true;
   }
 
-  Future<bool> _nativeWanted(_Update update, DateTime now) async {
-    if (!update.route.isGuidance || !await isNativeEnabled()) return false;
+  bool _nativeWanted(_Update update, DateTime now) {
+    if (!update.route.isGuidance || !_nativeOn) return false;
     final refused = _nativeRefusedAt;
     return refused == null || now.difference(refused) >= nativeRetryAfter;
   }

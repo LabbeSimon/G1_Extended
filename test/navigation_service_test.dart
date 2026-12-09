@@ -301,6 +301,27 @@ void main() {
       });
     });
 
+    test('switched off from the settings screen: the trip ends soon after', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Rue X'));
+        async.flushMicrotasks();
+        expect(rig.native.isOpen, isTrue);
+
+        // Written by the other isolate.
+        SharedPreferences.setMockInitialValues({'navigation_enabled': false});
+        rig.post(_maps(1, '190 m', 'Rue X'));
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.service.isNavigating, isTrue, reason: 'not read again yet');
+
+        async.elapse(NavigationService.settingsFreshFor);
+        rig.post(_maps(1, '100 m', 'Rue X'));
+        async.flushMicrotasks();
+        expect(rig.service.isNavigating, isFalse);
+        expect(rig.native.isOpen, isFalse);
+      });
+    });
+
     test('arrival is announced, and the screen closes a moment after', () {
       fakeAsync((async) {
         final rig = _Rig(async);
