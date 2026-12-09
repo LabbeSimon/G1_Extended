@@ -24,6 +24,7 @@ import 'package:g1_extended/services/widget_panel.dart';
 import 'package:g1_extended/services/world_clocks.dart';
 import 'package:g1_extended/models/g1/notification.dart';
 import 'package:g1_extended/models/g1/text.dart';
+import 'package:g1_extended/services/head_up_angle_lease.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/services/notification_history.dart';
@@ -223,6 +224,10 @@ class BluetoothManager {
       // The allowlist first: until the glasses have it, they discard every
       // notification that arrives.
       unawaited(sendSetup());
+
+      // A yes/no question lowers the head-up angle while it waits; one cut
+      // short by a crash or a dropped link left it lowered.
+      unawaited(HeadUpAngleLease.recover());
 
       // Always start the background service notification when glasses connect
       _startBackgroundService();
