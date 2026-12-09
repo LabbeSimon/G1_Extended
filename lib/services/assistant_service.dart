@@ -7,9 +7,11 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/g1/text.dart';
+import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
+import 'package:g1_extended/services/yes_no_service.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
 /// How a request to the assistant ended.
@@ -215,13 +217,23 @@ class AssistantService {
   /// Moon?" still knows what it follows.
   static const Duration followUpWindow = Duration(minutes: 5);
 
-  /// How many earlier messages go along with a question to Claude: four
-  /// exchanges, enough to chain without paying for a long history.
-  static const int claudeTurnsKept = 8;
+  /// How many earlier exchanges go along with a question to Claude: enough
+  /// to chain without paying for a long history.
+  ///
+  /// Counted in exchanges, not messages: one exchange may hold a yes/no
+  /// question and its answer, and the API refuses a history that keeps a
+  /// tool call without its result, so an exchange is kept or dropped whole.
+  static const int claudeExchangesKept = 4;
 
   String? _houseConversation;
-  final List<Map<String, String>> _claudeTurns = [];
+  final List<List<Map<String, dynamic>>> _claudeExchanges = [];
   DateTime? _lastExchange;
+
+  /// How a question is put to the wearer. The yes/no service by default;
+  /// replaced in tests, which have no glasses to ask.
+  @visibleForTesting
+  WearerQuestion askWearer =
+      (question) => YesNoService.instance.ask(question);
 
   /// Forgets the thread once it has gone quiet, so an unrelated question
   /// later in the day starts afresh.
@@ -236,7 +248,7 @@ class AssistantService {
   /// The next question opens a new thread.
   void forgetThread() {
     _houseConversation = null;
-    _claudeTurns.clear();
+    _claudeExchanges.clear();
     _lastExchange = null;
   }
 
@@ -358,24 +370,182 @@ class AssistantService {
   }
 
   /// Asks the configured assistant a question.
-  Future<AssistantResult> ask(String question) async {
+  ///
+  /// [onProgress] receives a line for the lens whenever the wearer has
+  /// answered one of the assistant's own questions and the final answer is
+  /// still on its way.
+  Future<AssistantResult> ask(
+    String question, {
+    void Function(String lensText)? onProgress,
+  }) async {
     final trimmed = question.trim();
     if (trimmed.isEmpty) return const AssistantFailure('Nothing was heard');
 
     return switch (await provider()) {
-      AssistantProvider.claude => _askClaude(trimmed),
-      AssistantProvider.homeAssistant => askHomeAssistant(trimmed),
+      AssistantProvider.claude => _askClaude(trimmed, onProgress),
+      AssistantProvider.homeAssistant =>
+        askHomeAssistant(trimmed, onProgress: onProgress),
     };
   }
 
-  /// Asks Claude, through the Anthropic Messages API.
-  Future<AssistantResult> _askClaude(String question) async {
+  /// Builds the body of one request to Claude.
+  ///
+  /// The yes/no tool is always declared — the API refuses a history holding
+  /// tool calls without it — but once [mayAsk] is false the model is told
+  /// not to use it, so it has to answer. One call at a time: the answer to
+  /// the first question often makes the second unnecessary.
+  @visibleForTesting
+  static Map<String, dynamic> claudeRequest({
+    required String model,
+    required String system,
+    required List<Map<String, dynamic>> messages,
+    required bool mayAsk,
+  }) =>
+      {
+        'model': model,
+        'max_tokens': maxTokens,
+        'system': system,
+        'tools': [WearerQuestions.toolDefinition],
+        'tool_choice': mayAsk
+            ? {'type': 'auto', 'disable_parallel_tool_use': true}
+            : {'type': 'none'},
+        'messages': messages,
+      };
+
+  /// The system prompt for Claude: [fullPrompt], and how to ask the wearer.
+  Future<String> claudeSystemPrompt() async {
+    final language = (await VoskModelManager.chosen()).language;
+    final rules = WearerQuestions.promptRules(
+      languageName: _languageNames[language] ?? language,
+      width: LensTextWidth.current,
+    );
+    return '${await fullPrompt()}\n\n$rules';
+  }
+
+  /// Asks Claude, through the Anthropic Messages API, letting it put
+  /// yes/no questions to the wearer before it answers.
+  Future<AssistantResult> _askClaude(
+    String question,
+    void Function(String lensText)? onProgress,
+  ) async {
     _expireThread();
     final key = await apiKey();
     if (key == null || key.isEmpty) {
       return const AssistantFailure('No Claude API key set');
     }
 
+    final model = await claudeModel();
+    final system = await claudeSystemPrompt();
+    final width = LensTextWidth.current;
+
+    // This exchange, built up as it goes and added to the thread only once
+    // it ends in an answer: a half-finished one would leave a tool call
+    // without its result in every later request.
+    final exchange = <Map<String, dynamic>>[
+      {'role': 'user', 'content': question},
+    ];
+    var asked = 0;
+
+    // Each round either asks the wearer one question or ends; the last one
+    // is not allowed to ask, so this always stops.
+    for (var round = 0; round <= WearerQuestions.maxPerRequest; round++) {
+      final reply = await _postClaude(
+        key,
+        claudeRequest(
+          model: model,
+          system: system,
+          messages: [
+            for (final past in _claudeExchanges) ...past,
+            ...exchange,
+          ],
+          mayAsk: asked < WearerQuestions.maxPerRequest,
+        ),
+      );
+      if (reply is AssistantFailure) return reply;
+      final body = (reply as _ClaudeReply).body;
+
+      final calls = toolCallsIn(body);
+      if (body['stop_reason'] == 'tool_use' && calls.isNotEmpty) {
+        // Told not to ask and asking anyway: the wearer has had enough.
+        if (asked >= WearerQuestions.maxPerRequest) break;
+        exchange.add({'role': 'assistant', 'content': body['content']});
+        final results = <Map<String, dynamic>>[];
+        for (final call in calls) {
+          results.add(await _runToolCall(call, width, onProgress));
+          asked++;
+        }
+        exchange.add({'role': 'user', 'content': results});
+        continue;
+      }
+
+      final answer = claudeAnswerFrom(body);
+      if (answer == null || answer.isEmpty) {
+        return body['stop_reason'] == 'refusal'
+            ? const AssistantFailure('Claude declined to answer')
+            : const AssistantFailure('Empty answer');
+      }
+      // Kept as shown: the thread is what the wearer read, not what the
+      // model wrote past the edge of the lens.
+      exchange.add({'role': 'assistant', 'content': answer});
+      _claudeExchanges.add(exchange);
+      if (_claudeExchanges.length > claudeExchangesKept) {
+        _claudeExchanges.removeRange(
+            0, _claudeExchanges.length - claudeExchangesKept);
+      }
+      _lastExchange = DateTime.now();
+      return AssistantAnswer(answer);
+    }
+    return const AssistantFailure('Claude kept asking');
+  }
+
+  /// The tool calls in a Claude response, in order.
+  @visibleForTesting
+  static List<Map<String, dynamic>> toolCallsIn(Map<String, dynamic> body) {
+    final content = body['content'];
+    if (content is! List) return const [];
+    return [
+      for (final block in content)
+        if (block is Map<String, dynamic> && block['type'] == 'tool_use') block,
+    ];
+  }
+
+  /// Carries out one tool call and returns its `tool_result` block.
+  ///
+  /// A call to anything but the yes/no question is answered with an error
+  /// rather than dropped: the API wants a result for every call, and the
+  /// model can recover from being told.
+  Future<Map<String, dynamic>> _runToolCall(
+    Map<String, dynamic> call,
+    int width,
+    void Function(String lensText)? onProgress,
+  ) async {
+    final id = call['id'] as String? ?? '';
+    final question = WearerQuestions.questionFrom(call['input']);
+    if (call['name'] != WearerQuestions.toolName || question == null) {
+      return {
+        'type': 'tool_result',
+        'tool_use_id': id,
+        'content': 'Unknown tool or missing question.',
+        'is_error': true,
+      };
+    }
+
+    final shown = WearerQuestions.forLens(question, width: width);
+    YesNoResult? result;
+    try {
+      result = await askWearer(shown);
+    } catch (e) {
+      // Whatever went wrong on the glasses, the model still gets its
+      // result, and "no answer" is what the wearer experienced.
+      debugPrint('AssistantService: the yes/no question failed: $e');
+    }
+    onProgress?.call(WearerQuestions.progressText(shown, result));
+    return WearerQuestions.resultBlock(id, result);
+  }
+
+  /// Sends one request to Claude: the decoded response, or why there is
+  /// none.
+  Future<Object> _postClaude(String key, Map<String, dynamic> body) async {
     try {
       final response = await http
           .post(
@@ -385,17 +555,7 @@ class AssistantService {
               'x-api-key': key,
               'anthropic-version': anthropicVersion,
             },
-            body: jsonEncode({
-              'model': await claudeModel(),
-              'max_tokens': maxTokens,
-              'system': await fullPrompt(),
-              // The thread so far, then the question: a follow-up is
-              // read in the light of what came before.
-              'messages': [
-                ..._claudeTurns,
-                {'role': 'user', 'content': question},
-              ],
-            }),
+            body: jsonEncode(body),
           )
           .timeout(timeout);
 
@@ -407,19 +567,7 @@ class AssistantService {
       if (decoded is! Map<String, dynamic>) {
         return const AssistantFailure('Unexpected reply');
       }
-
-      final answer = claudeAnswerFrom(decoded);
-      if (answer == null || answer.isEmpty) {
-        return const AssistantFailure('Empty answer');
-      }
-      _claudeTurns
-        ..add({'role': 'user', 'content': question})
-        ..add({'role': 'assistant', 'content': answer});
-      if (_claudeTurns.length > claudeTurnsKept) {
-        _claudeTurns.removeRange(0, _claudeTurns.length - claudeTurnsKept);
-      }
-      _lastExchange = DateTime.now();
-      return AssistantAnswer(answer);
+      return _ClaudeReply(decoded);
     } on TimeoutException {
       return const AssistantFailure('Timed out');
     } catch (e) {
@@ -430,7 +578,10 @@ class AssistantService {
 
   /// Asks Home Assistant's conversation agent — the one chosen, or the
   /// model it runs — inside the current thread, so questions chain.
-  Future<AssistantResult> askHomeAssistant(String question) async {
+  Future<AssistantResult> askHomeAssistant(
+    String question, {
+    void Function(String lensText)? onProgress,
+  }) async {
     _expireThread();
     final result = await HomeAssistantService.singleton.converse(
       question,
@@ -446,4 +597,10 @@ class AssistantService {
         return AssistantFailure(reason);
     }
   }
+}
+
+/// A decoded Claude response, told apart from a failure by its type.
+class _ClaudeReply {
+  final Map<String, dynamic> body;
+  const _ClaudeReply(this.body);
 }

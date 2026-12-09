@@ -225,8 +225,9 @@ class DictationService {
   /// seconds, and a display that stays blank looks like the touchpad did not
   /// register the press.
   Future<void> _askAssistant(String question, DictationSource source) =>
-      _askAndShow(question, source, () async {
-        final result = await AssistantService.singleton.ask(question);
+      _askAndShow(question, source, (progress) async {
+        final result = await AssistantService.singleton
+            .ask(question, onProgress: progress);
         return switch (result) {
           AssistantAnswer(:final text) => text,
           AssistantFailure(:final reason) => reason,
@@ -234,11 +235,11 @@ class DictationService {
       });
 
   Future<void> _askHouse(String question, DictationSource source) =>
-      _askAndShow(question, source, () async {
+      _askAndShow(question, source, (progress) async {
         // The same path the assistant takes: Claude when Home Assistant
         // has it, and the thread kept for a follow-up.
-        final result =
-            await AssistantService.singleton.askHomeAssistant(question);
+        final result = await AssistantService.singleton
+            .askHomeAssistant(question, onProgress: progress);
         return switch (result) {
           AssistantAnswer(:final text) => text,
           AssistantFailure(:final reason) => reason,
@@ -313,10 +314,14 @@ class DictationService {
   /// displayed like an answer on purpose — "The token was refused" on the
   /// lens is how someone finds out their setup is wrong, where a silent
   /// return leaves them tapping the temple again.
+  ///
+  /// The assistant may stop to ask the wearer a yes/no question; once they
+  /// have answered, [answer] reports a line saying what was heard, which
+  /// stays up — not closed — while the assistant carries on.
   Future<void> _askAndShow(
     String question,
     DictationSource source,
-    Future<String> Function() answer,
+    Future<String> Function(void Function(String lensText) progress) answer,
   ) async {
     final session = _session;
 
@@ -324,7 +329,11 @@ class DictationService {
     // it and is what gets closed.
     await _show('$question\n…', clearAfter: false);
 
-    final text = await answer();
+    void progress(String lensText) {
+      if (session == _session) unawaited(_show(lensText, clearAfter: false));
+    }
+
+    final text = await answer(progress);
     if (session == _session) await _show(text);
 
     await _persist(Dictation(
