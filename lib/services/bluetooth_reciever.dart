@@ -239,11 +239,13 @@ class BluetoothReciever {
 
   /// Waits for the next frame from [side] that [accept] recognises.
   ///
-  /// For the few replies that do not echo their command: `23 74` answers
-  /// with bare ASCII. The official app takes "the next frame from that
-  /// temple" as the answer; [accept] is stricter, so a heartbeat or a
-  /// battery reply arriving first is left to ordinary dispatch instead of
-  /// being mistaken for it.
+  /// For the few replies that do not echo their command: `23 74` (the
+  /// build string) and `23 70` (the head's pitch) answer with bare ASCII.
+  /// The official app takes "the next frame from that temple" as the
+  /// answer; [accept] is stricter, so a heartbeat or a battery reply
+  /// arriving first is left to ordinary dispatch instead of being mistaken
+  /// for it — and waits for different replies on the same temple, each
+  /// recognising only its own text, do not take each other's frames.
   Future<List<int>?> awaitNextFrame({
     required GlassSide side,
     required bool Function(List<int> data) accept,

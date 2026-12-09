@@ -88,6 +88,37 @@ class GlassesSettingsService {
     return data == null ? null : DeviceInfo.parseFirmware(data);
   }
 
+  /// Reads the head's pitch from one temple (`#p`), in hundredths of a
+  /// degree, or null when that temple does not answer with one.
+  ///
+  /// Headerless like `23 74`, so it takes the same next-frame path,
+  /// recognised by its `pitch: ` text. [timeout] is short because the head
+  /// is polled several times a second: a reply later than that describes a
+  /// head that has already moved on.
+  Future<int?> readHeadPitch(
+    GlassSide side, {
+    Duration timeout = const Duration(milliseconds: 300),
+  }) async {
+    if (!_bluetooth.isConnected) return null;
+    final reply = _receiver.awaitNextFrame(
+      side: side,
+      accept: HeadPitch.isReply,
+      timeout: timeout,
+    );
+    // Not waited for on success: the write is followed by a 100 ms pause
+    // that keeps writes apart, and the poller already spaces its requests
+    // that far. Waiting for it too would slow the polling to one request
+    // every write plus 100 ms. A failed write is waited for, so retries
+    // do not pile up behind the next request.
+    final sent = _bluetooth.sendTo(side, HeadPitch.buildCommand());
+    final data = await reply;
+    if (data == null) {
+      await sent;
+      return null;
+    }
+    return HeadPitch.parse(data);
+  }
+
   /// Reads both temples' firmware versions from the `2C` reply, as the
   /// official app does, one temple after the other: the reply does not say
   /// which temple answered. A temple that stays silent falls back to the
