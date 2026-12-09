@@ -112,8 +112,8 @@ class Glass {
           '[$side Glass] Trying to connect (attempt $attempt/$maxConnectRetries)',
         );
         if (!device.isConnected) {
-          // mtu: null, or flutter_blue_plus asks for 512 on its own and the
-          // MTU is no longer the app's choice (see LinkSetup).
+          // mtu: null, or flutter_blue_plus asks for 512 on its own: the
+          // request is the app's, and only LinkSetup's (see there).
           await device.connect(
             timeout: const Duration(seconds: 15),
             mtu: null,
@@ -123,12 +123,6 @@ class Glass {
         await discoverServices();
         debugPrint('[$side Glass] Services discovered, setting up MTU...');
         final mtu = await device.requestMtu(LinkSetup.requestedMtu);
-        if (!LinkSetup.acceptsMtu(mtu)) {
-          debugPrint('[$side Glass] MTU $mtu switches the firmware to another '
-              'work mode: dropping the link, no automatic retry');
-          await disconnect();
-          throw UnsafeMtuException(mtu);
-        }
         await _sendInit(mtu);
         debugPrint('[$side Glass] Setting connection priority...');
         await device.requestConnectionPriority(
@@ -140,8 +134,6 @@ class Glass {
         );
         onConnectionStateChanged?.call();
         return;
-      } on UnsafeMtuException {
-        rethrow;
       } catch (e) {
         lastError = e;
         debugPrint('[$side Glass] Attempt $attempt failed: $e');

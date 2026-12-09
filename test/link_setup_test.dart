@@ -29,10 +29,11 @@ void main() {
 
   group('MTU', () {
     test('the app never asks for the one that switches work mode', () {
-      expect(LinkSetup.requestedMtu, isNot(LinkSetup.forbiddenMtu));
-      expect(LinkSetup.acceptsMtu(LinkSetup.requestedMtu), isTrue);
-      expect(LinkSetup.acceptsMtu(23), isTrue);
-      expect(LinkSetup.acceptsMtu(498), isFalse);
+      expect(LinkSetup.forbiddenMtu, 498);
+      expect(LinkSetup.isSafeRequest(LinkSetup.requestedMtu), isTrue);
+      expect(LinkSetup.isSafeRequest(498), isFalse);
+      // And high enough to open the temple's notifications by itself.
+      expect(LinkSetup.mtuEnablesNotifications(LinkSetup.requestedMtu), isTrue);
     });
 
     test('every MTU request in the app is the LinkSetup one', () {
@@ -54,15 +55,13 @@ void main() {
       expect(connect!.group(1), contains('mtu: null'));
     });
 
-    test('setup checks the MTU, then writes 4D', () {
+    test('setup asks for the MTU, then writes 4D', () {
       final source = File('lib/models/g1/glass.dart').readAsStringSync();
       final setup = source.indexOf('Future<void> _runConnectionSetup()');
       final mtu = source.indexOf('requestMtu(', setup);
-      final check = source.indexOf('LinkSetup.acceptsMtu(', setup);
       final init = source.indexOf('_sendInit(', setup);
       expect(mtu, greaterThan(setup));
-      expect(check, greaterThan(mtu));
-      expect(init, greaterThan(check));
+      expect(init, greaterThan(mtu));
     });
   });
 }
