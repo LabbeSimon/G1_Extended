@@ -261,6 +261,106 @@ void main() {
     });
   });
 
+  group('Open means audio', () {
+    test('a C9 is not enough, the first F1 is', () {
+      fakeAsync((async) {
+        final mic = GlassesMicrophone(sendToRight: _RightTemple().send);
+        mic.open();
+        async.flushMicrotasks();
+        mic.handleReply(reply(GlassesMicrophone.accepted, 0x01));
+        expect(mic.state, MicrophoneState.opening);
+        expect(mic.isLive, isFalse);
+        mic.handleAudio();
+        expect(mic.isLive, isTrue);
+        mic.close();
+        expect(mic.state, MicrophoneState.closed);
+      });
+    });
+
+    test('audio nobody asked for does not make it live', () {
+      final mic = GlassesMicrophone(sendToRight: _RightTemple().send);
+      mic.handleAudio();
+      expect(mic.state, MicrophoneState.closed);
+    });
+
+    test('whenLive answers true at the first packet', () {
+      fakeAsync((async) {
+        final mic = GlassesMicrophone(sendToRight: _RightTemple().send);
+        mic.open();
+        bool? live;
+        mic
+            .whenLive(within: const Duration(seconds: 2))
+            .then((value) => live = value);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(live, isNull);
+        mic.handleAudio();
+        async.flushMicrotasks();
+        expect(live, isTrue);
+      });
+    });
+
+    test('whenLive answers false on silence after a C9', () {
+      fakeAsync((async) {
+        final mic = GlassesMicrophone(sendToRight: _RightTemple().send);
+        mic.open();
+        mic.handleReply(reply(GlassesMicrophone.accepted, 0x01));
+        bool? live;
+        mic
+            .whenLive(within: const Duration(seconds: 2))
+            .then((value) => live = value);
+        async.elapse(const Duration(seconds: 2));
+        expect(live, isFalse);
+      });
+    });
+
+    test('whenLive answers false as soon as the open is given up', () {
+      fakeAsync((async) {
+        final mic = GlassesMicrophone(sendToRight: _RightTemple().send);
+        mic.open();
+        async.flushMicrotasks();
+        bool? live;
+        mic
+            .whenLive(within: const Duration(seconds: 10))
+            .then((value) => live = value);
+        mic.handleReply(reply(GlassesMicrophone.refused, 0x01));
+        async.elapse(const Duration(seconds: 1));
+        expect(live, isNull, reason: 'the second try is still to come');
+        mic.handleReply(reply(GlassesMicrophone.refused, 0x01));
+        async.flushMicrotasks();
+        expect(live, isFalse);
+        expect(mic.state, MicrophoneState.refused);
+      });
+    });
+
+    test('an unreachable right temple is a refusal', () {
+      fakeAsync((async) {
+        final right = _RightTemple()..reachable = false;
+        final mic = GlassesMicrophone(sendToRight: right.send);
+        mic.open();
+        async.flushMicrotasks();
+        expect(mic.state, MicrophoneState.refused);
+        bool? live;
+        mic.whenLive(within: Duration.zero).then((value) => live = value);
+        async.flushMicrotasks();
+        expect(live, isFalse);
+      });
+    });
+
+    test('a dropped link stops the audio until it comes back', () {
+      fakeAsync((async) {
+        final mic = GlassesMicrophone(sendToRight: _RightTemple().send);
+        mic.open();
+        mic.handleAudio();
+        mic.connectionLost();
+        expect(mic.isLive, isFalse);
+        mic.connectionRestored();
+        async.flushMicrotasks();
+        mic.handleAudio();
+        expect(mic.isLive, isTrue);
+      });
+    });
+  });
+
   test('accepted open and any close reply send nothing more', () {
     fakeAsync((async) {
       final right = _RightTemple();

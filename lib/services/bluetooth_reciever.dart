@@ -606,6 +606,9 @@ class BluetoothReciever {
       '[$side] Received voice data chunk: seq=$seq, length=${voiceData.length}',
     );
 
+    // The first packet, not the C9, is what shows the microphone is open.
+    if (side == GlassSide.right) BluetoothManager().microphone.handleAudio();
+
     // Buffered for whoever opened the stream: glasses-microphone dictation,
     // the teleprompter's voice mode, live captions. Checking the dictation
     // microphone setting here as well used to starve the last two whenever
