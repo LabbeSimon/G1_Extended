@@ -37,24 +37,29 @@ abstract final class HashCommands {
   /// Matched only as the whole frame.
   static const String wholeFrame = '#c';
 
-  /// What replaces the `#` of a searched-for sequence: FULLWIDTH NUMBER
-  /// SIGN, U+FF03. It reads as a `#`, it holds no byte the firmware looks
-  /// for (UTF-8 `EF BC 83`), and it belongs to the Chinese and Japanese
-  /// character sets the lens draws alongside Latin. That the font has this
-  /// very glyph has not been seen on a lens yet; at worst the one character
-  /// shows as a box, which is still not a command.
-  static const String lookalike = '＃';
+  /// What goes between the `#` of a searched-for sequence and the rest: a
+  /// plain space.
+  ///
+  /// It has to be a character the lens really draws: per the firmware
+  /// 1.6.6 (analysed), a character missing from the lens font is skipped
+  /// without a trace, so a lookalike such as the fullwidth `＃` — whose
+  /// glyph would come from the external flash, not established — could
+  /// vanish from the display. The space is in the built-in font, is one
+  /// byte that every packet boundary leaves whole, and is in none of the
+  /// firmware's command patterns. The `#` itself stays visible.
+  static const String separator = ' ';
 
   static final RegExp _hookHash = RegExp(r'#(?=[1-5]@|cmd@)');
 
   /// [text] with every searched-for sequence broken.
   ///
-  /// Only the `#` that starts one of them changes; any other `#` (a
+  /// Only a `#` that starts one of them is touched; any other `#` (a
   /// hashtag, a "#1 priority") is left as it is. The text is whole here,
   /// before it is cut into packets, so a sequence that would straddle two
   /// packets is broken too.
-  static String neutralize(String text) =>
-      text.contains('#') ? text.replaceAll(_hookHash, lookalike) : text;
+  static String neutralize(String text) => text.contains('#')
+      ? text.replaceAll(_hookHash, '#$separator')
+      : text;
 
   /// UTF-8 bytes of [text], neutralized: the one way text destined for the
   /// lens is turned into bytes.

@@ -50,15 +50,22 @@ void main() {
       for (final sequence in HashCommands.searchedAnywhere) {
         final out = HashCommands.neutralize('x${sequence}9');
         expect(out.contains(sequence), isFalse, reason: sequence);
-        expect(out, 'x${HashCommands.lookalike}${sequence.substring(1)}9');
+        expect(out, 'x# ${sequence.substring(1)}9');
       }
     });
 
-    test('replaces the # with one character, not a byte the firmware reads',
+    test('keeps the # and adds one ASCII space, drawn by the built-in font',
         () {
       final bytes = HashCommands.encode('#cmd@71@0');
-      expect(bytes.contains(0x23), isFalse);
-      expect(utf8.decode(bytes), '＃cmd@71@0');
+      expect(bytes, '# cmd@71@0'.codeUnits);
+      // One byte: no packet boundary can cut it in half.
+      expect(HashCommands.separator.codeUnits, [0x20]);
+    });
+
+    test('is stable when applied twice', () {
+      const text = 'a #cmd@1@0 b #3@4';
+      final once = HashCommands.neutralize(text);
+      expect(HashCommands.neutralize(once), once);
     });
 
     test('leaves any other # alone', () {
