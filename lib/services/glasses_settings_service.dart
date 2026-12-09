@@ -287,14 +287,18 @@ class GlassesSettingsService {
     await _sendBoth(SilentMode.buildSetCommand(enabled));
   }
 
+  int _nextSequence() => _displaySequence = (_displaySequence + 1) & 0xFF;
+
   /// Runs the head-up zero calibration.
   ///
-  /// The wearer is asked, on the lens, to look straight ahead and confirm on
-  /// the touchpad. This waits for that confirmation, then closes the flow.
+  /// The wearer is asked, on the lens, to look straight ahead and tap the
+  /// touchpad. At the tap, the head's pitch is recorded as the base
+  /// (`10 … 02 01 01`, see [ZeroCalibration]); then the flow is closed.
   ///
-  /// Returns true when the wearer confirmed, false on timeout or refusal.
-  /// The closing command is sent either way: leaving the glasses in
-  /// calibration mode would keep the dashboard locked.
+  /// Returns true when the wearer tapped and the glasses took the record
+  /// frame, false on timeout or refusal. The closing command is sent
+  /// either way: leaving the glasses in calibration mode would keep the
+  /// dashboard locked.
   Future<bool> calibrateZeroAngle({
     Duration waitForWearer = const Duration(seconds: 45),
   }) async {
@@ -306,28 +310,29 @@ class GlassesSettingsService {
     await _sendBoth(ZeroCalibration.buildDashboardLock());
     await Future.delayed(const Duration(milliseconds: 120));
 
-    // Registered before sending, or a quick wearer could confirm before
-    // anyone is listening.
-    //
-    // The 0x10 family carries more than the wearer's confirmation: the
-    // glasses answer buildBegin itself with a "step accepted" 0x10 first,
-    // subcommand 0x0C, before the wearer has done anything. Matching on the
-    // command byte alone let that immediate accept complete the wait, which
-    // is why calibration used to report "not confirmed" the instant the
-    // prompt appeared — it never actually waited for the touchpad.
-    final confirmation = _receiver.awaitReply(
-      SettingsCommands.flow,
+    // Registered before the prompt goes up, or a quick wearer could tap
+    // before anyone is listening. Only the single tap is taken; any other
+    // touchpad event goes on to its usual handler.
+    final tap = _receiver.awaitReply(
+      0xF5,
       timeout: waitForWearer,
-      accept: ZeroCalibration.isAcknowledgement,
+      accept: ZeroCalibration.isWearerTap,
     );
 
-    await _sendBoth(ZeroCalibration.buildBegin());
+    await _sendBoth(ZeroCalibration.buildOpen(_nextSequence()));
 
     try {
-      final reply = await confirmation;
-      return reply != null && ZeroCalibration.isAcknowledgement(reply);
+      if (await tap == null) return false;
+
+      final sequence = _nextSequence();
+      final accepted = _receiver.awaitReply(
+        SettingsCommands.flow,
+        accept: (data) => ZeroCalibration.isAccepted(data, sequence),
+      );
+      await _sendBoth(ZeroCalibration.buildRecord(sequence));
+      return await accepted != null;
     } finally {
-      await _sendBoth(ZeroCalibration.buildFinish());
+      await _sendBoth(ZeroCalibration.buildClose(_nextSequence()));
     }
   }
 

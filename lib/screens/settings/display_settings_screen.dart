@@ -98,7 +98,7 @@ class _DisplaySettingsScreenState extends State<DisplaySettingsScreen> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Look straight ahead, then confirm on the touchpad'),
+        content: Text('Look straight ahead, then tap the touchpad once'),
         duration: Duration(seconds: 6),
       ),
     );

@@ -403,59 +403,63 @@ abstract final class DashboardLayoutCommand {
 /// whatever the glasses last decided was level, which drifts with how they
 /// sit on a face. Calibrating is what makes the angle setting mean anything.
 ///
-/// The official app performs a fixed exchange, captured in the protocol
-/// notes. Nothing here is inferred: it is that sequence, replayed.
+/// Frames as analysed in the firmware 1.6.6: `10 07 00 <seq> 02 <a> <b>`.
+/// Byte 3 is a sequence number the glasses copy back into their answer,
+/// not a sub-command; the sub-command is byte 4. With a = 1 the calibration
+/// screen opens, and only when b = 1 as well is the head's current pitch
+/// recorded as the base, and saved. a = 0 closes it. Each frame is answered
+/// `10 06 00 <seq> 02 C9`.
+///
+/// The app used to replay `10 07 00 0C 02 01 00` then `10 07 00 05 02 00
+/// 00`, the 0x0C and 0x05 taken for sub-commands: the screen opened and
+/// closed, and the base never changed. The `10 06 00 0D 02 C9` it waited
+/// for as the wearer's confirmation is the answer to a frame numbered
+/// 0x0D, which it never sent.
 abstract final class ZeroCalibration {
-  /// Subcommand that opens calibration and puts the prompt on the lens.
-  static const int _begin = 0x0C;
+  static const int _sub = 0x02;
 
-  /// Subcommand the glasses send once the wearer confirms on the touchpad.
-  static const int acknowledged = 0x0D;
-
-  /// Subcommand that closes it.
-  static const int _finish = 0x05;
-
-  /// `39 05 00 5f 01` — sent to both arms first.
+  /// `39 05 00 5f 01` — sent to both arms first, as the official app does.
   static Uint8List buildPrelude() => Uint8List.fromList(
         [SettingsCommands.calibrationPrelude, 0x05, 0x00, 0x5F, 0x01],
       );
 
-  /// `50 06 00 00 01 01` — right arm only. Holds the dashboard still so it
-  /// does not paint over the calibration prompt.
+  /// `50 06 00 00 01 01` — holds the dashboard still so it does not paint
+  /// over the calibration prompt.
   static Uint8List buildDashboardLock() => Uint8List.fromList(
         [SettingsCommands.dashboardLock, 0x06, 0x00, 0x00, 0x01, 0x01],
       );
 
-  /// `10 07 00 0c 02 01 00` — both arms. The lens then asks the wearer to
-  /// look straight ahead and confirm.
-  static Uint8List buildBegin() => Uint8List.fromList(
-        [SettingsCommands.flow, 0x07, 0x00, _begin, 0x02, 0x01, 0x00],
-      );
+  static Uint8List _frame(int sequence, int open, int record) =>
+      Uint8List.fromList([
+        SettingsCommands.flow,
+        0x07,
+        0x00,
+        sequence & 0xFF,
+        _sub,
+        open,
+        record,
+      ]);
 
-  /// `10 07 00 05 02 00 00` — both arms, once the wearer has confirmed.
-  static Uint8List buildFinish() => Uint8List.fromList(
-        [SettingsCommands.flow, 0x07, 0x00, _finish, 0x02, 0x00, 0x00],
-      );
+  /// `10 07 00 <seq> 02 01 00`: the prompt goes up, nothing is recorded.
+  static Uint8List buildOpen(int sequence) => _frame(sequence, 0x01, 0x00);
 
-  /// True when a frame is the glasses reporting that the wearer confirmed.
-  ///
-  /// Shape is `10 06 00 0d 02 c9`: the flow command, the acknowledgement
-  /// subcommand, and the generic success byte.
-  static bool isAcknowledgement(List<int> data) {
-    if (data.length < 6) return false;
-    return data[0] == SettingsCommands.flow &&
-        data[3] == acknowledged &&
-        data[5] == SettingsCommands.responseSuccess;
-  }
+  /// `10 07 00 <seq> 02 01 01`: the current pitch becomes the base.
+  static Uint8List buildRecord(int sequence) => _frame(sequence, 0x01, 0x01);
 
-  /// True when a frame acknowledges one of the steps we sent.
-  static bool isStepAccepted(List<int> data, int subcommand) {
-    if (data.length < 6) return false;
-    return data[0] == SettingsCommands.flow &&
-        data[3] == subcommand &&
-        data[5] == SettingsCommands.responseSuccess;
-  }
+  /// `10 07 00 <seq> 02 00 00`: closes the calibration.
+  static Uint8List buildClose(int sequence) => _frame(sequence, 0x00, 0x00);
 
-  static const int beginSubcommand = _begin;
-  static const int finishSubcommand = _finish;
+  /// True when [data] is the glasses taking the frame numbered [sequence]:
+  /// `10 06 00 <seq> 02 C9`.
+  static bool isAccepted(List<int> data, int sequence) =>
+      data.length >= 6 &&
+      data[0] == SettingsCommands.flow &&
+      data[3] == (sequence & 0xFF) &&
+      data[4] == _sub &&
+      data[5] == SettingsCommands.responseSuccess;
+
+  /// The wearer's tap on the touchpad: while the calibration screen is up,
+  /// a single tap does nothing on the glasses but send `F5 01`.
+  static bool isWearerTap(List<int> data) =>
+      data.length >= 2 && data[0] == 0xF5 && data[1] == 0x01;
 }

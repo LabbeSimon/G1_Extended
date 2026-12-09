@@ -258,46 +258,60 @@ void main() {
   });
 
   group('ZeroCalibration', () {
-    test('replays the captured handshake byte for byte', () {
-      // These are not derived, they are the frames the official app sends.
+    test('keeps the official prelude and dashboard lock', () {
       expect(ZeroCalibration.buildPrelude(), [0x39, 0x05, 0x00, 0x5F, 0x01]);
       expect(ZeroCalibration.buildDashboardLock(),
           [0x50, 0x06, 0x00, 0x00, 0x01, 0x01]);
-      expect(ZeroCalibration.buildBegin(),
-          [0x10, 0x07, 0x00, 0x0C, 0x02, 0x01, 0x00]);
-      expect(ZeroCalibration.buildFinish(),
-          [0x10, 0x07, 0x00, 0x05, 0x02, 0x00, 0x00]);
+    });
+
+    test('byte 3 is the sequence, byte 4 the sub-command 02', () {
+      expect(ZeroCalibration.buildOpen(0x21),
+          [0x10, 0x07, 0x00, 0x21, 0x02, 0x01, 0x00]);
+      expect(ZeroCalibration.buildClose(0x23),
+          [0x10, 0x07, 0x00, 0x23, 0x02, 0x00, 0x00]);
+      expect(ZeroCalibration.buildRecord(0x1FF)[3], 0xFF);
+    });
+
+    test('only the record frame ends in 01 01, which sets the base', () {
+      expect(ZeroCalibration.buildRecord(0x22),
+          [0x10, 0x07, 0x00, 0x22, 0x02, 0x01, 0x01]);
+      expect(ZeroCalibration.buildOpen(0x22).last, 0x00);
+      expect(ZeroCalibration.buildClose(0x22).last, 0x00);
     });
 
     test('declares a length matching each packet', () {
       for (final packet in [
         ZeroCalibration.buildPrelude(),
         ZeroCalibration.buildDashboardLock(),
-        ZeroCalibration.buildBegin(),
-        ZeroCalibration.buildFinish(),
+        ZeroCalibration.buildOpen(1),
+        ZeroCalibration.buildRecord(2),
+        ZeroCalibration.buildClose(3),
       ]) {
         expect(packet[1], packet.length, reason: '$packet');
       }
     });
 
-    test('recognises the wearer confirming on the glasses', () {
+    test('an answer is matched on the sequence it echoes', () {
       expect(
-        ZeroCalibration.isAcknowledgement([0x10, 0x06, 0x00, 0x0D, 0x02, 0xC9]),
+        ZeroCalibration.isAccepted([0x10, 0x06, 0x00, 0x22, 0x02, 0xC9], 0x22),
         isTrue,
       );
+      // The answer to the opening frame must not pass for the record's.
+      expect(
+        ZeroCalibration.isAccepted([0x10, 0x06, 0x00, 0x21, 0x02, 0xC9], 0x22),
+        isFalse,
+      );
+      expect(
+        ZeroCalibration.isAccepted([0x10, 0x06, 0x00, 0x22, 0x02, 0xCA], 0x22),
+        isFalse,
+      );
+      expect(ZeroCalibration.isAccepted([0x10, 0x06], 0x22), isFalse);
     });
 
-    test('does not mistake another step for the confirmation', () {
-      // The begin step is acknowledged too, and must not end the wait.
-      expect(
-        ZeroCalibration.isAcknowledgement([0x10, 0x06, 0x00, 0x0C, 0x02, 0xC9]),
-        isFalse,
-      );
-      expect(
-        ZeroCalibration.isAcknowledgement([0x10, 0x06, 0x00, 0x0D, 0x02, 0xCA]),
-        isFalse,
-      );
-      expect(ZeroCalibration.isAcknowledgement([0x10, 0x06]), isFalse);
+    test('the wearer confirms with a single tap, F5 01', () {
+      expect(ZeroCalibration.isWearerTap([0xF5, 0x01]), isTrue);
+      expect(ZeroCalibration.isWearerTap([0xF5, 0x00]), isFalse);
+      expect(ZeroCalibration.isWearerTap([0x10, 0x01]), isFalse);
     });
   });
 
