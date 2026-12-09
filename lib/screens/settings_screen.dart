@@ -13,6 +13,7 @@ import 'package:g1_extended/screens/settings/sensors_screen.dart';
 import 'package:g1_extended/screens/settings/custom_cards_screen.dart';
 import 'package:g1_extended/screens/settings/device_information_screen.dart';
 import 'package:g1_extended/screens/settings/dashboard_screen.dart';
+import 'package:g1_extended/screens/settings/music_screen.dart';
 import 'package:g1_extended/screens/settings/notifications_screen.dart';
 import 'package:g1_extended/screens/settings/display_settings_screen.dart';
 import 'package:g1_extended/screens/settings/speedometer_screen.dart';
@@ -373,6 +374,12 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
         title: 'Notifications',
         subtitle: 'Which apps reach the lens.',
         builder: (_) => const NotificationSettingsPage(),
+      ),
+      _SettingsEntry(
+        pixels: PixelArtwork.waveform,
+        title: 'Music',
+        subtitle: 'What is playing on the lens, driven from the temples.',
+        builder: (_) => const MusicSettingsScreen(),
       ),
       _SettingsEntry(
         pixels: PixelArtwork.chat,

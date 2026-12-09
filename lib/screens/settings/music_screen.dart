@@ -1,0 +1,201 @@
+import 'package:flutter/material.dart';
+
+import 'package:g1_extended/models/media_session.dart';
+import 'package:g1_extended/models/temple_gestures.dart';
+import 'package:g1_extended/services/now_playing_service.dart';
+
+/// What is playing on the lens, and which gestures drive the player.
+///
+/// Every gesture here is off until chosen. Both rest on what the official
+/// app does rather than on a pair of glasses, and the one time this app
+/// answered a gesture the firmware also answers, the firmware won.
+class MusicSettingsScreen extends StatefulWidget {
+  const MusicSettingsScreen({super.key});
+
+  @override
+  State<MusicSettingsScreen> createState() => _MusicSettingsScreenState();
+}
+
+class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
+  final NowPlayingService _nowPlaying = NowPlayingService.singleton;
+
+  bool _loading = true;
+  bool _enabled = true;
+  bool _cardTaps = false;
+  GestureAction _shortcut = GestureAction.firmware;
+
+  static const Map<GestureAction, (String, String)> _shortcutChoices = {
+    GestureAction.firmware: (
+      'Nothing',
+      'The double tap stays with the glasses, as before.',
+    ),
+    GestureAction.mediaPlayPause: (
+      'Play or pause',
+      'And the card shows the new state.',
+    ),
+    GestureAction.mediaShow: (
+      'Show what is playing',
+      'The card, without touching the player.',
+    ),
+    GestureAction.mediaNext: ('Next track', 'Skips, then shows the card.'),
+    GestureAction.mediaPrevious: (
+      'Previous track',
+      'Or the start of this one, as players do a few seconds in.',
+    ),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final enabled = await _nowPlaying.isEnabled();
+    final cardTaps = await _nowPlaying.isCardTapsEnabled();
+    final shortcut = await TempleGestureConfig.singleton
+        .actionFor(TempleGesture.doubleTapShortcut);
+    if (!mounted) return;
+    setState(() {
+      _enabled = enabled;
+      _cardTaps = cardTaps;
+      _shortcut = shortcut;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final allowed =
+        TempleGestureRules.allowed[TempleGesture.doubleTapShortcut]!;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Music')),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          SwitchListTile(
+            value: _enabled,
+            title: const Text('Show the track when it changes'),
+            subtitle: const Text(
+              'Title, artist, where in the track, playing or paused, for a '
+              'few seconds. Spotify and any player that shows controls in '
+              'its notification.',
+            ),
+            onChanged: (value) async {
+              await _nowPlaying.setEnabled(value);
+              if (mounted) setState(() => _enabled = value);
+            },
+          ),
+          const Divider(),
+          _heading('From the temples'),
+          SwitchListTile(
+            value: _cardTaps,
+            title: const Text('Taps on the card change track'),
+            subtitle: const Text(
+              'While the card is on the lens: left temple, previous track; '
+              'right temple, next. Anywhere else a tap keeps its usual '
+              'meaning.',
+            ),
+            onChanged: (value) async {
+              await _nowPlaying.setCardTapsEnabled(value);
+              if (mounted) setState(() => _cardTaps = value);
+            },
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Text('Double-tap shortcut'),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text(
+              TempleGestureRules
+                  .firmwareMeaning[TempleGesture.doubleTapShortcut]!,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          RadioGroup<GestureAction>(
+            groupValue: _shortcut,
+            onChanged: (action) async {
+              if (action == null) return;
+              await TempleGestureConfig.singleton
+                  .setAction(TempleGesture.doubleTapShortcut, action);
+              if (mounted) setState(() => _shortcut = action);
+            },
+            child: Column(
+              children: [
+                for (final action in allowed)
+                  RadioListTile<GestureAction>(
+                    value: action,
+                    title: Text(_shortcutChoices[action]?.$1 ?? action.wire),
+                    subtitle: _shortcutChoices[action] == null
+                        ? null
+                        : Text(_shortcutChoices[action]!.$2),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(),
+          _heading('Try it'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              'Drives the player from here and shows the card on the glasses, '
+              'the same way the temples do.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                _tryButton(Icons.music_note, 'Show', MediaCommand.show),
+                _tryButton(
+                    Icons.skip_previous, 'Previous', MediaCommand.previous),
+                _tryButton(
+                    Icons.play_arrow, 'Play / pause', MediaCommand.playPause),
+                _tryButton(Icons.skip_next, 'Next', MediaCommand.next),
+              ],
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 16),
+            child: Text(
+              'The player is read and driven through Android\'s media '
+              'sessions, the same ones the lock screen uses: no Spotify '
+              'account, no key, and it works for any player. Reading them '
+              'needs the notification access the app already asks for; '
+              'without it, commands are sent as media keys and the card '
+              'shows what the notification says.',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _heading(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Text(
+          text.toUpperCase(),
+          style: const TextStyle(
+            fontSize: 12,
+            letterSpacing: 1.2,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+
+  Widget _tryButton(IconData icon, String label, MediaCommand command) =>
+      TextButton.icon(
+        icon: Icon(icon, size: 20),
+        label: Text(label),
+        onPressed: () => _nowPlaying.perform(command),
+      );
+}
