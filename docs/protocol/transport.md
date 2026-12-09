@@ -260,7 +260,7 @@ All are written with `sendData` (no reply expected) unless marked. With no side 
 | `#b` | `23 62` | **[certain]** debug page button; **[probable]** the button labelled "set信道" ("set channel", ESB inter-temple radio channel). Meaning not confirmed. |
 | `#d10` | `23 64 31 30` | **[certain]** debug page button labelled "关闭常亮" ("turn off always-on"). **[probable]** disables the always-on display test mode. |
 
-No other `#...` literal exists in the app.
+No other `#...` literal exists in the app. The firmware answers more of them: `#p` (head pitch) is described in [settings.md](settings.md).
 
 ## 16. Unsolicited inbound frames (besides `F5` events and `F1` audio)
 

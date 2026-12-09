@@ -20,7 +20,7 @@ in an app is evidence, a byte that works on a face is proof.
 | File | Covers |
 |---|---|
 | [transport.md](transport.md) | GATT service, scan, connection, the two request layers, inbound `0xF5` events, microphone audio (`0xF1`), device info (`0x2C`), keep-alive, font upload, firmware update, `#` commands |
-| [settings.md](settings.md) | Brightness, silent mode, head-up angle and type, wear detection, display height, double tap, press-and-hold, language, serial numbers, statistics, reset |
+| [settings.md](settings.md) | Brightness, silent mode, head-up angle and type, wear detection, display height, double tap, press-and-hold, language, serial numbers, statistics, reset; head pitch (`#p`, from the glasses firmware) |
 | [teleprompter.md](teleprompter.md) | `0x09` start, screens, run dot, stop; `0x24` pause; `0x25` heartbeat; screen layout and progress |
 | [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md) | Even AI (`0x54`, `0x55`, `0x56`) and its full flow, transcription (`0x52`, `0x53`), translation (`0x1C`, `0x0F`, `0x0D`), microphone (`0x0E`), feature start and exit (`0x18`, `0x50`, `0x51`) |
 | [notes-notifications-dashboard-navigation.md](notes-notifications-dashboard-navigation.md) | Recordings and text notes (`0x1E`, `0x21`), notifications (`0x4B`, `0x4C`), allowlist (`0x04`), dashboard (`0x06`, `0x22`), navigation (`0x0A`) |

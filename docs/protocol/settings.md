@@ -202,6 +202,19 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 - Sent with `request(..., useNext: true)`: the reply is not matched on its first byte; the next inbound frame from that arm (other than the special ones) is taken as the answer, because the reply has no command header. Timeout 500 ms (default). [certain]
 - Decoding: trailing 0x00 bytes are stripped and the remaining bytes (from byte 0) are UTF-8 decoded into a string (e.g. "net build time: ..., app build time ..., ver 1.4.5, JBD DeviceID 4010" per the reference doc). Used by the link monitor. [certain]
 
+## 0x23 0x70 ("#p") - head pitch (glasses firmware; not sent by the official app)
+The official app has no `#p` (see [transport.md](transport.md), section 15). This section comes from the analysed glasses firmware 1.6.6, not from the app: [analysed] = traced in that firmware; [not established] = still open, to be measured on the glasses.
+- Frame (2 bytes): ASCII "#p" = `[0x23, 0x70]`, written to one arm. [analysed]
+- Reply: one 20-byte frame holding the ASCII text `pitch: <n>` and a 0x00 terminator. No command header: byte 0 is `p` (0x70). Bytes after the terminator are not part of the value. [analysed]
+- `n` is a signed decimal integer: the pitch currently held by the arm's IMU fusion, in hundredths of a degree. It is an arcsine, so it stays within ±9000. [analysed]
+- Answered whatever the display mode. Changes no setting and nothing on the display. [analysed]
+- The value is refreshed at each accelerometer sample: about every 80 ms (≈12 Hz) while the head is outside the head-up zone, about every 38 ms (≈26 Hz) inside it. Asking faster returns repeated values. [analysed]
+- Only one arm computes the pitch: the accelerometer is configured only on the arm whose hardware role is master. Which arm that is (L or R) is set by the board, not by the firmware. [analysed] Which side it is on a given pair: [not established]. The other arm's value, if it answers, does not follow the head. [analysed]
+- Which way the head moves for `n` to grow: [not established].
+- Only the pitch is exposed. Yaw and roll are computed but no BLE command returns them, and the gyroscope is configured off: a rotation about the vertical (a head shake) is not measured. [analysed]
+- Related `#` commands in the same firmware: `#o` stores the current pitch as the head-up reference in place of the factory calibration and saves it (reply `base: <n>`); `#u<n>` sets the head-up angle like the angle byte of 0x0B (reply `level: <n>`). [analysed]
+- This app: sends `#p` to both arms only while a yes/no question waits, about 10 times a second, keeps the arm whose value moves, and reads a nod as a brief excursion from the rest position and back, whatever its sign. If neither arm answers, it uses the head-up events (0xF5 02/03) instead. It sends neither `#o` nor `#u`.
+
 ## 0x3E - getG1Data (usage statistics, "buried point")
 - Frame (1 byte): `[0x3E]`. Side: R. `request`, 500 ms (default). On timeout the result is null. [certain]
 - Reply: bytes 0-1 (`0x3E`, status) are skipped; the payload from byte 2 is parsed little-endian as follows. [certain]
