@@ -462,12 +462,18 @@ class BluetoothReciever {
     }
 
     voiceCollector.isRecording = false;
+    // Read before the close: the microphone counts as open only once audio
+    // arrived, whatever the glasses answered to the open.
+    final micWasLive = bt.microphone.isLive;
     await bt.setMicrophone(false);
 
     final encoded = await voiceCollector.getAllDataAndReset();
     if (encoded.isEmpty) {
-      debugPrint('[$side] No audio captured');
-      await DictationService.singleton.showOnLens('Nothing understood.\nHold the temple and ask again.');
+      debugPrint('[$side] No audio captured (microphone '
+          '${micWasLive ? 'was streaming' : 'never sent audio'})');
+      await DictationService.singleton.showOnLens(micWasLive
+          ? 'Nothing understood.\nHold the temple and ask again.'
+          : 'No sound from the glasses microphone.\nHold the temple and ask again.');
       return;
     }
 
