@@ -545,35 +545,84 @@ class AssistantService {
 
   /// Sends one request to Claude: the decoded response, or why there is
   /// none.
+  /// Statuses worth one more try: Claude busy or briefly down. A second
+  /// attempt a moment later usually goes through, where asking the wearer
+  /// to hold the temple and speak again costs far more.
+  static const Set<int> _retried = {500, 502, 503, 504, 529};
+
+  /// How long to wait before that second attempt.
+  @visibleForTesting
+  static Duration retryPause = const Duration(milliseconds: 1500);
+
   Future<Object> _postClaude(String key, Map<String, dynamic> body) async {
-    try {
-      final response = await http
-          .post(
-            Uri.parse(anthropicEndpoint),
-            headers: {
-              'content-type': 'application/json',
-              'x-api-key': key,
-              'anthropic-version': anthropicVersion,
-            },
-            body: jsonEncode(body),
-          )
-          .timeout(timeout);
+    for (var attempt = 0;; attempt++) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse(anthropicEndpoint),
+              headers: {
+                'content-type': 'application/json',
+                'x-api-key': key,
+                'anthropic-version': anthropicVersion,
+              },
+              body: jsonEncode(body),
+            )
+            .timeout(timeout);
 
-      if (response.statusCode != 200) {
-        return AssistantFailure('Claude returned ${response.statusCode}');
-      }
+        if (response.statusCode != 200) {
+          if (attempt == 0 && _retried.contains(response.statusCode)) {
+            await Future.delayed(retryPause);
+            continue;
+          }
+          return claudeFailureFor(
+            response.statusCode,
+            utf8.decode(response.bodyBytes, allowMalformed: true),
+            body['model'] as String? ?? '',
+          );
+        }
 
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      if (decoded is! Map<String, dynamic>) {
-        return const AssistantFailure('Unexpected reply');
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is! Map<String, dynamic>) {
+          return const AssistantFailure('Unexpected reply');
+        }
+        return _ClaudeReply(decoded);
+      } on TimeoutException {
+        return const AssistantFailure('Claude did not answer in time');
+      } catch (e) {
+        debugPrint('AssistantService: Claude request failed: $e');
+        return const AssistantFailure('Could not reach Claude');
       }
-      return _ClaudeReply(decoded);
-    } on TimeoutException {
-      return const AssistantFailure('Timed out');
-    } catch (e) {
-      debugPrint('AssistantService: Claude request failed: $e');
-      return const AssistantFailure('Could not reach Claude');
     }
+  }
+
+  /// What a failed request means, in words the wearer can act on.
+  ///
+  /// "Claude returned 400" on the lens said nothing; the API's own message
+  /// for a bad request — an empty balance, a malformed model name — does,
+  /// so it is passed on when there is one.
+  @visibleForTesting
+  static AssistantFailure claudeFailureFor(
+    int status,
+    String body,
+    String model,
+  ) {
+    String? message;
+    try {
+      final decoded = jsonDecode(body);
+      final error = decoded is Map ? decoded['error'] : null;
+      final text = error is Map ? error['message'] : null;
+      if (text is String && text.trim().isNotEmpty) message = text.trim();
+    } catch (_) {}
+
+    return AssistantFailure(switch (status) {
+      401 => 'Claude refused the API key',
+      403 => 'This API key may not use $model',
+      404 => 'Claude has no model called $model',
+      429 => 'Too many questions to Claude, wait a moment',
+      500 || 502 || 503 || 504 || 529 => 'Claude is overloaded, ask again',
+      _ when message != null => shorten(message),
+      _ => 'Claude returned $status',
+    });
   }
 
   /// Asks Home Assistant's conversation agent — the one chosen, or the
