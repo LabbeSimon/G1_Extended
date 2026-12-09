@@ -25,7 +25,20 @@ class TextMessage {
   /// [charsPerLine], and the three buttons in Settings → Debug.
   final int charactersPerLine;
 
-  TextMessage(this.text, {this.charactersPerLine = charsPerLine});
+  /// True when [text] is already laid out line by line, as a card is.
+  ///
+  /// The default wrapper splits on spaces only, so a newline sits inside a
+  /// "word" and the lines on either side of it are counted as one: a card of
+  /// short lines comes out re-broken in the middle of them. Laid-out text is
+  /// split on its newlines first, and only a line too long for the lens is
+  /// wrapped.
+  final bool preformatted;
+
+  TextMessage(
+    this.text, {
+    this.charactersPerLine = charsPerLine,
+    this.preformatted = false,
+  });
 
   /// The status byte this app has always sent: 0x30.
   static const int statusToday =

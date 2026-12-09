@@ -121,6 +121,10 @@ class BluetoothManager {
   /// Incremented each time sendPriorityText is called so in-flight sends abort.
   int _priorityTextVersion = 0;
 
+  /// Changes whenever priority text takes the lens. A screen that recorded it
+  /// when it drew itself can tell later whether it is still the one shown.
+  int get priorityTextVersion => _priorityTextVersion;
+
   Timer? _syncTimer;
 
   /// Battery has its own timer on purpose.
@@ -1001,6 +1005,7 @@ class BluetoothManager {
     String text, {
     Duration delay = const Duration(seconds: 5),
     int? cancelVersion,
+    bool preformatted = false,
   }) async {
     // The display has no glyphs for Cyrillic, Arabic and several other
     // scripts. Sending them anyway draws blank boxes, which reads as a broken
@@ -1008,6 +1013,7 @@ class BluetoothManager {
     final textMsg = TextMessage(
       GlassesText.prepare(text),
       charactersPerLine: LensTextWidth.current,
+      preformatted: preformatted,
     );
     List<List<int>> packets = textMsg.constructSendText();
 
@@ -1027,10 +1033,14 @@ class BluetoothManager {
   /// Send text to the glasses, bypassing the "display enabled" preference.
   /// Used for dictation feedback and system messages the user must see.
   /// and any in-flight sends are cancelled, keeping the display responsive.
+  ///
+  /// [preformatted]: [text] is already laid out line by line (see
+  /// [TextMessage.preformatted]).
   Future<void> sendPriorityText(
     String text, {
     Duration delay = const Duration(seconds: 5),
     bool streaming = false,
+    bool preformatted = false,
   }) async {
     _priorityTextVersion++;
     final version = _priorityTextVersion;
@@ -1040,13 +1050,19 @@ class BluetoothManager {
       final textMsg = TextMessage(
         text,
         charactersPerLine: LensTextWidth.current,
+        preformatted: preformatted,
       );
       final packet = textMsg.constructStreamingText();
       await sendCommandToGlasses(packet);
     } else {
       // Final send: display all pages with normal pacing
       debugPrint('Sending AI response to glasses (full): $text');
-      await _sendTextDirect(text, delay: delay, cancelVersion: version);
+      await _sendTextDirect(
+        text,
+        delay: delay,
+        cancelVersion: version,
+        preformatted: preformatted,
+      );
     }
   }
 
