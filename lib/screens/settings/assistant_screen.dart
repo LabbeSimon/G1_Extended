@@ -124,7 +124,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _testResult = null;
     });
 
+    // A thread of its own: the test sentence must not become the context
+    // of the wearer's next real question.
+    _assistant.forgetThread();
     final result = await _assistant.ask('Reply with the single word: ready.');
+    _assistant.forgetThread();
     if (!mounted) return;
 
     setState(() {
