@@ -116,10 +116,12 @@ class _DebugPageSate extends State<DebugPage> {
       return;
     }
 
-    final packet = TextMessage(
+    final packets = TextMessage(
       GlassesText.prepare(text),
     ).constructPageWithStatus(screenStatus: screenStatus);
-    await bluetoothManager.sendCommandToGlasses(packet);
+    for (final packet in packets) {
+      await bluetoothManager.sendCommandToGlasses(packet);
+    }
     _showInfoSnackBar(
       'Sent with status 0x${screenStatus.toRadixString(16).toUpperCase()}',
     );

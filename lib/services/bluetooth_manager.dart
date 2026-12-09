@@ -1071,17 +1071,17 @@ class BluetoothManager {
       GlassesText.prepare(text),
       charactersPerLine: LensTextWidth.current,
     );
-    List<List<int>> packets = textMsg.constructSendText();
+    final pages = textMsg.constructPages();
 
-    // Pages sent so far, the opening one included. A page too long for one
-    // frame goes in pieces, and the pause comes after its last piece.
-    var pages = 0;
-    for (final packet in packets) {
+    for (int i = 0; i < pages.length; i++) {
       // Abort if newer text has been queued
       if (cancelVersion != null && _priorityTextVersion != cancelVersion) return;
-      await sendCommandToGlasses(packet);
-      if (!TextMessage.endsPage(packet)) continue;
-      if (pages < 2) {
+      // A page can take several packets; they go out back to back, and the
+      // pause is between pages.
+      for (final packet in pages[i]) {
+        await sendCommandToGlasses(packet);
+      }
+      if (i < 2) {
         // init packet
         await Future.delayed(Duration(milliseconds: 300));
       } else {

@@ -66,10 +66,11 @@ void main() {
         TextMessage.statusAiNewContent,
         TextMessage.statusTextShow,
       ]) {
-        final emulator = LensEmulator()
-          ..consume(
-            TextMessage('essai').constructPageWithStatus(screenStatus: status),
-          );
+        final emulator = LensEmulator();
+        for (final packet in TextMessage('essai')
+            .constructPageWithStatus(screenStatus: status)) {
+          emulator.consume(packet);
+        }
 
         expect(emulator.state.screenStatus, status);
         expect(emulator.state.text.trim(), 'essai');

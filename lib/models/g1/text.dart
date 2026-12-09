@@ -58,14 +58,6 @@ class TextMessage {
   /// The nine bytes before the text in every `4E` frame.
   static const int headerLength = 9;
 
-  /// The most text one frame carries before a page is split. A frame may
-  /// not exceed the MTU of 251 this app asks for, less three (248), nor the
-  /// 256 bytes the firmware 1.6.6 accepts (analysed).
-  static const int maxSingleFrameText = 248 - headerLength;
-
-  /// The piece size a split page is cut into, as the Even demo app does.
-  static const int splitChunk = 191;
-
   /// The most UTF-8 text one 0x4E message may carry before the glasses
   /// crash.
   ///
@@ -95,25 +87,41 @@ class TextMessage {
     return bytes.sublist(0, end);
   }
 
-  List<int> _sendTextPacket({
-    required String textMessage,
-    int pageNumber = 1,
-    int maxPages = 1,
-    int screenStatus = ScreenAction.NEW_CONTENT | AIStatus.DISPLAYING,
-    int seq = 0,
-  }) =>
-      _sendTextPackets(
-        textMessage: textMessage,
-        pageNumber: pageNumber,
-        maxPages: maxPages,
-        screenStatus: screenStatus,
-        seq: seq,
-      ).first;
+  /// The most text one frame carries before a page is split. A frame may
+  /// not exceed the MTU of 251 this app asks for, less three (248), nor the
+  /// 256 bytes the firmware 1.6.6 accepts (analysed): a longer write is
+  /// dropped without an answer.
+  static const int maxSingleFrameText = 248 - headerLength;
 
-  /// One page as frames: one frame when it fits, which every page of Latin
-  /// text does, or several numbered pieces of the same page when it does
-  /// not — a page of Chinese or Japanese runs to three bytes a character.
-  /// A frame over the limit was not sent at all.
+  /// Text bytes per packet of a split page: nine header bytes make a
+  /// 200-byte write, as the Even demo app cuts them.
+  static const int packetTextBytes = 191;
+
+  /// [bytes] cut into pieces of at most [size], never inside a character.
+  ///
+  /// Analysed in firmware 1.6.6: its UTF-8 decoder reads a cut sequence as a
+  /// different, drawable character ("À", "₀"), so a packet boundary inside
+  /// a character could show one.
+  @visibleForTesting
+  static List<List<int>> utf8Chunks(List<int> bytes,
+      {int size = packetTextBytes}) {
+    final chunks = <List<int>>[];
+    var start = 0;
+    while (bytes.length - start > size) {
+      var end = start + size;
+      while (end > start && (bytes[end] & 0xC0) == 0x80) {
+        end--;
+      }
+      chunks.add(bytes.sublist(start, end));
+      start = end;
+    }
+    chunks.add(bytes.sublist(start));
+    return chunks;
+  }
+
+  /// One message: the packets that carry [textMessage], in order. A page
+  /// of Latin text takes one; Chinese or Japanese, three bytes a
+  /// character, takes several.
   List<List<int>> _sendTextPackets({
     required String textMessage,
     int pageNumber = 1,
@@ -127,18 +135,10 @@ class TextMessage {
       // one of the app.
       throw StateError('0x4E message of ${textBytes.length} bytes');
     }
-    final chunks = <List<int>>[];
-    if (textBytes.length <= maxSingleFrameText) {
-      chunks.add(textBytes);
-    } else {
-      for (var i = 0; i < textBytes.length; i += splitChunk) {
-        final end = i + splitChunk < textBytes.length
-            ? i + splitChunk
-            : textBytes.length;
-        chunks.add(textBytes.sublist(i, end));
-      }
-    }
 
+    final chunks = textBytes.length <= maxSingleFrameText
+        ? [textBytes]
+        : utf8Chunks(textBytes);
     return [
       for (var i = 0; i < chunks.length; i++)
         SendResultPacket(
@@ -181,10 +181,10 @@ class TextMessage {
   /// The Debug screen sends the same sentence three times with the three
   /// candidate bytes. Whichever behaves best on a face settles a question
   /// no amount of reading settles.
-  List<int> constructPageWithStatus({required int screenStatus}) {
+  List<List<int>> constructPageWithStatus({required int screenStatus}) {
     final lines = _formatTextLines(text);
     final page = lines.take(5).join('\n');
-    return _sendTextPacket(
+    return _sendTextPackets(
       textMessage: page,
       pageNumber: 1,
       maxPages: 1,
@@ -207,17 +207,24 @@ class TextMessage {
   List<String> _formatTextLines(String textMessage) =>
       LensLayout.wrap(textMessage, charactersPerLine);
 
-  List<List<int>> constructSendText() {
+  /// Every packet of [constructPages], in sending order.
+  List<List<int>> constructSendText() =>
+      [for (final message in constructPages()) ...message];
+
+  /// The messages that show the whole text, page after page, each one the
+  /// packets of a single 0x4E message. A sender waits between messages, not
+  /// between the packets of one.
+  List<List<List<int>>> constructPages() {
     List<String> lines = _formatTextLines(text);
     int totalPages = pagesFor(lines.length);
 
-    List<List<int>> packets = [];
+    List<List<List<int>>> packets = [];
 
     if (totalPages > 1) {
       debugPrint("Composeing $totalPages pages");
       int screenStatus = AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
 
-      packets.add(_sendTextPacket(
+      packets.add(_sendTextPackets(
         textMessage: lines[0],
         pageNumber: 1,
         maxPages: totalPages,
@@ -245,7 +252,7 @@ class TextMessage {
       lastPageText = text;
       int screenStatus = AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
 
-      packets.addAll(_sendTextPackets(
+      packets.add(_sendTextPackets(
         textMessage: text,
         pageNumber: pn,
         maxPages: totalPages,
@@ -256,7 +263,7 @@ class TextMessage {
     // After all pages, send the last page again with DISPLAY_COMPLETE status
     int screenStatus = AIStatus.DISPLAY_COMPLETE;
 
-    packets.addAll(_sendTextPackets(
+    packets.add(_sendTextPackets(
       textMessage: lastPageText,
       pageNumber: totalPages,
       maxPages: totalPages,
