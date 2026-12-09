@@ -20,14 +20,20 @@ enum StateEvent {
   touchbarSingleTap(0x01, 'Single tap'),
   headUp(0x02, 'Head up'),
   headDown(0x03, 'Head down'),
+
   /// The triple tap, or the glasses turning silent mode on by themselves
   /// when the temperature leaves its range.
   silentModeOn(0x04, 'Silent mode on (triple tap or temperature)'),
 
   /// The triple tap while in silent mode.
   silentModeOff(0x05, 'Silent mode off'),
-  glassesWorn(0x06, 'Glasses worn'),
-  glassesRemoved(0x07, 'Glasses removed'),
+  /// 0x06 and 0x07 are estimates: the glasses have no wear sensor. They
+  /// judge from the strength of the radio link between the two temples,
+  /// which the head in between weakens (analysed in the firmware 1.6.6).
+  /// Judged not worn, they switch the touchpad off. Not sent again after a
+  /// reconnection; read back with `2B` (see GlassMode).
+  glassesWorn(0x06, 'Worn, estimated'),
+  glassesRemoved(0x07, 'Not worn, estimated'),
   inCaseLidOpen(0x08, 'In the case, lid open'),
   chargingState(0x09, 'Charging state'),
   glassesBattery(0x0A, 'Glasses battery'),

@@ -23,7 +23,7 @@ void main() {
     });
 
     test('a named one reads with its number beside it', () {
-      expect(StateEvent.describe(0x06), 'Glasses worn (0x06)');
+      expect(StateEvent.describe(0x06), 'Worn, estimated (0x06)');
     });
 
     test('sub-codes 1.6.6 never sends are tolerated, and said to be', () {
@@ -104,7 +104,7 @@ void main() {
 
       expect(GlassesEventLog.instance.events.first.subcommand, 0x07);
       expect(GlassesEventLog.instance.events.first.label,
-          'Glasses removed (0x07)');
+          'Not worn, estimated (0x07)');
     });
 
     test('never grows past its depth', () {

@@ -331,10 +331,20 @@ class _DisplaySettingsScreenState extends State<DisplaySettingsScreen> {
           const Divider(),
 
           _header('Wear detection'),
+          // Analysed in the firmware 1.6.6: no wear sensor, an estimate from
+          // the radio link between the temples; judged not worn, the
+          // touchpad is switched off. Off (`27 00`), they always count as
+          // worn.
           SwitchListTile(
             value: _wearDetection,
             title: const Text('Detect when taken off'),
-            subtitle: const Text('The display sleeps when you remove them.'),
+            subtitle: const Text(
+              'An estimate: the glasses have no wear sensor and judge from '
+              'the radio signal between the two temples. Taken off, the '
+              'display sleeps and the touchpad stops responding a few '
+              'seconds later (up to a minute while something is shown). Off, they always count as worn: the touchpad '
+              'never stops, and the display does not sleep when removed.',
+            ),
             onChanged: (value) {
               setState(() => _wearDetection = value);
               _settings.setWearDetection(value);
