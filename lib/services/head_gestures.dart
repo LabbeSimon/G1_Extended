@@ -114,6 +114,197 @@ class NodDetector {
   }
 }
 
+/// A nod seen in the pitch: the head left its rest, went at least
+/// [PitchNodDetector.amplitude] away and came back in time.
+class PitchNod {
+  const PitchNod({
+    required this.at,
+    required this.direction,
+    required this.peak,
+    required this.duration,
+  });
+
+  /// When the head was back.
+  final DateTime at;
+
+  /// The sign of the pitch change the nod began with, +1 or -1. Which way
+  /// that is for the head — chin down or chin up — is not established.
+  final int direction;
+
+  /// How far from rest it went, in hundredths of a degree.
+  final int peak;
+
+  /// From leaving rest to being back.
+  final Duration duration;
+
+  @override
+  String toString() => 'PitchNod(${direction > 0 ? '+' : '-'}'
+      '${(peak / 100).toStringAsFixed(1)}° in ${duration.inMilliseconds} ms)';
+}
+
+/// Finds nods in a series of pitch readings (hundredths of a degree).
+///
+/// A nod is a brisk excursion away from where the head rests and back:
+///  1. the rest is the median of [restSamples] readings that agree within
+///     [restSpread] — measured as the question starts, then kept up to
+///     date while the head is still, so a head that slowly settles
+///     somewhere else is not taken for one that moved;
+///  2. the excursion begins at the first reading [nearRest] or more away
+///     from rest, either way: the sign of the pitch is not known, so
+///     chin-down-first and chin-up-first nods are the same thing here;
+///  3. it is a nod if, having gone at least [amplitude] away, the head is
+///     back within [nearRest] of rest — or past it, as a nod that
+///     overshoots on the way back does — between [minExcursion] and
+///     [maxExcursion] after it left.
+///
+/// Unlike the head-up threshold ([NodDetector]) nothing depends on where
+/// the head is: a nod is seen from any rest, chin down first included.
+///
+/// A pure state machine, fed timestamps, so it is testable without
+/// glasses. The thresholds below are reasoned, not measured on a wearer;
+/// they are the ones to adjust from the logged excursions.
+class PitchNodDetector {
+  PitchNodDetector({
+    this.amplitude = defaultAmplitude,
+    this.nearRest = defaultNearRest,
+    this.restSpread = defaultRestSpread,
+    this.minExcursion = defaultMinExcursion,
+    this.maxExcursion = defaultMaxExcursion,
+    this.log,
+  });
+
+  /// 7°. A nod moves the head 10-20°; walking bobs it a few degrees, and a
+  /// head held still to read drifts by less than one. 7° sits clear of
+  /// both: about twice the bob, and within a small nod.
+  static const int defaultAmplitude = 700;
+
+  /// 3°. Inside this the head is at rest; beyond it, it is going
+  /// somewhere. Above reading-still drift, so a head at rest does not start
+  /// excursions all the time, and well under [defaultAmplitude], so a nod
+  /// is under way long before it counts.
+  static const int defaultNearRest = 300;
+
+  /// 2° across [restSamples] readings, a few tenths of a second at the
+  /// polling rate: a head moving slower than that — under about 10°/s —
+  /// is settling, not nodding, and the rest follows it. A nod moves at
+  /// 40°/s and more.
+  static const int defaultRestSpread = 200;
+
+  /// Readings the rest is taken from: three at about 10 Hz, a third of a
+  /// second, and a median of three ignores one stray reading.
+  static const int restSamples = 3;
+
+  /// Shorter than this, the "excursion" is one stray reading, or a jolt:
+  /// at about 10 Hz a single reading away lasts 100 ms, and even a quick
+  /// nod is away for two or more.
+  static const Duration defaultMinExcursion = Duration(milliseconds: 150);
+
+  /// Longer than this, the head went to look at something — a look lasts
+  /// seconds. A deliberate nod is down and back in 0.3-0.8 s; 1.2 s leaves
+  /// room for a slow one.
+  static const Duration defaultMaxExcursion = Duration(milliseconds: 1200);
+
+  final int amplitude;
+  final int nearRest;
+  final int restSpread;
+  final Duration minExcursion;
+  final Duration maxExcursion;
+
+  /// Where every excursion's verdict goes, for tuning the thresholds on a
+  /// real head.
+  final void Function(String message)? log;
+
+  int? _rest;
+  final List<int> _recent = [];
+
+  /// When the current excursion began, null at rest.
+  DateTime? _leftAt;
+  int _direction = 0;
+  int _peak = 0;
+
+  /// Where the head rests, once known, in hundredths of a degree.
+  int? get rest => _rest;
+
+  /// Feeds one reading. Returns a nod when this reading completes one.
+  PitchNod? onSample(int pitch, DateTime at) {
+    final rest = _rest;
+    if (rest == null) {
+      _settle(pitch);
+      return null;
+    }
+
+    final leftAt = _leftAt;
+    if (leftAt == null) {
+      final offset = pitch - rest;
+      if (offset.abs() >= nearRest) {
+        _leftAt = at;
+        _direction = offset.sign;
+        _peak = offset.abs();
+        _recent.clear();
+      } else {
+        _settle(pitch);
+      }
+      return null;
+    }
+
+    final away = (pitch - rest) * _direction;
+    if (away > _peak) _peak = away;
+    final duration = at.difference(leftAt);
+
+    if (away < nearRest) {
+      _leftAt = null;
+      _settle(pitch);
+      final nod = PitchNod(
+        at: at,
+        direction: _direction,
+        peak: _peak,
+        duration: duration,
+      );
+      if (_peak < amplitude) {
+        if (_peak >= amplitude ~/ 2) log?.call('too small: $nod');
+        return null;
+      }
+      if (duration < minExcursion) {
+        log?.call('too quick: $nod');
+        return null;
+      }
+      if (duration > maxExcursion) {
+        log?.call('too slow: $nod');
+        return null;
+      }
+      log?.call('nod: $nod');
+      return nod;
+    }
+
+    if (duration > maxExcursion) {
+      // Gone to look at something and staying there: wherever it settles
+      // is the new rest, measured afresh.
+      log?.call('left rest for good '
+          '(${_direction > 0 ? '+' : '-'}${(_peak / 100).toStringAsFixed(1)}°)');
+      _leftAt = null;
+      _rest = null;
+      _recent.clear();
+      _settle(pitch);
+    }
+    return null;
+  }
+
+  void _settle(int pitch) {
+    _recent.add(pitch);
+    if (_recent.length > restSamples) _recent.removeAt(0);
+    if (_recent.length < restSamples) return;
+    final sorted = List.of(_recent)..sort();
+    if (sorted.last - sorted.first > restSpread) return;
+    _rest = sorted[restSamples ~/ 2];
+  }
+
+  void reset() {
+    _rest = null;
+    _recent.clear();
+    _leftAt = null;
+  }
+}
+
 /// The head source every pair of glasses has: [NodDetector] over the
 /// events in [GlassesEventLog]. Nods only; see there for why.
 ///
