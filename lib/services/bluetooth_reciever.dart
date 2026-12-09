@@ -11,16 +11,18 @@ import 'package:g1_extended/services/notification_history.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/models/g1/voice_note.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
+import 'package:g1_extended/services/voice_data_collector.dart';
 import 'package:g1_extended/services/voice_recordings.dart';
 import 'package:g1_extended/services/yes_no_service.dart';
 import 'package:g1_extended/utils/lc3.dart';
 import 'package:flutter/foundation.dart';
-import 'package:mutex/mutex.dart';
 import 'package:shared_preferences/shared_preferences.dart'; // Added import
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'package:g1_extended/services/vosk_model_manager.dart';
+
+export 'package:g1_extended/services/voice_data_collector.dart';
 
 // Command response status codes
 const int RESPONSE_SUCCESS = 0xC9;
@@ -912,56 +914,5 @@ class BluetoothReciever {
   void dispose() {
     _stopListening();
     // Note: speech_to_text doesn't require explicit disposal
-  }
-}
-
-// Voice data buffer to collect chunks
-class VoiceDataCollector {
-  final Map<int, List<int>> _chunks = {};
-  int seqAdd = 0;
-  final m = Mutex();
-
-  bool isRecording = false;
-
-  Future<void> addChunk(int seq, List<int> data) async {
-    await m.acquire();
-    if (seq == 255) {
-      seqAdd += 255;
-    }
-    _chunks[seqAdd + seq] = data;
-    m.release();
-  }
-
-  List<int> getAllData() {
-    List<int> complete = [];
-    final keys = _chunks.keys.toList()..sort();
-
-    for (int key in keys) {
-      complete.addAll(_chunks[key]!);
-    }
-    return complete;
-  }
-
-  Future<List<int>> getAllDataAndReset() async {
-    await m.acquire();
-    final data = getAllData();
-    reset();
-    m.release();
-
-    return data;
-  }
-
-  /// Get a snapshot of all buffered data without clearing the buffer.
-  /// Used for periodic live transcription during ongoing recording.
-  Future<List<int>> getBufferedDataSnapshot() async {
-    await m.acquire();
-    final data = getAllData();
-    m.release();
-    return data;
-  }
-
-  void reset() {
-    _chunks.clear();
-    seqAdd = 0;
   }
 }
