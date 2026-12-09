@@ -10,6 +10,7 @@ import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/services/native_navigation.dart';
+import 'package:g1_extended/services/navigation_capture.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 
 /// Answers as the glasses do: 0 for open, route and arrival, 1 for exit,
@@ -118,6 +119,15 @@ void main() {
     expect(NavigationService.supportedApps.containsKey('com.waze'), isTrue);
     expect(NavigationService.supportedApps.containsKey('com.whatsapp'),
         isFalse);
+  });
+
+  test('the capture tells arrow pictures apart without keeping them', () {
+    expect(NavigationCapture.fingerprint(null), isNull);
+    expect(NavigationCapture.fingerprint([]), isNull);
+    // FNV-1a of "a".
+    expect(NavigationCapture.fingerprint('a'.codeUnits), '1 bytes, e40c292c');
+    expect(NavigationCapture.fingerprint([1, 2, 3]),
+        isNot(NavigationCapture.fingerprint([3, 2, 1])));
   });
 
   group('A trip', () {
