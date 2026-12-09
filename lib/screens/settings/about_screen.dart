@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:g1_extended/screens/settings/battery_capture_screen.dart';
 import 'package:g1_extended/screens/settings/debug_screen.dart';
+import 'package:g1_extended/screens/settings/feedback_screen.dart';
 import 'package:g1_extended/services/developer_mode.dart';
 import 'package:g1_extended/services/update_service.dart';
 import 'package:g1_extended/theme/app_theme.dart';
@@ -221,6 +222,16 @@ class _AboutScreenState extends State<AboutScreen> {
           ),
           const Divider(),
 
+          ListTile(
+            leading: const Icon(Icons.rate_review_outlined),
+            title: const Text('Feedback'),
+            subtitle: const Text(
+                'Suggest a feature, give your opinion, report a bug.'),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const FeedbackScreen()),
+            ),
+          ),
           ListTile(
             leading: const Icon(Icons.code),
             title: const Text('Source code'),
