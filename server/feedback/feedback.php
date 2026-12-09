@@ -67,6 +67,15 @@ const G1FB_KEEP_MONTHS  = 12;    // a message is deleted at most this many month
 const G1FB_TYPES        = ['feature' => 'Feature request', 'opinion' => 'Opinion', 'bug' => 'Bug'];
 const G1FB_TECH_KEYS    = ['app', 'android', 'firmware'];
 
+// Refused anywhere in a message: C0 controls but tab and line feed (so a lone
+// CR too), DEL, C1, the bidi marks and overrides (U+061C, U+200E/F,
+// U+202A-E, U+2066-9) and the Unicode line and paragraph separators. They
+// could drive a terminal (ESC, OSC 52 clipboard writes) or disguise a mail
+// subject ("gpj.exe" shown as "exe.jpg"). Zero-width joiners stay: emoji
+// sequences and several scripts need them.
+const G1FB_BAD_CHARS    = '\x00-\x08\x0B-\x1F\x7F\x{80}-\x{9F}\x{061C}\x{200E}\x{200F}'
+                        . '\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}';
+
 date_default_timezone_set('Europe/Paris');
 
 /** Sends the generic answer and stops. Nothing about the request is echoed. */
@@ -169,9 +178,16 @@ function g1fb_count(string $name): int
     return (int) $n;
 }
 
+/** True when $s holds a refused character ($line: tab and line feed too). */
+function g1fb_has_bad_chars(string $s, bool $line = false): bool
+{
+    return preg_match('/[' . G1FB_BAD_CHARS . ($line ? '\t\n' : '') . ']/u', $s) !== 0;
+}
+
+/** One line, for a mail subject: every control and format character goes. */
 function g1fb_clean_line(string $s, int $max): string
 {
-    $s = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $s) ?? '';
+    $s = preg_replace('/(?:(?![\x{200C}\x{200D}])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}])+/u', ' ', $s) ?? '';
     return mb_substr(trim($s), 0, $max);
 }
 
@@ -188,8 +204,10 @@ function g1fb_validate(array $in): ?array
 
     $message = $in['message'] ?? null;
     if (!is_string($message)) return null;
-    // Keep line breaks and tabs, drop every other control character.
-    $message = trim(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', str_replace("\r\n", "\n", $message)) ?? '');
+    // Line breaks and tabs only: any other control or bidi character is refused.
+    $message = str_replace("\r\n", "\n", $message);
+    if (g1fb_has_bad_chars($message)) return null;
+    $message = trim($message);
     $length = mb_strlen($message);
     if ($length < 1 || $length > G1FB_MAX_MESSAGE) return null;
 
@@ -199,7 +217,9 @@ function g1fb_validate(array $in): ?array
     $email = $in['email'] ?? null;
     if ($email === '') $email = null;
     if ($email !== null) {
-        if (!is_string($email) || strlen($email) > 254 || preg_match('/[\r\n]/', $email)
+        // Printable ASCII only: FILTER_VALIDATE_EMAIL lets ESC, BEL or VT
+        // through inside a quoted local part.
+        if (!is_string($email) || strlen($email) > 254 || preg_match('/[^\x21-\x7E]/', $email)
             || filter_var($email, FILTER_VALIDATE_EMAIL) === false) return null;
     }
 
@@ -209,7 +229,7 @@ function g1fb_validate(array $in): ?array
         $clean = [];
         foreach (G1FB_TECH_KEYS as $k) {
             if (!isset($tech[$k])) continue;
-            if (!is_string($tech[$k])) return null;
+            if (!is_string($tech[$k]) || g1fb_has_bad_chars($tech[$k], true)) return null;
             $v = g1fb_clean_line($tech[$k], 64);
             if ($v !== '') $clean[$k] = $v;
         }
@@ -217,6 +237,7 @@ function g1fb_validate(array $in): ?array
     }
 
     $created = $in['createdAt'] ?? null;
+    if (is_string($created) && g1fb_has_bad_chars($created, true)) return null;
     $created = is_string($created) ? g1fb_clean_line($created, 40) : null;
 
     return [
