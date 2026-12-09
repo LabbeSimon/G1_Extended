@@ -194,6 +194,73 @@ void main() {
     });
   });
 
+  group('Link dropped', () {
+    test('a close that could not be written goes out on reconnection', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = GlassesMicrophone(sendToRight: right.send);
+        mic.open();
+        async.flushMicrotasks();
+        mic.connectionLost();
+        right.reachable = false;
+        mic.close();
+        async.flushMicrotasks();
+        expect(right.sent, [open]);
+
+        right.reachable = true;
+        mic.connectionRestored();
+        async.flushMicrotasks();
+        expect(right.sent, [open, close]);
+
+        // Owed once: the next reconnection has nothing to close.
+        mic.connectionRestored();
+        async.flushMicrotasks();
+        expect(right.sent, [open, close]);
+      });
+    });
+
+    test('a microphone still in use is opened again', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = GlassesMicrophone(sendToRight: right.send);
+        mic.open();
+        async.flushMicrotasks();
+        mic.connectionLost();
+        mic.connectionRestored();
+        async.flushMicrotasks();
+        expect(right.sent, [open, open]);
+      });
+    });
+
+    test('a pending second try is dropped with the link', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = GlassesMicrophone(sendToRight: right.send);
+        mic.open();
+        async.flushMicrotasks();
+        mic.handleReply(reply(GlassesMicrophone.refused, 0x01));
+        mic.connectionLost();
+        async.elapse(const Duration(seconds: 5));
+        expect(right.sent, [open]);
+      });
+    });
+
+    test('nothing is sent on reconnection after a clean close', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = GlassesMicrophone(sendToRight: right.send);
+        mic.open();
+        async.flushMicrotasks();
+        mic.close();
+        async.flushMicrotasks();
+        mic.connectionLost();
+        mic.connectionRestored();
+        async.elapse(const Duration(seconds: 1));
+        expect(right.sent, [open, close]);
+      });
+    });
+  });
+
   test('accepted open and any close reply send nothing more', () {
     fakeAsync((async) {
       final right = _RightTemple();

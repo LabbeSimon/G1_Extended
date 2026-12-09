@@ -88,8 +88,28 @@ class GlassesMicrophone {
   }
 
   Future<void> _writeClose() async {
-    await _write(closeCommand);
+    _closeOwed = !await _write(closeCommand);
     _closedAt = _now();
+  }
+
+  /// A close that could not be written. The microphone stays open on the
+  /// glasses indefinitely, analysed in firmware 1.6.6: neither a dropped
+  /// link nor failed writes end a capture opened by a bare `0E 01`, only a
+  /// `0E 00` on the right temple. So it is written when the link is back.
+  bool _closeOwed = false;
+
+  /// The link to the glasses dropped: a second try would go nowhere.
+  void connectionLost() => _cancelRetry();
+
+  /// The link is back. Whoever still holds the microphone gets it opened
+  /// again; otherwise a close that could not be written goes out now.
+  Future<void> connectionRestored() {
+    if (_wanted) {
+      _retried = false;
+      return _enqueue(_writeOpen);
+    }
+    if (_closeOwed) return _enqueue(_writeClose);
+    return Future.value();
   }
 
   /// A `0E` reply from the right temple.
@@ -125,9 +145,6 @@ class GlassesMicrophone {
       if (_wanted) unawaited(_enqueue(_writeOpen));
     });
   }
-
-  /// Drops a pending second try, and stops answering anything.
-  void dispose() => _cancelRetry();
 
   void _cancelRetry() {
     _retry?.cancel();

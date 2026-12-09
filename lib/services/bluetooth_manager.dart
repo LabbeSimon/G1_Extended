@@ -219,6 +219,7 @@ class BluetoothManager {
 
     if (!connected) {
       _stopBatteryMonitoring();
+      microphone.connectionLost();
       // Update the notification to show disconnected state, but keep the
       // background service running so it can attempt reconnection.
       _updateBackgroundServiceNotification();
@@ -229,6 +230,10 @@ class BluetoothManager {
       // The allowlist first: until the glasses have it, they discard every
       // notification that arrives.
       unawaited(sendSetup());
+
+      // A microphone closed while the link was down is still open on the
+      // glasses; one still in use is opened again.
+      unawaited(microphone.connectionRestored());
 
       // A yes/no question lowers the head-up angle while it waits; one cut
       // short by a crash or a dropped link left it lowered.
