@@ -64,8 +64,12 @@ assistant on, leave it on Claude, and paste an Anthropic API key. Off and
 blank by default; nothing is contacted until you add a key. There is no
 account or sign-in — only the key you obtained from Anthropic and pasted,
 kept in the Android keystore. When you ask the assistant something, the
-question and the brevity prompt are sent to Anthropic with your key, and the
-answer comes back to the lens. The audio never travels: speech is turned into
+question and the prompt (your text, the size of the lens and your dictation
+language) are sent to Anthropic with your key, along with the exchanges of
+the last five minutes so a follow-up question makes sense, and the answer
+comes back to the lens. When Claude needs a confirmation it asks you a yes/no
+question on the lens; only "yes", "no" or "no answer" is sent back, never how
+you answered. The audio never travels: speech is turned into
 text on the phone first. Anthropic sees the request under your own key and
 handles it under their terms, which this project does not control:
 <https://www.anthropic.com/legal/privacy>. Choose Home Assistant as the
