@@ -45,6 +45,7 @@ Frame shape for every 0x1E command: `1E | len lo | len hi | sync | sub | args...
 ### 1.1 getGlassRecordInfo - list recordings on the glasses (0x1E sub 0x01)
 - Request (certain): `1E 06 00 sync 01 01` (6 bytes; the last byte is a constant 1, meaning unknown). Sent to the RIGHT arm only through the plain request helper (default timeout 500 ms, no retry).
 - Response (certain for layout, probable for semantics): `1E LL LL sync 01 count` then `count` records of 9 bytes each starting at offset 6: `id (u8) | timestamp (u32 LE) | crc (u32 LE)`. A response shorter than 7 bytes is treated as "no recordings" (the app logs this case). A record is kept only if id, timestamp and crc are all > 0 (certain). Timestamp: logged only, never stored (probable unit: Unix seconds, see 3.4). crc: never checked against the audio; it is the duplicate key of the recording (see 3.4).
+- Analysed in firmware 1.6.6 (see 3.7): the reply's byte 3 is a counter of the glasses, NOT the request's sync; the crc is the CRC-32 (zlib) of the recording; the timestamp is taken when the recording ends.
 - Callers: the app lists records, then downloads each one with 1.2 and deletes it with 1.3.
 
 ### 1.2 getGlassRecord - download one recording (0x1E sub 0x02)
@@ -52,11 +53,12 @@ Frame shape for every 0x1E command: `1E | len lo | len hi | sync | sub | args...
 - Response stream (certain): the app subscribes to incoming packets and keeps those with cmd 0x1E, length > 10, byte[4] == 0x02 and byte[9] == the requested id. Layout of each data packet: `1E LL LL sync 02 | total (u16 LE) | index (u16 LE) | id (u8) | payload...` where payload starts at byte 10. `total` = number of packets of the transfer (taken from the first packet received); `index` is the packet number (the app only sorts by it; probably 1-based, see 3.1); packets are stored in a map keyed by index (duplicates overwritten), a packet counter is incremented per packet.
 - Completion (certain): when the packet counter equals the `total` value read from the current packet, timers are cancelled and the payloads are sorted by index and concatenated into one buffer (the blob = LC3 audio frames, probable since the app later converts "lc3ToPcm" in the streaming code). No per-packet ack is sent.
 - Timeouts (certain, corrected by section 3): 10 s stream timeout; a 1 s inactivity timer restarted after every packet. On timeout/error: if received/total > 0.9 the partial data is accepted (concatenated), otherwise the transfer fails and the caller re-queries and retries: up to 5 retries (6 attempts), then it restarts the BLE link.
-- Max payload per packet: not fixed by the app; the glasses decide (an MTU-sized chunk, probable ~ 200 bytes).
+- Max payload per packet: not fixed by the app; the glasses decide. Analysed in firmware 1.6.6: at most 190 bytes, `index` numbered from 1, byte 3 a counter of the glasses starting at 0 for each transfer (not the request's sync); see 3.7.
 
 ### 1.3 deleteQuickNoteRecord - delete a recording (0x1E sub 0x04)
 - Request (certain): `1E 06 00 sync 04 id` where `id` = record id mod 255, or 0xFF when no id is given (meaning: delete ALL recordings; only the debug screen button "delete all record" does this - certain). Sent to RIGHT arm only (sendRightSide, default 200 ms timeout), with a 20 ms pause before and after (certain).
 - Matcher (certain): cmd 0x1E, length >= 6, byte[3] == sync, byte[4] == 0x04. Success: byte[5] == 0x00.
+- Analysed in firmware 1.6.6 (see 3.7): ids 1-4 delete one recording, **any id from 5 to 255 deletes all of them**, id 0 deletes nothing, and the answer's byte 5 is always 0x00, whether anything was deleted or not.
 - Used right after a successful download (1.2), and also, without download, for listed recordings whose crc is already known locally (see 3.4).
 
 ### 1.4 receiveQuickNoteRecordData
@@ -107,7 +109,7 @@ Scope: re-checks sections 1.1-1.4 against the app's quick-note service. Where th
 - Request `1E 06 00 sync 02 id`, written to the RIGHT arm with a plain write (no ack awaited). [certain]
 - Packets accepted by the app (all must hold) [certain]: byte0 == 0x1E; length > 5 and byte4 == 0x02; length > 10 and byte9 == the requested id. The listener does not filter by arm. Byte 3 of download packets is ignored.
 - Layout [certain]: `1E | b1 | b2 | b3 | 02 | total (u16 LE, bytes 5-6) | index (u16 LE, bytes 7-8) | id (byte 9) | audio payload (byte 10 to end)`. Both u16 are read little-endian.
-- Index base: the app never interprets the index value; it is only the key of a map, sorted ascending at the end before concatenation. The official app therefore does not tell whether it is 0- or 1-based. [certain]
+- Index base: the app never interprets the index value; it is only the key of a map, sorted ascending at the end before concatenation. The official app therefore does not tell whether it is 0- or 1-based. [certain] Analysed in firmware 1.6.6: 1-based, 1..total, total = ceil(size / 190) (see 3.7).
 - End of transfer [certain]: a counter is incremented for EVERY accepted packet (duplicates included, while the map overwrites duplicates); the transfer is complete when that counter equals the `total` of the packet just received. No end flag, no "last index" test, no ack.
 - Timers [certain]: inactivity timer 1 s (restarted after each packet), stream timeout 10 s (the app's own log line reads "receiveQuickNoteRecordData 10s timeout"). On timeout or error the partial data is still accepted if received/total > 0.9 (total = value of the first packet), otherwise the download fails.
 - Failure handling [certain]: on failure the app re-queries the list and retries, up to 5 retries; at the 6th consecutive failure it resets the counter, restarts the BLE link ("quick note" reason) and shows a "connection lost" dialog. The whole task (query + download + delete + note creation) is bounded by a 30 s timeout.
@@ -143,7 +145,7 @@ What this app's download parser got right or wrong before it was fixed (now `Voi
 ### 3.4 Timestamp and crc
 - Both are u32 little-endian. [certain]
 - Timestamp: only written to the log; it is not kept in the record object nor used for the note. Unit not visible in the app; the real capture quoted in G1_Extended (`9a a1 7a 67` = 0x677AA19A) decodes to 2025-01-05 in Unix seconds, so: Unix epoch seconds. [probable]
-- crc: never verified against the downloaded audio (no checksum computation anywhere in the path). It is stored in the created note as `recordFileCrc` and used as the identity of a recording: a listed recording whose crc is already known locally is considered imported and is deleted from the glasses without download; note creation is refused if a note with the same crc exists. [certain] Algorithm of the crc: not visible (computed by the firmware). [-]
+- crc: never verified against the downloaded audio (no checksum computation anywhere in the path). It is stored in the created note as `recordFileCrc` and used as the identity of a recording: a listed recording whose crc is already known locally is considered imported and is deleted from the glasses without download; note creation is refused if a note with the same crc exists. [certain] Algorithm of the crc: not visible in the app. Analysed in firmware 1.6.6: standard CRC-32 (zlib: polynomial 0xEDB88320 reflected, init and xor-out 0xFFFFFFFF) of exactly the bytes the download carries, so a download can be checked with `crc32(blob) == crc` (before the app drops its 400 bytes). See 3.7.
 
 ### 3.5 Audio format of the downloaded blob
 - The blob is raw LC3 frames, no container, no per-frame header. [certain]
@@ -158,6 +160,20 @@ What this app's download parser got right or wrong before it was fixed (now `Voi
 - The sub-command byte 0x01 at byte 4 is shared by the list reply and by the 0x21 push (both parsed by the same code). [certain]
 - 0x1E/0x04 with id 0xFF = delete all recordings (debug-screen button "delete all record"; the production flow always passes an id). [certain]
 - Ids are sent as `id mod 255` (not `& 0xFF`): an id of 255 would be sent as 0. [certain] Ids seen in practice are small (1..n).
+
+### 3.7 Recordings in the glasses (analysed in firmware 1.6.6)
+Not from the app: traced in the glasses firmware 1.6.6. [analysed] unless marked [not established].
+- Recording: a long press on the RIGHT arm records a QuickNote into the glasses' flash. Nothing goes to the phone while it records: no `F5 17`, no `F1`. It ends on the release, or by itself when the slot is full.
+- Storage: 4 slots, id = slot + 1 (1..4). Each holds about 35 s of audio (17 sectors of 4 KiB, ~69 KiB at 16 kbit/s). A new recording takes a free slot, otherwise it overwrites the oldest without warning, except the one being downloaded. That protection is off by one in this firmware: with every slot full, a recording made during a download can overwrite the recording being downloaded.
+- Content: raw LC3 frames (20 bytes, 10 ms, 16 kHz) end to end, no header. The 400 bytes the official app drops are ordinary audio: the cut is the app's choice, not part of the format.
+- Each slot is listed with `id | timestamp u32 LE | crc u32 LE`. crc = CRC-32 (zlib) of the bytes from the recording's start to its end, exactly what the download sends. Timestamp = the glasses' clock read when the recording ends; it starts at 2024-01-01 00:00:00 UTC (0x65920080) and is set by the phone's time sync. That it counts Unix seconds is deduced; whether it advances by itself: [not established].
+- End of a recording: the slot table is rewritten, then the glasses send `21 …` (same layout as the 0x1E/0x01 answer) listing the recordings. An empty recording is neither stored nor announced.
+- Every audio sub-command acts only on the master arm (R). Header `1E lenLo lenHi seq sub …`; the length is checked.
+- `01` list: byte 5 of the request must be 0x01. Answer `1E L 00 c 01 n` + n × 9 bytes, slots in use only, L = 6 + 9n; c = a counter of the glasses, not the request's seq.
+- `02` download: a continuous stream with no acknowledgement, `1E L 00 c 02 total(u16 LE) index(u16 LE) id data`, data <= 190 bytes, L = data + 10; index counts from 1, total = ceil(size / 190), c restarts at 0 for each transfer. Each packet is tried three times, then the transfer stops without a word. The id is not checked: an id with no recording gives the previously aborted transfer's recording again, or else a packet with total = 0. A 11-byte `02` with 0xAA at byte 10 deletes the id at byte 9 (no answer).
+- `04` delete: ids 1..4 delete that recording, ids 5..255 delete them all, id 0 deletes nothing. The answer `1E 06 00 s 04 00` echoes the header and always carries 00, even on the left arm, which deletes nothing.
+- `05`: deletes all recordings; answers `… 05 00` on the master only.
+- A delete only clears the slot's state and timestamp (or the whole table); the audio itself stays in flash until overwritten.
 - Sync byte of 0x1E requests: shared counter, reset to 0 when it reaches 255 (so 0..254). [probable]
 
 ### 3.7 What this app does now
