@@ -1,3 +1,4 @@
+import 'package:g1_extended/models/g1/command_routing.dart';
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/models/g1/command_guard.dart';
@@ -299,6 +300,15 @@ class Glass {
 
     if (!device.isConnected) {
       debugPrint('Device not connected, cannot send data to $side glass.');
+      return false;
+    }
+
+    if (data.length > CommandRouting.maxFrameLength) {
+      // Analysed in the firmware 1.6.6: dropped on arrival, with no answer.
+      // Said here, where it can be seen, rather than lost on the lens.
+      debugPrint('[$side Glass] ${data.length} byte frame '
+          '0x${data[0].toRadixString(16)} not sent: the glasses drop frames '
+          'over ${CommandRouting.maxFrameLength} bytes');
       return false;
     }
 

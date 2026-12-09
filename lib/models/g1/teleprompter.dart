@@ -136,14 +136,30 @@ abstract final class TeleprompterProtocol {
   static bool answersPause(List<int> reply) =>
       reply.length > 5 && reply[0] == pauseCommand && reply[4] == _subPause;
 
+  /// The most text one packet may carry: the frame, header and closing
+  /// zeros included, must stay within the MTU of 251 this app asks for,
+  /// less three, and under the 256 bytes the firmware 1.6.6 accepts
+  /// (analysed).
+  static const int maxPacketText = 248 - _headerLength - _trailerLength;
+
   /// The text of the packets that put [visibleLines] lines from [top] on the
   /// lens: one packet when fewer than four remain, otherwise three lines and
   /// then two. Every line ends with a newline.
+  ///
+  /// Three lines of Chinese or Japanese run past [maxPacketText], and a
+  /// frame that long never arrives. Such a screen goes one line a packet
+  /// instead, the packet count saying so; whether the glasses draw it is
+  /// still to be seen, but the official split is sure to be dropped.
   static List<String> screenPackets(List<String> lines, int top) {
     final window = lines.skip(top.clamp(0, lines.length)).toList();
     String join(Iterable<String> part) => part.map((l) => '$l\n').join();
-    if (window.length < 4) return [join(window)];
-    return [join(window.take(3)), join(window.skip(3).take(2))];
+    final packets = window.length < 4
+        ? [join(window)]
+        : [join(window.take(3)), join(window.skip(3).take(2))];
+    if (packets.every((p) => utf8.encode(p).length <= maxPacketText)) {
+      return packets;
+    }
+    return [for (final line in window.take(visibleLines)) '$line\n'];
   }
 
   /// The scroll position the glasses draw, 0 to 100. The official app counts

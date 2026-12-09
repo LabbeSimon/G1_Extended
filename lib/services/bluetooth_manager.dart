@@ -1047,16 +1047,21 @@ class BluetoothManager {
     );
     List<List<int>> packets = textMsg.constructSendText();
 
-    for (int i = 0; i < packets.length; i++) {
+    // Pages sent so far, the opening one included. A page too long for one
+    // frame goes in pieces, and the pause comes after its last piece.
+    var pages = 0;
+    for (final packet in packets) {
       // Abort if newer text has been queued
       if (cancelVersion != null && _priorityTextVersion != cancelVersion) return;
-      await sendCommandToGlasses(packets[i]);
-      if (i < 2) {
+      await sendCommandToGlasses(packet);
+      if (!TextMessage.endsPage(packet)) continue;
+      if (pages < 2) {
         // init packet
         await Future.delayed(Duration(milliseconds: 300));
       } else {
         await Future.delayed(delay);
       }
+      pages++;
     }
   }
 
@@ -1077,8 +1082,9 @@ class BluetoothManager {
         text,
         charactersPerLine: LensTextWidth.current,
       );
-      final packet = textMsg.constructStreamingText();
-      await sendCommandToGlasses(packet);
+      for (final packet in textMsg.constructStreamingText()) {
+        await sendCommandToGlasses(packet);
+      }
     } else {
       // Final send: display all pages with normal pacing
       debugPrint('Sending AI response to glasses (full): $text');

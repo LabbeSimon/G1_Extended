@@ -55,29 +55,71 @@ class TextMessage {
   /// taps: nothing that waits for a tap may use it.
   static const int statusTextShow = 0x71;
 
+  /// The nine bytes before the text in every `4E` frame.
+  static const int headerLength = 9;
+
+  /// The most text one frame carries before a page is split. A frame may
+  /// not exceed the MTU of 251 this app asks for, less three (248), nor the
+  /// 256 bytes the firmware 1.6.6 accepts (analysed).
+  static const int maxSingleFrameText = 248 - headerLength;
+
+  /// The piece size a split page is cut into, as the Even demo app does.
+  static const int splitChunk = 191;
+
   List<int> _sendTextPacket({
     required String textMessage,
     int pageNumber = 1,
     int maxPages = 1,
     int screenStatus = ScreenAction.NEW_CONTENT | AIStatus.DISPLAYING,
     int seq = 0,
+  }) =>
+      _sendTextPackets(
+        textMessage: textMessage,
+        pageNumber: pageNumber,
+        maxPages: maxPages,
+        screenStatus: screenStatus,
+        seq: seq,
+      ).first;
+
+  /// One page as frames: one frame when it fits, which every page of Latin
+  /// text does, or several numbered pieces of the same page when it does
+  /// not — a page of Chinese or Japanese runs to three bytes a character.
+  /// A frame over the limit was not sent at all.
+  List<List<int>> _sendTextPackets({
+    required String textMessage,
+    int pageNumber = 1,
+    int maxPages = 1,
+    int screenStatus = ScreenAction.NEW_CONTENT | AIStatus.DISPLAYING,
+    int seq = 0,
   }) {
-    List<int> textBytes = HashCommands.encode(textMessage);
+    final List<int> textBytes = HashCommands.encode(textMessage);
+    final chunks = <List<int>>[];
+    if (textBytes.length <= maxSingleFrameText) {
+      chunks.add(textBytes);
+    } else {
+      for (var i = 0; i < textBytes.length; i += splitChunk) {
+        final end = i + splitChunk < textBytes.length
+            ? i + splitChunk
+            : textBytes.length;
+        chunks.add(textBytes.sublist(i, end));
+      }
+    }
 
-    SendResultPacket result = SendResultPacket(
-      command: Commands.SEND_RESULT,
-      seq: seq,
-      totalPackages: 1,
-      currentPackage: 0,
-      screenStatus: screenStatus,
-      newCharPos0: 0,
-      newCharPos1: 0,
-      pageNumber: pageNumber,
-      maxPages: maxPages,
-      data: textBytes,
-    );
-
-    return result.build();
+    return [
+      for (var i = 0; i < chunks.length; i++)
+        SendResultPacket(
+          command: Commands.SEND_RESULT,
+          seq: seq,
+          totalPackages: chunks.length,
+          currentPackage: i,
+          screenStatus: screenStatus,
+          newCharPos0: 0,
+          newCharPos1: 0,
+          pageNumber: pageNumber,
+          maxPages: maxPages,
+          data: chunks[i],
+        ).build(),
+    ];
   }
 
   /// How many characters the lens fits on one line.
@@ -169,7 +211,7 @@ class TextMessage {
       lastPageText = text;
       int screenStatus = AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
 
-      packets.add(_sendTextPacket(
+      packets.addAll(_sendTextPackets(
         textMessage: text,
         pageNumber: pn,
         maxPages: totalPages,
@@ -180,7 +222,7 @@ class TextMessage {
     // After all pages, send the last page again with DISPLAY_COMPLETE status
     int screenStatus = AIStatus.DISPLAY_COMPLETE;
 
-    packets.add(_sendTextPacket(
+    packets.addAll(_sendTextPackets(
       textMessage: lastPageText,
       pageNumber: totalPages,
       maxPages: totalPages,
@@ -190,9 +232,14 @@ class TextMessage {
     return packets;
   }
 
-  /// Build a single packet showing only the last page of text with DISPLAYING status.
+  /// Whether [packet] ends a page: a page too long for one frame goes out
+  /// in pieces, and only the last one completes it.
+  static bool endsPage(List<int> packet) =>
+      packet.length < headerLength || packet[3] >= packet[2] - 1;
+
+  /// The last page of text with DISPLAYING status, usually one frame.
   /// Used during streaming to avoid re-sending all pages on every update.
-  List<int> constructStreamingText() {
+  List<List<int>> constructStreamingText() {
     List<String> lines = _formatTextLines(text);
     int totalPages = pagesFor(lines.length);
 
@@ -214,7 +261,7 @@ class TextMessage {
     String pageText = pageLines.join('\n');
     int screenStatus = AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
 
-    return _sendTextPacket(
+    return _sendTextPackets(
       textMessage: pageText,
       pageNumber: totalPages,
       maxPages: totalPages,

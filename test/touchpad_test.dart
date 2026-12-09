@@ -65,7 +65,7 @@ void main() {
         final message = TextMessage(text);
         for (final packet in [
           ...message.constructSendText(),
-          message.constructStreamingText(),
+          ...message.constructStreamingText(),
         ]) {
           expect(TouchpadTapReport.onTextPage(status(packet)), isTrue,
               reason: '0x${status(packet).toRadixString(16)}');
