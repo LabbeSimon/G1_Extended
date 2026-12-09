@@ -25,6 +25,7 @@ import 'package:g1_extended/services/world_clocks.dart';
 import 'package:g1_extended/models/g1/notification.dart';
 import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
+import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/services/notification_history.dart';
@@ -1489,26 +1490,31 @@ class BluetoothManager {
       return;
     }
 
-    // Synchronize time and weather with glasses
-    try {
-      await TimeSync.updateTimeAndWeather();
-    } catch (e) {
-      debugPrint('Error synchronizing time with glasses: $e');
-    }
+    // The official app leaves the dashboard and the notes alone while its
+    // navigation screen is up: they would be drawn over the directions, or
+    // take the screen from them. They catch up at the next minute after.
+    if (!NativeNavigation.singleton.isOpen) {
+      // Synchronize time and weather with glasses
+      try {
+        await TimeSync.updateTimeAndWeather();
+      } catch (e) {
+        debugPrint('Error synchronizing time with glasses: $e');
+      }
 
-    await _writeNoteSlots();
-
-    if (_displayOutOfStep) {
-      // Rewriting is the only way back into agreement: the app cannot read
-      // what is on a lens, so it cannot tell which side is stale.
-      debugPrint('BluetoothManager: lenses out of step, rewriting both');
-      _displayOutOfStep = false;
       await _writeNoteSlots();
-    }
 
-    final dash = await dashboardController.updateDashboardCommand();
-    for (var command in dash) {
-      await sendCommandToGlasses(command);
+      if (_displayOutOfStep) {
+        // Rewriting is the only way back into agreement: the app cannot read
+        // what is on a lens, so it cannot tell which side is stale.
+        debugPrint('BluetoothManager: lenses out of step, rewriting both');
+        _displayOutOfStep = false;
+        await _writeNoteSlots();
+      }
+
+      final dash = await dashboardController.updateDashboardCommand();
+      for (var command in dash) {
+        await sendCommandToGlasses(command);
+      }
     }
 
     // every 10 minutes sync G1Setup
