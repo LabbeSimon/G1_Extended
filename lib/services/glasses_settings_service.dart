@@ -304,6 +304,27 @@ class GlassesSettingsService {
     await _sendBoth(DeviceInfo.buildHardResetCommand());
   }
 
+  /// Unpairs the glasses the way the official app does: `47` to each
+  /// temple, a second for them to act on it, then both links dropped. This
+  /// app also forgets their addresses and everything read from them, so the
+  /// next pair starts clean from a scan.
+  Future<void> unpair() async {
+    // Each temple that is there, even if its partner is not.
+    final left = await _bluetooth.sendTo(GlassSide.left, Unpair.buildCommand());
+    final right =
+        await _bluetooth.sendTo(GlassSide.right, Unpair.buildCommand());
+    if (left || right) await Future.delayed(const Duration(seconds: 1));
+    await _bluetooth.forgetGlasses();
+
+    final prefs = await SharedPreferences.getInstance();
+    for (final side in GlassSide.values) {
+      await prefs.remove(_firmwareKey(side));
+      await prefs.remove(
+        'glasses_serial_${side == GlassSide.left ? 'left' : 'right'}',
+      );
+    }
+  }
+
   // ----------------------------------------------------------------- cached
 
   /// Last known values, for drawing a settings screen before the glasses reply.

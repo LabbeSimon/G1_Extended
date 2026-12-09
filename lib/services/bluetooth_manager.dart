@@ -14,6 +14,7 @@ import 'package:g1_extended/models/g1/dashboard.dart';
 import 'package:g1_extended/models/g1/setup.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
+import 'package:g1_extended/models/g1/device_information.dart';
 import 'package:g1_extended/services/dashboard_controller.dart';
 import 'package:g1_extended/models/g1/note.dart';
 import 'package:g1_extended/models/g1/note_slots.dart';
@@ -308,6 +309,100 @@ class BluetoothManager {
       name,
     );
   }
+
+  /// The address and Bluetooth name saved for one temple, as the next
+  /// reconnect will use them.
+  Future<({String? id, String? name})> savedTemple(GlassSide side) async =>
+      (id: await _getLastG1UsedUid(side), name: await _getLastG1UsedName(side));
+
+  static String _advertisedSerialKey(GlassSide side) =>
+      'glasses_advertised_serial_${side == GlassSide.left ? 'left' : 'right'}';
+
+  /// The serial each temple broadcast the last time it was seen scanning.
+  Future<({String? left, String? right})> advertisedSerials() async {
+    final pref = await SharedPreferences.getInstance();
+    return (
+      left: pref.getString(_advertisedSerialKey(GlassSide.left)),
+      right: pref.getString(_advertisedSerialKey(GlassSide.right)),
+    );
+  }
+
+  /// Keeps the serial out of a temple's advertisement: it is only visible
+  /// while scanning, and a reconnect from storage never scans.
+  Future<bool> _rememberAdvertisement(AdvertisementData advertisement) async {
+    final decoded =
+        GlassesAdvertisement.fromManufacturerData(advertisement.manufacturerData);
+    if (decoded == null) return false;
+    final pref = await SharedPreferences.getInstance();
+    await pref.setString(_advertisedSerialKey(decoded.side), decoded.serial);
+    return true;
+  }
+
+  /// Listens a few seconds for the saved temples' advertisements, for the
+  /// serial they broadcast, when none is cached yet — glasses paired before
+  /// the serial was kept, or reconnected from storage ever since.
+  ///
+  /// Best effort: a temple may not advertise while it is connected. Never
+  /// runs alongside a pairing scan.
+  Future<({String? left, String? right})> scanForAdvertisedSerials({
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final cached = await advertisedSerials();
+    if (cached.left != null || cached.right != null) return cached;
+    if (_isScanning || FlutterBluePlus.isScanningNow) return cached;
+
+    final ids = [
+      await _getLastG1UsedUid(GlassSide.left),
+      await _getLastG1UsedUid(GlassSide.right),
+    ].nonNulls.toList();
+    if (ids.isEmpty) return cached;
+
+    final found = Completer<void>();
+    final subscription = FlutterBluePlus.onScanResults.listen((results) async {
+      for (final result in results) {
+        if (!ids.contains(result.device.remoteId.str)) continue;
+        if (await _rememberAdvertisement(result.advertisementData) &&
+            !found.isCompleted) {
+          found.complete();
+        }
+      }
+    });
+
+    try {
+      await FlutterBluePlus.startScan(
+        withRemoteIds: ids,
+        timeout: timeout,
+        androidUsesFineLocation: true,
+      );
+      await Future.any([
+        found.future,
+        FlutterBluePlus.isScanning.where((scanning) => !scanning).first,
+      ]);
+    } catch (e) {
+      debugPrint('BluetoothManager: advertisement scan failed: $e');
+    } finally {
+      await subscription.cancel();
+      if (found.isCompleted && !_isScanning) await FlutterBluePlus.stopScan();
+    }
+    return advertisedSerials();
+  }
+
+  /// Forgets the glasses: drops both links and everything saved about them,
+  /// so nothing reconnects until the next scan pairs a pair again.
+  Future<void> forgetGlasses() => _connectionFlows.exclusive(() async {
+        await _disconnectFromGlassesNow();
+        final pref = await SharedPreferences.getInstance();
+        for (final key in [
+          'left',
+          'right',
+          'leftName',
+          'rightName',
+          _advertisedSerialKey(GlassSide.left),
+          _advertisedSerialKey(GlassSide.right),
+        ]) {
+          await pref.remove(key);
+        }
+      });
 
   Future<void> initialize() async {
     FlutterBluePlus.setLogLevel(LogLevel.none);
@@ -631,6 +726,9 @@ class BluetoothManager {
       );
     }
     if (glass != null) {
+      // Not awaited: the side checks above must stay free of any await
+      // before the field is claimed, or two results race for one temple.
+      unawaited(_rememberAdvertisement(result.advertisementData));
       try {
         // Attempt connection up to 3 times
         int retries = 0;
