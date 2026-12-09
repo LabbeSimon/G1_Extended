@@ -7,11 +7,24 @@
 /// what rides in the frame. Naming an event is not the same as acting on
 /// it; the receiver decides which of them are worth a behaviour.
 enum StateEvent {
-  touchbarDoubleTap(0x00, 'Double tap'),
+  /// Not only the double tap. Analysed in the firmware 1.6.6, the glasses
+  /// send it whenever they close an open screen: on a double tap, but also
+  /// when taken off or put away, every second while silent mode is on, on
+  /// an out-of-range temperature, a low battery, the end of their Even AI
+  /// screen. See ScreenCloseCause.
+  touchbarDoubleTap(0x00, 'Screen closed (double tap or glasses)'),
+
+  /// Sent only from a few screens: the phone's text pages (status 0x30 to
+  /// 0x60), the teleprompter, the head-angle calibration, onboarding. Never
+  /// from the dashboard, a notification or the idle lens.
   touchbarSingleTap(0x01, 'Single tap'),
   headUp(0x02, 'Head up'),
   headDown(0x03, 'Head down'),
-  silentModeOn(0x04, 'Silent mode on'),
+  /// The triple tap, or the glasses turning silent mode on by themselves
+  /// when the temperature leaves its range.
+  silentModeOn(0x04, 'Silent mode on (triple tap or temperature)'),
+
+  /// The triple tap while in silent mode.
   silentModeOff(0x05, 'Silent mode off'),
   glassesWorn(0x06, 'Glasses worn'),
   glassesRemoved(0x07, 'Glasses removed'),

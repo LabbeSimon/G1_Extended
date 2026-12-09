@@ -15,6 +15,7 @@ import 'package:g1_extended/models/g1/setup.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
 import 'package:g1_extended/models/g1/device_information.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/services/dashboard_controller.dart';
 import 'package:g1_extended/models/g1/note.dart';
 import 'package:g1_extended/models/g1/note_slots.dart';
@@ -1603,6 +1604,9 @@ class BluetoothManager {
       return;
     }
     debugPrint('Setting silent mode: $enabled');
+    // The glasses send no F5 04 / 05 for a mode the app sets: noted here, so
+    // the screen closings it causes are not taken for the wearer's.
+    GlassesState.instance.onSilentSet(enabled);
     // Send silent mode command to glasses
     List<int> command = [0x03, enabled ? 0x0C : 0x0A];
     await sendCommandToGlasses(command);

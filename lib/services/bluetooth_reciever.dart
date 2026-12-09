@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
 import 'package:g1_extended/models/g1/commands.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
@@ -312,6 +313,8 @@ class BluetoothReciever {
         // and would otherwise keep its own events out of the log.
         GlassesEventLog.instance
             .record(side.name, event.code, value: event.value);
+        // Silent mode and wear, which say why a later F5 00 closed the lens.
+        GlassesState.instance.onEvent(event.code);
 
         final caseBattery = CaseBatteryParser.fromStateChange(data);
         if (caseBattery != null) {
@@ -415,6 +418,23 @@ class BluetoothReciever {
     await bt.setMicrophone(true);
   }
 
+  /// Stops the running capture and drops it: the wearer closed the screen
+  /// it was shown on. Ends it properly, so the next hold starts a new one.
+  Future<void> _cancelDictation(GlassSide side) async {
+    if (!_isCapturing) return;
+    _isCapturing = false;
+    _holdWatchdog?.cancel();
+    _holdWatchdog = null;
+    debugPrint('[$side] Capture cancelled');
+    if (await _useGlassesMicrophone()) {
+      voiceCollector.isRecording = false;
+      voiceCollector.reset();
+    } else {
+      _stopListening();
+    }
+    await BluetoothManager().setMicrophone(false);
+  }
+
   /// Stop capturing, transcribe what was said and hand it to the dictation log.
   Future<void> _finishDictation(GlassSide side) async {
     if (!_isCapturing) {
@@ -505,7 +525,27 @@ class BluetoothReciever {
     final bt = BluetoothManager();
     switch (subcmd) {
       case 0:
+        // The glasses closed what was on the lens. A double tap, or —
+        // analysed in the firmware 1.6.6 — the glasses taken off or put
+        // away, silent mode (once a second while it lasts, including the
+        // one the app sets itself when the display is switched off), an
+        // out-of-range temperature, the end of their Even AI screen. Only
+        // the first is the wearer saying stop; see ScreenCloseCause.
+        final cause = GlassesState.instance.closeCause();
+        if (cause.byTheGlasses) {
+          debugPrint('[$side] Screen closed by the glasses (${cause.name})');
+          // The capture ends as if released: what was said is kept and
+          // transcribed. Other microphone users — captions, the
+          // teleprompter, a question — have their own ways of ending and
+          // are left alone.
+          if (_isCapturing) await _finishDictation(side);
+          break;
+        }
         debugPrint('[$side] Exit to dashboard manually');
+        if (_isCapturing) {
+          await _cancelDictation(side);
+          break;
+        }
         await bt.setMicrophone(false);
         voiceCollector.isRecording = false;
         voiceCollector.reset();

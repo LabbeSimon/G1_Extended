@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/g1/device_information.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
@@ -266,6 +267,7 @@ class GlassesSettingsService {
   }
 
   Future<void> setSilentMode(bool enabled) async {
+    GlassesState.instance.onSilentSet(enabled);
     await _sendBoth(SilentMode.buildSetCommand(enabled));
   }
 
