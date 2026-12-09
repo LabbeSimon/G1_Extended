@@ -49,9 +49,15 @@ class FeedbackTechInfo {
         firmware: json['firmware'] as String?,
       );
 
-  static String _clip(String value) => value.length <= maxFieldLength
-      ? value
-      : value.substring(0, maxFieldLength);
+  /// One line, without what the server refuses: a firmware string read
+  /// from the glasses could hold anything.
+  static String _clip(String raw) {
+    final value = FeedbackPayload.withoutControls(
+        raw.replaceAll(RegExp(r'[\t\r\n]+'), ' '));
+    return value.length <= maxFieldLength
+        ? value
+        : value.substring(0, maxFieldLength);
+  }
 }
 
 /// One message, exactly as it goes to the server.
@@ -88,9 +94,23 @@ class FeedbackPayload {
   /// proof of work (about 140 bytes) added at send time.
   static const int maxBodyBytes = 7900;
 
+  /// What the server refuses anywhere in a message (it answers 400, final):
+  /// C0 controls but tab and line feed, DEL, C1, the bidi marks and
+  /// overrides, the Unicode line and paragraph separators. Zero-width
+  /// joiners are fine, emoji need them.
+  static final RegExp _refused = RegExp(
+    r'[\x00-\x08\x0B-\x1F\x7F\u0080-\u009F\u061C\u200E\u200F'
+    r'\u202A-\u202E\u2066-\u2069\u2028\u2029]',
+  );
+
+  /// [text] with CRLF as LF and every refused character removed, so that
+  /// something pasted from elsewhere is still accepted.
+  static String withoutControls(String text) =>
+      text.replaceAll('\r\n', '\n').replaceAll(_refused, '');
+
   /// Null when the message can be sent, otherwise what to tell the user.
   static String? messageError(String raw) {
-    final text = raw.trim();
+    final text = withoutControls(raw).trim();
     if (text.isEmpty) return 'Write a few words first.';
     if (text.runes.length > maxMessageLength) {
       return 'Keep it under $maxMessageLength characters.';
@@ -142,7 +162,7 @@ class FeedbackPayload {
     final payload = FeedbackPayload(
       id: id,
       type: type,
-      message: message.trim().replaceAll('\r\n', '\n'),
+      message: withoutControls(message).trim(),
       rating: rating,
       email: trimmedEmail.isEmpty ? null : trimmedEmail,
       tech: tech == null || tech.isEmpty ? null : tech,
@@ -160,7 +180,8 @@ class FeedbackPayload {
         'schema': schema,
         'id': id,
         'type': type.wire,
-        'message': message,
+        // Again here for messages queued by an older version.
+        'message': withoutControls(message).trim(),
         if (rating != null) 'rating': rating,
         if (email != null) 'email': email,
         if (tech != null) 'tech': tech!.toJson(),

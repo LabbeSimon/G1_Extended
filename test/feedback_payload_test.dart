@@ -39,6 +39,31 @@ void main() {
       expect(FeedbackPayload.ratingError(6), isNotNull);
     });
 
+    test('characters the server refuses are taken out, not refused', () {
+      final payload = FeedbackPayload.fromForm(
+        id: id,
+        type: FeedbackType.bug,
+        message: 'a\r\nb\tc \x1b[2J\x07\r\u009b \u202Egpj.exe\u2066\u2028 '
+            '👨\u200D👩\u200D👧',
+        tech: const FeedbackTechInfo(firmware: 'V 1.4.5\nV 1.4.6\x00\u202E'),
+        now: now,
+      );
+      final json = payload.toJson();
+      expect(json['message'], 'a\nb\tc [2J gpj.exe 👨\u200D👩\u200D👧');
+      expect(json['tech'], {'firmware': 'V 1.4.5 V 1.4.6'});
+      expect(FeedbackPayload.messageError('\x1b\u202E \x07'), isNotNull);
+    });
+
+    test('a message queued by an older version is cleaned when sent', () {
+      final old = FeedbackPayload(
+        id: id,
+        type: FeedbackType.opinion,
+        message: 'ok\u202E\x1b',
+        createdAt: now,
+      );
+      expect(old.toJson()['message'], 'ok');
+    });
+
     test('fromForm refuses what the checks refuse', () {
       expect(
         () => FeedbackPayload.fromForm(
