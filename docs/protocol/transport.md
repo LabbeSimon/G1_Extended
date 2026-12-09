@@ -130,8 +130,8 @@ Values are raw bytes, **[certain]** for the dispatch, meaning column **[probable
 | 0x12 | byte 2 stored in an observable of the glass-info notifier | probable: a status counter/level; exact meaning not resolved |
 | 0x13 / 0x14 | onboarding: begin / finish experience "dashboard" | certain |
 | 0x15 / 0x16 | onboarding: begin / finish experience "notification" | certain |
-| 0x17 | long press on touchpad starts the voice assistant | certain |
-| 0x18 | touchpad released after long press | certain |
+| 0x17 | long press on touchpad starts the voice assistant (analysed in firmware 1.6.6: sent by the left temple only, when both temples are connected; a right long press records a QuickNote instead) | certain |
+| 0x18 | touchpad released after long press (analysed in firmware 1.6.6: sent by the left temple after its long press, and by the right one at the end of the older Even AI flow; the release does not close the microphone) | certain |
 | 0x19 | touchpad double tap to continue (voice-assistant flow) | certain |
 | 0x1E | dashboard opened (BleEvent dashboardActivate) | certain |
 | 0x1F | dashboard closed (BleEvent dashboardInactivate) | certain |
@@ -146,7 +146,7 @@ Notes:
 
 ## 9. Microphone audio (inbound)
 
-- **[certain]** Start: request `0E 01` on one temple; stop: `0E 00` (stop value probable). Reply byte 1 == 0xC9 means mic started. The temple used is L when a setting flag is on and L is connected, else the other temple (R).
+- **[certain]** Start: request `0E 01` on one temple; stop: `0E 00` (stop value probable). Reply byte 1 == 0xC9 means mic started. The temple used is L when a setting flag is on and L is connected, else the other temple (R). Analysed in firmware 1.6.6: only R can be closed again, so `0E 01` must never go to L; the reply is 20 bytes; C9 means accepted, not that audio will come — only `F1` frames show that; the microphone stays open until `0E 00` (see [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md), section 5.1).
 - **[certain]** Audio frames: byte 0 = `0xF1`, byte 1 = sequence number (0-255 wrapping), bytes 2..201 = 200 bytes of LC3 audio. Total frame length exactly **202** bytes; frames of other lengths are not treated as audio.
 - **[certain]** Native decodes `bytes[2:202]` with an LC3 decoder library (JNI lib "lc3", function decodeLC3) and optionally RNNoise denoising, then feeds PCM to the active consumer chosen by the "mic model" string set from Dart (setMicModel): DebugPlay, DebugClean, DebugSavePcm, modeTranslator, modeTranslatorSync, modeAsr, modeTelepromt, modeMicRawData, azure keyword recognition. In raw-data mode the Dart side receives only an event with the sequence byte (not the audio), so raw audio never reaches Dart.
 - **[probable]** LC3 parameters: 16 kHz mono, 10 ms frames, 20 bytes per frame (10 frames per packet; 20 bytes per 10 ms = 16 kbit/s). The decoder is called once per 200-byte payload. Parameters are inside the native library and were not read; they match the community notes. Analysed in firmware 1.6.6, the glasses encode exactly that: 16 kHz, 16-bit mono, 10 ms frames of 20 bytes (16 kbit/s), ten whole frames per packet, one packet per 100 ms; the sequence byte is a single counter for the life of the glasses, never reset between sessions, and audio dropped inside the glasses leaves no gap in it (see [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md), section 5.1).
