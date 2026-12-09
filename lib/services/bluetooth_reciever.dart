@@ -304,15 +304,16 @@ class BluetoothReciever {
         break;
       case Commands.START_AI:
         // 0xF5 carries both the touchpad events and spontaneous state
-        // changes. handleEvenAICommand only receives the subcommand, so
-        // anything with a payload has to be read before dispatching or the
-        // payload is simply dropped.
+        // changes, always as 21 bytes (analysed in the firmware 1.6.6):
+        // `F5 <code> <value>` and zeros. handleEvenAICommand only receives
+        // the code, so a value has to be read here or it is dropped.
+        final event = StateEventFrame.parse(data);
+        if (event == null) break;
         // Recorded before anything is done with it, handled or not — and
         // before the case battery is peeled off below, which returns early
         // and would otherwise keep its own events out of the log.
-        if (data.length >= 2) {
-          GlassesEventLog.instance.record(side.name, data[1]);
-        }
+        GlassesEventLog.instance
+            .record(side.name, event.code, value: event.value);
 
         final caseBattery = CaseBatteryParser.fromStateChange(data);
         if (caseBattery != null) {
@@ -320,9 +321,7 @@ class BluetoothReciever {
           break;
         }
 
-        if (data.length >= 2) {
-          handleEvenAICommand(side, data[1]);
-        }
+        handleEvenAICommand(side, event.code);
         break;
 
       case Commands.MIC_RESPONSE: // Mic Response

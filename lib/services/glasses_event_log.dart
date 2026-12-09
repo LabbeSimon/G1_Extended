@@ -10,6 +10,7 @@ class GlassesEvent {
   GlassesEvent({
     required this.side,
     required this.subcommand,
+    this.value,
     DateTime? at,
   }) : at = at ?? DateTime.now();
 
@@ -19,6 +20,10 @@ class GlassesEvent {
   /// The 0xF5 sub-code.
   final int subcommand;
 
+  /// Byte 2, for the few codes that carry a value (battery, charging,
+  /// brightness — see [StateEventFrame]); null for the rest.
+  final int? value;
+
   final DateTime at;
 
   StateEvent? get event => StateEvent.fromId(subcommand);
@@ -26,7 +31,9 @@ class GlassesEvent {
   /// True when nothing in the table accounts for this one.
   bool get isUnnamed => event == null;
 
-  String get label => StateEvent.describe(subcommand);
+  String get label => value == null
+      ? StateEvent.describe(subcommand)
+      : '${StateEvent.describe(subcommand)}: $value';
 
   @override
   String toString() => '[$side] $label';
@@ -61,8 +68,9 @@ class GlassesEventLog {
   Stream<GlassesEvent> get arrivals => _arrivals.stream;
   final _arrivals = StreamController<GlassesEvent>.broadcast();
 
-  void record(String side, int subcommand) {
-    final event = GlassesEvent(side: side, subcommand: subcommand);
+  void record(String side, int subcommand, {int? value}) {
+    final event =
+        GlassesEvent(side: side, subcommand: subcommand, value: value);
     _events.insert(0, event);
     if (_events.length > depth) _events.removeRange(depth, _events.length);
     if (!_changes.isClosed) _changes.add(events);
