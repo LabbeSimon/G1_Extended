@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:g1_extended/models/g1/calendar.dart';
-import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/dashboard.dart';
 import 'package:g1_extended/models/g1/dashboard_panel.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
@@ -213,9 +212,17 @@ class _DebugPageSate extends State<DebugPage> {
       _showInfoSnackBar('Glasses are not connected');
       return;
     }
+    // With the id of the last notification: a bare 4C reuses whatever
+    // the previous command left in the glasses' buffer as the id.
+    final last = bluetoothManager.lastNotification;
+    if (last == null) {
+      _showInfoSnackBar('Aucune notification envoyée à effacer');
+      return;
+    }
     // Both temples, for the same reason 0x4B goes to both.
-    await bluetoothManager.sendCommandToGlasses([Commands.CLEAR_NOTIFICATION]);
-    _showInfoSnackBar('0x4C envoyé aux deux branches');
+    await bluetoothManager
+        .sendCommandToGlasses(ClearNotification.build(last.msgId));
+    _showInfoSnackBar('0x4C (id ${last.msgId}) envoyé aux deux branches');
   }
 
   /// Hands what the lens is showing to the share sheet, as a PNG.

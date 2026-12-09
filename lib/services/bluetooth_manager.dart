@@ -61,6 +61,9 @@ typedef OnUpdate = void Function(String message);
 
 class BluetoothManager {
   NCSNotification? _lastNotification;
+
+  /// The last notification sent to the glasses, if any.
+  NCSNotification? get lastNotification => _lastNotification;
   static final BluetoothManager singleton = BluetoothManager._internal();
 
   factory BluetoothManager() {

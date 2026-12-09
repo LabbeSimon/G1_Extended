@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g1_extended/models/g1/command_guard.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
+import 'package:g1_extended/models/g1/notification.dart';
 
 void main() {
   group('frames the firmware would take for a # command', () {
@@ -29,6 +30,19 @@ void main() {
       expect(CommandGuard.refusal(HeadPitch.buildCommand()), isNull);
       expect(CommandGuard.refusal([0x25, 0x06, 0x00, 0x01, 0x04, 0x01]),
           isNull);
+    });
+  });
+
+  group('4C, clearing a notification', () {
+    test('carries the id on four bytes, most significant first', () {
+      expect(ClearNotification.build(0x01020304), [0x4C, 1, 2, 3, 4]);
+      expect(ClearNotification.build(7), [0x4C, 0, 0, 0, 7]);
+    });
+
+    test('is refused without its id', () {
+      expect(CommandGuard.refusal([0x4C]), isNotNull);
+      expect(CommandGuard.refusal([0x4C, 0, 0, 7]), isNotNull);
+      expect(CommandGuard.refusal(ClearNotification.build(7)), isNull);
     });
   });
 

@@ -1,4 +1,5 @@
 import 'package:g1_extended/models/g1/hash_commands.dart';
+import 'package:g1_extended/models/g1/notification.dart';
 
 /// The last check before a frame is written to a temple.
 ///
@@ -16,6 +17,12 @@ abstract final class CommandGuard {
     final sequence = HashCommands.searchedSequenceIn(frame);
     if (sequence != null) {
       return 'the firmware would run it as the debug command "$sequence"';
+    }
+
+    // The firmware reads four id bytes after 4C whatever the length, and
+    // takes them from the previous command when they are missing.
+    if (frame[0] == ClearNotification.command && frame.length < 5) {
+      return '4C without its 4-byte notification id';
     }
     return null;
   }
