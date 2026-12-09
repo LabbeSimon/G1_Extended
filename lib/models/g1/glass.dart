@@ -1,5 +1,6 @@
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/battery.dart';
+import 'package:g1_extended/models/g1/command_guard.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'dart:async';
@@ -246,7 +247,16 @@ class Glass {
   /// above exactly like a write that had succeeded on both, so nothing
   /// retried and nothing noticed. The pair then stayed out of step until
   /// something else happened to write to them.
+  ///
+  /// Every frame is checked by [CommandGuard] first: one it refuses is never
+  /// written, and counts as a failed write.
   Future<bool> sendData(List<int> data) async {
+    final refused = CommandGuard.refusal(data);
+    if (refused != null) {
+      debugPrint('[$side Glass] Frame not sent: $refused');
+      return false;
+    }
+
     if (uartTx == null) {
       debugPrint('UART TX not available for $side glass.');
       return false;

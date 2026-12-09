@@ -10,6 +10,8 @@ import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:android_package_manager/android_package_manager.dart';
 import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/bmp.dart';
+import 'package:g1_extended/models/g1/commands.dart';
+import 'package:g1_extended/models/g1/command_guard.dart';
 import 'package:g1_extended/models/g1/crc.dart';
 import 'package:g1_extended/models/g1/dashboard.dart';
 import 'package:g1_extended/models/g1/setup.dart';
@@ -968,6 +970,10 @@ class BluetoothManager {
   /// milliseconds and is what keeps the two sides showing the same thing.
   Future<bool> _writeTo(Glass? glass, List<int> command) async {
     if (glass == null) return false;
+    // A frame the guard refuses will be refused again: no retries.
+    if (CommandGuard.refusal(command) != null) {
+      return glass.sendData(command);
+    }
 
     for (var attempt = 1; attempt <= _writeAttempts; attempt++) {
       if (await glass.sendData(command)) {
