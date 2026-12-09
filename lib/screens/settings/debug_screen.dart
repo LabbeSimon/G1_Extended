@@ -26,6 +26,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:g1_extended/services/notification_apps.dart';
 
 import 'package:g1_extended/services/navigation_capture.dart';
+import 'package:g1_extended/services/yes_no_service.dart';
 
 class DebugPage extends StatefulWidget {
   const DebugPage({super.key});
@@ -58,6 +59,33 @@ class _DebugPageSate extends State<DebugPage> {
     }
     await Clipboard.setData(ClipboardData(text: capture.export()));
     _toast('${capture.length} notifications copied as JSON.');
+  }
+
+  bool _askingYesNo = false;
+
+  /// The question the assistant can ask, asked from here: the text field if
+  /// it holds something, a stock question otherwise. Every channel listens
+  /// at once — say it, tap a temple, nod up — and the snackbar says which
+  /// one answered.
+  Future<void> _askYesNo() async {
+    if (_askingYesNo) {
+      YesNoService.instance.cancel();
+      return;
+    }
+    if (!bluetoothManager.isConnected) {
+      _toast('Glasses are not connected');
+      return;
+    }
+    final typed = _textController.text.trim();
+    setState(() => _askingYesNo = true);
+    final result = await YesNoService.instance.ask(
+      typed.isEmpty ? 'Can you read this question?' : typed,
+    );
+    if (!mounted) return;
+    setState(() => _askingYesNo = false);
+    _toast(result == null
+        ? 'No answer (timeout, cancelled or disconnected)'
+        : 'Answer: ${result.answer.name}, by ${result.source.name}');
   }
 
   void _toast(String message) {
@@ -549,6 +577,11 @@ class _DebugPageSate extends State<DebugPage> {
                 ],
               );
             },
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: _askYesNo,
+            child: Text(_askingYesNo ? 'Cancel yes/no' : 'Ask yes/no'),
           ),
           const SizedBox(height: 20),
           // The dashboard's second pane, which nothing in this app has ever
