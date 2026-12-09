@@ -7,6 +7,7 @@ import 'package:g1_extended/models/g1/teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
+import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/services/teleprompter_tracker.dart';
@@ -433,7 +434,12 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Text(
-            _mode.description,
+            // Paging by taps invites tapping fast, and fast taps add up to
+            // counts the glasses act on alone (analysed in the firmware
+            // 1.6.6): five restart them, six unpair them.
+            _mode == ScrollMode.manual
+                ? '${_mode.description}. ${TouchpadTaps.rapidTapWarning}'
+                : _mode.description,
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
