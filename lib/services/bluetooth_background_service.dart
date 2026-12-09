@@ -371,7 +371,11 @@ class BluetoothBackgroundService {
   static void _startHeartbeatTimer() {
     _heartbeatTimer?.cancel();
 
-    // Send heartbeat every 15 seconds (protocol disconnects after 32 seconds without heartbeat)
+    // Every 15 seconds: analysed in the firmware 1.6.6, a temple on a link
+    // marked Android hangs up after thirty seconds without any frame from
+    // the phone, and any frame starts that clock again (see
+    // Glass.sendHeartbeat). LinkLog records every drop with how long the
+    // temple had gone without a write.
     _heartbeatTimer =
         Timer.periodic(const Duration(seconds: 15), (timer) async {
       if (!_isRunning || _bluetoothManager == null) {
