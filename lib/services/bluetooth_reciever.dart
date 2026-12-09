@@ -505,7 +505,7 @@ class BluetoothReciever {
   void handleEvenAICommand(GlassSide side, int subcmd) async {
     // A yes/no question on the lens takes the single taps as its answer,
     // and keeps holds from starting a dictation over its microphone. First,
-    // because the tap handlers below close the microphone it listens with.
+    // because a tap there is an answer, not a page turn.
     if (YesNoService.instance.handleTempleEvent(
       right: side == GlassSide.right,
       subcommand: subcmd,
@@ -513,8 +513,7 @@ class BluetoothReciever {
       return;
     }
 
-    // A running teleprompter takes the taps itself; switching the microphone
-    // off here would also stop it following the reader's voice.
+    // A running teleprompter takes the taps itself, as page turns.
     if (GlassesTeleprompter.isActive && (subcmd == 0 || subcmd == 1)) return;
 
     // The player's gestures: the double-tap shortcut, and taps while the
@@ -522,40 +521,36 @@ class BluetoothReciever {
     // and a tap off the card is never claimed.
     if (await NowPlayingService.singleton.handleGesture(side, subcmd)) return;
 
-    final bt = BluetoothManager();
     switch (subcmd) {
       case 0:
-        // The glasses closed what was on the lens. A double tap, or —
-        // analysed in the firmware 1.6.6 — the glasses taken off or put
-        // away, silent mode (once a second while it lasts, including the
-        // one the app sets itself when the display is switched off), an
-        // out-of-range temperature, the end of their Even AI screen. Only
-        // the first is the wearer saying stop; see ScreenCloseCause.
-        final cause = GlassesState.instance.closeCause();
-        if (cause.byTheGlasses) {
-          debugPrint('[$side] Screen closed by the glasses (${cause.name})');
-          // The capture ends as if released: what was said is kept and
-          // transcribed. Other microphone users — captions, the
-          // teleprompter, a question — have their own ways of ending and
-          // are left alone.
-          if (_isCapturing) await _finishDictation(side);
-          break;
-        }
-        debugPrint('[$side] Exit to dashboard manually');
-        if (_isCapturing) {
-          await _cancelDictation(side);
-          break;
-        }
-        await bt.setMicrophone(false);
-        voiceCollector.isRecording = false;
-        voiceCollector.reset();
-        break;
       case 1:
-        debugPrint(
-          '[$side] Page ${side == GlassSide.left ? 'up' : 'down'} control',
-        );
-        await bt.setMicrophone(false);
-        voiceCollector.isRecording = false;
+        // A tap, or the glasses closing what was on the lens — a double
+        // tap, or, analysed in the firmware 1.6.6, the glasses taken off or
+        // put away, silent mode (once a second while it lasts, including the
+        // one the app sets itself when the display is off), an out-of-range
+        // temperature, the end of their Even AI screen. Only the touchpad
+        // capture is ever ended here; any other microphone belongs to the
+        // function that opened it. See TouchpadCapture.
+        final cause = GlassesState.instance.closeCause();
+        if (subcmd == 0) {
+          debugPrint('[$side] Screen closed (${cause.name})');
+        } else {
+          debugPrint(
+            '[$side] Page ${side == GlassSide.left ? 'up' : 'down'} control',
+          );
+        }
+        switch (TouchpadCapture.step(
+          event: subcmd,
+          capturing: _isCapturing,
+          cause: cause,
+        )) {
+          case CaptureStep.finish:
+            await _finishDictation(side);
+          case CaptureStep.cancel:
+            await _cancelDictation(side);
+          case CaptureStep.keep:
+            break;
+        }
         break;
       case 23:
       case 24:

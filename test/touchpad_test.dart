@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/models/g1/touchpad.dart';
@@ -77,6 +78,47 @@ void main() {
           isFalse);
       expect(TouchpadTapReport.onTextPage(0x70), isFalse);
       expect(TouchpadTapReport.onTextPage(TextMessage.statusToday), isTrue);
+    });
+  });
+
+  group('Which microphone a tap or a closing touches', () {
+    CaptureStep step(int event,
+            {bool capturing = false,
+            ScreenCloseCause cause = ScreenCloseCause.wearerOrOther}) =>
+        TouchpadCapture.step(event: event, capturing: capturing, cause: cause);
+
+    test('a tap never closes a microphone, captions included', () {
+      for (final capturing in [false, true]) {
+        expect(step(StateEvent.touchbarSingleTap.id, capturing: capturing),
+            CaptureStep.keep);
+      }
+    });
+
+    test('a closing with no touchpad capture leaves the microphone alone',
+        () {
+      for (final cause in ScreenCloseCause.values) {
+        expect(step(StateEvent.touchbarDoubleTap.id, cause: cause),
+            CaptureStep.keep);
+      }
+    });
+
+    test('the wearer closing the screen drops the capture on it', () {
+      expect(
+          step(StateEvent.touchbarDoubleTap.id,
+              capturing: true, cause: ScreenCloseCause.wearerOrOther),
+          CaptureStep.cancel);
+    });
+
+    test('the glasses closing it themselves keep what was said', () {
+      for (final cause in [
+        ScreenCloseCause.notWorn,
+        ScreenCloseCause.silentMode,
+      ]) {
+        expect(
+            step(StateEvent.touchbarDoubleTap.id,
+                capturing: true, cause: cause),
+            CaptureStep.finish);
+      }
     });
   });
 }

@@ -1,3 +1,4 @@
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 
 /// What a touchpad hold asks of the app's capture.
@@ -32,6 +33,43 @@ abstract final class TouchpadHold {
       return capturing ? HoldStep.finish : HoldStep.none;
     }
     return HoldStep.none;
+  }
+}
+
+/// What a tap or a closed screen does to the app's own capture.
+enum CaptureStep {
+  /// Nothing: the microphone, whoever holds it, is left as it is.
+  keep,
+
+  /// End the capture and transcribe what was said.
+  finish,
+
+  /// Drop the capture: the wearer closed the screen it was on.
+  cancel,
+}
+
+/// Which microphone a tap or a closing may touch: only the capture the
+/// gesture is about.
+///
+/// A tap (F5 01) turns a page or answers what the page asks; whatever owns
+/// the page — a question, the teleprompter, the music card — takes it
+/// first. It never closes a microphone: the captions, the teleprompter
+/// following a voice or a question listening for "oui" keep theirs. Both
+/// used to be cut by a stray `0E 00` on every tap.
+///
+/// A closed screen (F5 00) ends the touchpad capture, if one runs, since its
+/// screen is gone: dropped when the wearer closed it, kept and transcribed
+/// when the glasses closed it themselves ([ScreenCloseCause]). Any other
+/// microphone is left to the function that opened it.
+abstract final class TouchpadCapture {
+  static CaptureStep step({
+    required int event,
+    required bool capturing,
+    required ScreenCloseCause cause,
+  }) {
+    if (!capturing) return CaptureStep.keep;
+    if (event != StateEvent.touchbarDoubleTap.id) return CaptureStep.keep;
+    return cause.byTheGlasses ? CaptureStep.finish : CaptureStep.cancel;
   }
 }
 
