@@ -115,17 +115,16 @@ class NativeNavigation {
             timeout);
       });
 
-  /// Closes the navigation screen.
-  Future<void> close() {
-    _stopWatching();
-    return _serial(() async {
-      if (!_open) return;
-      _open = false;
-      if (!_link.isConnected) return;
-      // retryCount 5, 3 s, as the official navigateExit.
-      await _both(NavigationProtocol.exit(seq: _next()), 6, exitTimeout);
-    });
-  }
+  /// Closes the navigation screen, after whatever is already queued: an
+  /// opening still under way is closed too, and its heartbeat with it.
+  Future<void> close() => _serial(() async {
+        _stopWatching();
+        if (!_open) return;
+        _open = false;
+        if (!_link.isConnected) return;
+        // retryCount 5, 3 s, as the official navigateExit.
+        await _both(NavigationProtocol.exit(seq: _next()), 6, exitTimeout);
+      });
 
   void _tick() {
     if (!_open) return;

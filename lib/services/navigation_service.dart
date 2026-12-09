@@ -132,7 +132,11 @@ class NavigationService {
   bool _arrivalSent = false;
   DateTime? _lastSent;
   DateTime? _nativeRefusedAt;
-  bool _sending = false;
+
+  /// The send under way, if any. Whatever takes the lens down waits for
+  /// it, or a screen opened or a text sent during the take-down would stay
+  /// on the glasses with no trip left to close it.
+  Future<void>? _sending;
 
   /// [_textVersion] when the navigation screen was last drawn.
   int? _nativeTextVersion;
@@ -343,14 +347,21 @@ class NavigationService {
   /// Brings the lens up to date with the latest instruction, if it is time.
   Future<void> _keep() async {
     // One at a time: the keeper and a fresh notification can both get here.
-    if (_sending) return;
-    _sending = true;
+    if (_sending != null) return;
+    final sending = _keepGuarded();
+    _sending = sending;
+    try {
+      await sending;
+    } finally {
+      _sending = null;
+    }
+  }
+
+  Future<void> _keepGuarded() async {
     try {
       await _keepOnce();
     } catch (e) {
       debugPrint('NavigationService: could not display directions: $e');
-    } finally {
-      _sending = false;
     }
   }
 
@@ -432,16 +443,21 @@ class NavigationService {
     return refused == null || now.difference(refused) >= nativeRetryAfter;
   }
 
-  /// Takes down whatever this trip put on the lens.
+  /// Takes down whatever this trip put on the lens, once the send under
+  /// way has finished: a screen still opening, or the second half of a
+  /// text, would otherwise land after the take-down.
   Future<void> _takeDown() async {
-    final native = _shownNative || _native.isOpen;
+    final sending = _sending;
+    if (sending != null) await sending;
     final text = _shownText;
     _shownKey = null;
     _shownNative = false;
     _shownText = false;
     _lastSent = null;
     try {
-      if (native) await _native.close();
+      // Unconditionally: the screen's own queue decides whether it is open,
+      // after any opening still in it.
+      await _native.close();
       // Exit to the dashboard. Blank text left the text window up.
       if (text && _connected()) await _clearText();
     } catch (e) {
@@ -463,7 +479,7 @@ class NavigationService {
     _quietFor = null;
     _arrivalSent = false;
     _nativeRefusedAt = null;
-    if (wasInTrip || _native.isOpen) await _takeDown();
+    if (wasInTrip || _native.isOpen || _sending != null) await _takeDown();
   }
 
   static Future<void> _sendPriorityText(String line) =>

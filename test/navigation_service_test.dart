@@ -18,6 +18,9 @@ import 'package:g1_extended/services/navigation_service.dart';
 class _Link implements TeleprompterLink {
   bool refuse = false;
   bool silentHeartbeat = false;
+
+  /// How long each answer takes: a poor link.
+  Duration lag = Duration.zero;
   final List<(GlassSide, int)> sent = [];
 
   @override
@@ -31,6 +34,7 @@ class _Link implements TeleprompterLink {
     required Duration timeout,
   }) async {
     sent.add((side, frame[4]));
+    if (lag > Duration.zero) await Future.delayed(lag);
     if (frame[4] == NavigationProtocol.heartbeatSub) {
       return silentHeartbeat ? null : [0x0A, 6, 0, frame[3], frame[4], 1];
     }
@@ -60,9 +64,15 @@ class _Rig {
       native: native,
       showText: (line) async {
         textOverScreen.add(native.isOpen);
+        // Two packets 300 ms apart, as the text goes out.
+        await Future.delayed(textTakes);
         texts.add(line);
+        lens.add('text');
       },
-      clearText: () async => clears++,
+      clearText: () async {
+        clears++;
+        lens.add('clear');
+      },
       connected: () => link.isConnected,
       textVersion: () => textVersion,
       now: () => _start.add(async.elapsed),
@@ -75,6 +85,10 @@ class _Rig {
   late final NativeNavigation native;
   late final NavigationService service;
   final texts = <String>[];
+  Duration textTakes = Duration.zero;
+
+  /// Texts and clears, in the order they reached the lens.
+  final lens = <String>[];
 
   /// For each text sent, whether the navigation screen was still open.
   final textOverScreen = <bool>[];
@@ -406,6 +420,38 @@ void main() {
         expect(rig.link.count(start), 4, reason: 'the next turn');
         rig.end();
         async.flushMicrotasks();
+      });
+    });
+
+    test('a trip that ends while its screen is opening leaves it closed', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.link.lag = const Duration(milliseconds: 500);
+        rig.post(_maps(1, '200 m', 'Rue X'));
+        async.elapse(const Duration(milliseconds: 200));
+        expect(rig.native.isOpen, isFalse, reason: 'still opening');
+
+        rig.end();
+        async.elapse(const Duration(seconds: 10));
+        expect(rig.service.isNavigating, isFalse);
+        expect(rig.native.isOpen, isFalse);
+        expect(rig.link.sent.last.$2, exit);
+        final sent = rig.link.sent.length;
+        async.elapse(const Duration(seconds: 5));
+        expect(rig.link.sent.length, sent, reason: 'no heartbeat left over');
+      });
+    });
+
+    test('a trip that ends while its text is on its way clears it after', () {
+      fakeAsync((async) {
+        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        final rig = _Rig(async);
+        rig.textTakes = const Duration(milliseconds: 600);
+        rig.post(_maps(1, '200 m', 'Rue X'));
+        async.elapse(const Duration(milliseconds: 100));
+        rig.end();
+        async.elapse(const Duration(seconds: 2));
+        expect(rig.lens, ['text', 'clear']);
       });
     });
 
