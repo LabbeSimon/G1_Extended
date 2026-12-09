@@ -4,43 +4,84 @@ import 'package:flutter/foundation.dart';
 
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
+import 'package:g1_extended/models/g1/state_event.dart';
+import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
+
+/// Why the navigation screen went away without being closed from here.
+enum NavigationEnd {
+  /// The wearer dismissed it: a double tap, silent mode, or a heartbeat
+  /// answer saying the screen is gone. They do not want it back right away.
+  wearer,
+
+  /// The link was lost: the glasses disconnected, or stopped answering the
+  /// heartbeat for [NativeNavigation.watchdogBeats] seconds. The screen
+  /// can be opened again as soon as they are back.
+  lost,
+}
 
 /// Drives the glasses' own navigation screen the way the official app does:
 /// open it, send each instruction to the left temple then the right, keep it
 /// alive with a heartbeat a second to the right temple, close it at the end.
+///
+/// The heartbeat is also how the screen is known to be still there. Its
+/// answer says whether the glasses show it; its silence for twenty seconds,
+/// like a disconnection, means they have lost it. Either way the screen is
+/// taken as closed and [ended] says why, so the next instruction opens it
+/// again instead of being sent to a screen that is not there.
 ///
 /// Every exchange goes through one queue. Replies are matched by command
 /// byte, and a second request for 0x0A while one is waiting would cancel the
 /// first — a heartbeat landing during an instruction would make that
 /// instruction look refused.
 class NativeNavigation {
-  NativeNavigation({TeleprompterLink? link})
-      : _link = link ?? BluetoothTeleprompterLink();
+  NativeNavigation({TeleprompterLink? link, Stream<int>? wearerEvents})
+      : _link = link ?? BluetoothTeleprompterLink(),
+        _wearerEvents = wearerEvents ??
+            GlassesEventLog.instance.changes
+                .where((events) => events.isNotEmpty)
+                .map((events) => events.first.subcommand);
 
   static final NativeNavigation singleton = NativeNavigation();
 
   /// The same left-then-right exchange the teleprompter uses.
   final TeleprompterLink _link;
 
+  /// The glasses' 0xF5 sub-codes, as they arrive.
+  final Stream<int> _wearerEvents;
+
   static const Duration timeout = Duration(seconds: 2);
   static const Duration exitTimeout = Duration(seconds: 3);
   static const Duration beatEvery = Duration(seconds: 1);
   static const Duration retryPause = Duration(milliseconds: 20);
 
+  /// Heartbeats without a live answer before the screen counts as lost:
+  /// the official app's twenty-second watchdog, at one beat a second.
+  static const int watchdogBeats = 20;
+
   int _seq = 0;
   int _beat = 0;
+  int _silentBeats = 0;
   bool _open = false;
   bool _busy = false;
   Timer? _heartbeat;
+  StreamSubscription<int>? _wearer;
   Future<void> _queue = Future.value();
+  final StreamController<NavigationEnd> _ended =
+      StreamController<NavigationEnd>.broadcast();
 
   /// True while the navigation screen is open on the glasses.
   bool get isOpen => _open;
 
+  /// The screen went away on the glasses' side.
+  Stream<NavigationEnd> get ended => _ended.stream;
+
   /// Shows [route], opening the screen first if needed. False when the
   /// glasses would not take it, so the caller can fall back to plain text.
-  Future<bool> show(NavigationRoute route, {String speed = ''}) =>
+  Future<bool> show(
+    NavigationRoute route, {
+    String speed = '',
+  }) =>
       _serial(() async {
         if (!_link.isConnected) return false;
         if (!_open) {
@@ -49,11 +90,16 @@ class NativeNavigation {
             return false;
           }
           _open = true;
-          _heartbeat = Timer.periodic(beatEvery, (_) => _beatOnce());
+          _silentBeats = 0;
+          _heartbeat?.cancel();
+          _heartbeat = Timer.periodic(beatEvery, (_) => _tick());
+          _wearer ??= _wearerEvents.listen(_onWearerEvent);
         }
         final frame = NavigationProtocol.route(
           seq: _next(),
           icon: route.icon,
+          remainingTime: route.remainingTime,
+          remainingDistance: route.remainingDistance,
           roadName: route.road,
           nextDirectionDistance: route.distance,
           speed: speed,
@@ -71,8 +117,7 @@ class NativeNavigation {
 
   /// Closes the navigation screen.
   Future<void> close() {
-    _heartbeat?.cancel();
-    _heartbeat = null;
+    _stopWatching();
     return _serial(() async {
       if (!_open) return;
       _open = false;
@@ -82,19 +127,63 @@ class NativeNavigation {
     });
   }
 
-  void _beatOnce() {
+  void _tick() {
+    if (!_open) return;
+    // The official app resets its navigation when the glasses disconnect:
+    // whatever they showed is gone once they are back.
+    if (!_link.isConnected) {
+      _end(NavigationEnd.lost, 'glasses disconnected');
+      return;
+    }
+    if (++_silentBeats > watchdogBeats) {
+      _end(NavigationEnd.lost, 'no heartbeat answer for 20 s');
+      return;
+    }
     // A beat that would queue behind a slow exchange is not worth keeping.
-    if (_busy || !_open) return;
+    if (_busy) return;
     unawaited(_serial(() async {
       if (!_open || !_link.isConnected) return;
-      final frame = NavigationProtocol.heartbeat(seq: _next(), beat: _beat++);
-      await _link.exchange(
+      final frame = NavigationProtocol.heartbeat(seq: _next(), beat: _beat);
+      final reply = await _link.exchange(
         GlassSide.right,
         frame,
         accept: NavigationProtocol.isHeartbeatReply,
         timeout: timeout,
       );
+      if (reply == null || !_open) return;
+      if (NavigationProtocol.heartbeatSaysAlive(reply)) {
+        _silentBeats = 0;
+        _beat = (_beat + 1) & 0xFF;
+      } else {
+        _end(NavigationEnd.wearer, 'heartbeat says the screen is gone');
+      }
     }));
+  }
+
+  /// A double tap leaves any screen on the glasses, and silent mode mutes
+  /// them; the official app ends its navigation on either.
+  void _onWearerEvent(int subcommand) {
+    if (!_open) return;
+    if (subcommand == StateEvent.touchbarDoubleTap.id ||
+        subcommand == StateEvent.silentModeOn.id) {
+      _end(NavigationEnd.wearer, 'event 0x${subcommand.toRadixString(16)}');
+    }
+  }
+
+  void _end(NavigationEnd why, String detail) {
+    if (!_open) return;
+    debugPrint('NativeNavigation: screen ended (${why.name}): $detail');
+    _open = false;
+    _stopWatching();
+    _ended.add(why);
+  }
+
+  void _stopWatching() {
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _silentBeats = 0;
+    unawaited(_wearer?.cancel());
+    _wearer = null;
   }
 
   int _next() => _seq = (_seq + 1) % 255;
@@ -102,6 +191,7 @@ class NativeNavigation {
   /// L then R; the whole exchange again on failure, [attempts] times.
   Future<bool> _both(Uint8List frame, int attempts, Duration wait) async {
     for (var attempt = 0; attempt < attempts; attempt++) {
+      if (!_link.isConnected) break;
       if (await _side(GlassSide.left, frame, wait) &&
           await _side(GlassSide.right, frame, wait)) {
         return true;

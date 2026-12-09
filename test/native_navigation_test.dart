@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:g1_extended/services/native_navigation.dart';
 /// Echoes each frame back as the glasses do, unless told to refuse.
 class _Link implements TeleprompterLink {
   bool refuseLeft = false;
+  int heartbeatStatus = 1;
   final List<(GlassSide, Uint8List)> sent = [];
 
   @override
@@ -24,8 +26,13 @@ class _Link implements TeleprompterLink {
   }) async {
     sent.add((side, frame));
     final refused = refuseLeft && side == GlassSide.left;
-    // As the official app reads them: 0 for success, but 1 for exit.
-    final ok = frame[4] == NavigationProtocol.exitSub ? 1 : 0;
+    // As the official app reads them: 0 for success, but 1 for exit, and a
+    // heartbeat answers non-zero while the screen is up.
+    final ok = switch (frame[4]) {
+      NavigationProtocol.exitSub => 1,
+      NavigationProtocol.heartbeatSub => heartbeatStatus,
+      _ => 0,
+    };
     return [0x0A, 0x06, 0x00, frame[3], frame[4], refused ? 0xCA : ok];
   }
 
@@ -37,7 +44,7 @@ const _route = NavigationRoute(icon: NavigationIcon.left, distance: '50 m', road
 void main() {
   test('opens, shows, beats on the right, and closes', () async {
     final link = _Link();
-    final nav = NativeNavigation(link: link);
+    final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
 
     expect(await nav.show(_route), isTrue);
     expect(nav.isOpen, isTrue);
@@ -61,7 +68,7 @@ void main() {
 
   test('refused on the left: never opened, so the caller falls back', () async {
     final link = _Link()..refuseLeft = true;
-    final nav = NativeNavigation(link: link);
+    final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
 
     expect(await nav.show(_route), isFalse);
     expect(nav.isOpen, isFalse);
@@ -72,7 +79,33 @@ void main() {
 
   test('no glasses, no frames', () async {
     final link = _Link()..isConnected = false;
-    expect(await NativeNavigation(link: link).show(_route), isFalse);
+    expect(await NativeNavigation(link: link, wearerEvents: const Stream.empty()).show(_route), isFalse);
     expect(link.sent, isEmpty);
+  });
+
+  test('a heartbeat answered with zero means the wearer left the screen',
+      () async {
+    final link = _Link()..heartbeatStatus = 0;
+    final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
+    final ended = nav.ended.first;
+
+    expect(await nav.show(_route), isTrue);
+    expect(await ended.timeout(const Duration(seconds: 3)), NavigationEnd.wearer);
+    expect(nav.isOpen, isFalse);
+    final sent = link.sent.length;
+    await nav.close();
+    expect(link.sent, hasLength(sent), reason: 'already gone, nothing to close');
+  });
+
+  test('silent mode ends the screen too', () async {
+    final events = StreamController<int>();
+    final nav = NativeNavigation(link: _Link(), wearerEvents: events.stream);
+    final ended = nav.ended.first;
+    expect(await nav.show(_route), isTrue);
+    events.add(0x01); // a single tap is only a page turn
+    events.add(0x04);
+    expect(await ended, NavigationEnd.wearer);
+    expect(nav.isOpen, isFalse);
+    await events.close();
   });
 }
