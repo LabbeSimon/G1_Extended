@@ -39,6 +39,11 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
   bool _isRunning = false;
   String _caption = '';
 
+  /// Whether this screen opened the glasses microphone. Its close is owed
+  /// on every way out, and only then: leaving the screen unused must not
+  /// close a microphone something else is listening with.
+  bool _micOpen = false;
+
   // Live translation of what is being said.
   bool _translate = false;
   String _from = 'en';
@@ -141,6 +146,7 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
       await _bluetooth.sendCommandToGlasses(command);
     }
     await Future.delayed(const Duration(milliseconds: 200));
+    _micOpen = true;
     await _bluetooth.setMicrophone(true);
 
     final receiver = BluetoothReciever();
@@ -227,15 +233,22 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     receiver.voiceCollector.isRecording = false;
     receiver.voiceCollector.reset();
 
+    final micOpen = _micOpen;
+    _micOpen = false;
+    try {
+      if (display != null && _bluetooth.isConnected) {
+        // Stop translating, then leave the screen: without the last frame
+        // the glasses stayed on their translation layout after Stop.
+        await _bluetooth.sendCommandToGlasses(display.buildStopCommand());
+      }
+    } finally {
+      // Right temple only, and never skipped: a microphone left open stays
+      // open on the glasses.
+      if (micOpen) await _bluetooth.setMicrophone(false);
+    }
     if (display != null && _bluetooth.isConnected) {
-      // Stop translating, then leave the screen: without the last frame the
-      // glasses stayed on their translation layout after Stop.
-      await _bluetooth.sendCommandToGlasses(display.buildStopCommand());
-      await _bluetooth.setMicrophone(false);
       await Future.delayed(const Duration(milliseconds: 500));
       await _bluetooth.rightGlass?.sendData([0x18]);
-    } else {
-      await _bluetooth.setMicrophone(false);
     }
   }
 

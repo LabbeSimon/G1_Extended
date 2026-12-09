@@ -390,13 +390,9 @@ class _GlassesVoice {
     collector.isRecording = false;
     collector.reset();
 
-    if (_micOpen && _bt.isConnected) {
-      try {
-        await _bt.setMicrophone(false);
-      } catch (e) {
-        debugPrint('YesNo: could not close the glasses microphone: $e');
-      }
-    }
+    // Not only while connected: the question also ends when the link drops,
+    // and a close that cannot be written then is sent on reconnection.
+    if (_micOpen) await _bt.setMicrophone(false);
     _micOpen = false;
 
     // The recogniser is native: not freed under a chunk still being fed.

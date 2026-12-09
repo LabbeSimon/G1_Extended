@@ -364,7 +364,18 @@ class _DebugPageSate extends State<DebugPage> {
     }
     await Future.delayed(const Duration(milliseconds: 200));
     await bluetoothManager.setMicrophone(true);
+    try {
+      await _playTranslateDemo(tr);
+    } finally {
+      // Closed even when the demo fails half-way: left open, the microphone
+      // stays open on the glasses.
+      await bluetoothManager.setMicrophone(false);
+    }
+    await Future.delayed(const Duration(milliseconds: 500));
+    await bluetoothManager.rightGlass?.sendData([0x18]);
+  }
 
+  Future<void> _playTranslateDemo(Translate tr) async {
     final demoText = [
       "Hello and welcome to G1 Extended",
       "These glasses cured my autism!",
@@ -395,9 +406,6 @@ class _DebugPageSate extends State<DebugPage> {
       await Future.delayed(const Duration(seconds: 4));
     }
     await bluetoothManager.sendCommandToGlasses(tr.buildStopCommand());
-    await bluetoothManager.setMicrophone(false);
-    await Future.delayed(const Duration(milliseconds: 500));
-    await bluetoothManager.rightGlass?.sendData([0x18]);
   }
 
   @override

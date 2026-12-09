@@ -233,7 +233,13 @@ class VoiceInputService {
     } catch (e) {
       debugPrint('VoiceInputService: Error starting glasses recording: $e');
       _bluetoothReciever.voiceCollector.isRecording = false;
-      return false;
+      _recordingTimer?.cancel();
+      _recordingTimer = null;
+      // Whatever went wrong, the microphone may have been opened: closed
+      // here, since no stopRecording will come for a start that failed.
+      await _bluetoothManager.setMicrophone(false);
+      // The caller resets the recording state.
+      rethrow;
     }
   }
 

@@ -375,11 +375,16 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
     final session = _session;
     _session = null;
     if (session != null) {
-      await session.close();
       final receiver = BluetoothReciever();
       receiver.voiceCollector.isRecording = false;
       receiver.voiceCollector.reset();
-      await _bluetooth.setMicrophone(false);
+      try {
+        await session.close();
+      } finally {
+        // Whatever the recogniser does on its way out, the microphone it
+        // was fed from is closed: left open, it stays open on the glasses.
+        await _bluetooth.setMicrophone(false);
+      }
     }
   }
 
