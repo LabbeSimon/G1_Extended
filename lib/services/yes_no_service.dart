@@ -10,6 +10,7 @@ import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/dictation_service.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
+import 'package:g1_extended/services/glasses_microphone.dart';
 import 'package:g1_extended/services/head_gestures.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
@@ -253,11 +254,14 @@ class _GlassesVoice {
 
   /// How long the glasses may stay silent after the microphone is opened.
   ///
-  /// Outside a feature screen the firmware is not documented to stream on a
-  /// bare `0E 01`; when it does, frames arrive within a few hundred
-  /// milliseconds. The official app gives its translate screen 5 s, but
-  /// that includes setting the screen up; two seconds of a dead microphone
-  /// is as long as a wearer should talk to nothing before the phone listens.
+  /// Analysed in firmware 1.6.6: a bare `0E 01` does stream, from the right
+  /// temple, when the glasses are awake with nothing on the lens; with the
+  /// dashboard or another screen up it can be refused with CA, and then the
+  /// phone takes over at once. An accepting C9 still promises nothing — only `F1` packets do,
+  /// the first at least 100 ms after it, one every 100 ms after that. The
+  /// official app gives its translate screen 5 s, but that includes setting
+  /// the screen up; two seconds of a dead microphone is as long as a wearer
+  /// should talk to nothing before the phone listens.
   static const Duration _firstAudioWithin = Duration(seconds: 2);
 
   final BluetoothReciever _receiver = BluetoothReciever.singleton;
@@ -271,10 +275,18 @@ class _GlassesVoice {
   Lc3LiveDecoder? _decoder;
   Timer? _drainTimer;
   Timer? _silenceTimer;
+  StreamSubscription<MicrophoneState>? _micStates;
   Future<void>? _draining;
   bool _heard = false;
   bool _stopped = false;
   bool _micOpen = false;
+
+  /// Hands over to the phone, once.
+  void _giveUp(String why) {
+    if (_heard || _stopped) return;
+    debugPrint('YesNo: $why');
+    unawaited(onSilent());
+  }
 
   Future<bool> start() async {
     final models = VoskModelManager.singleton;
@@ -315,8 +327,19 @@ class _GlassesVoice {
       _draining ??= _drain().whenComplete(() => _draining = null);
     });
     _silenceTimer = Timer(_firstAudioWithin, () {
-      if (!_heard && !_stopped) unawaited(onSilent());
+      _giveUp('no audio from the glasses microphone');
     });
+    // A refusal is final for as long as the lens shows what it shows: no
+    // point waiting out the silence.
+    final microphone = _bt.microphone;
+    _micStates = microphone.states.listen((state) {
+      if (state == MicrophoneState.refused) {
+        _giveUp('the glasses refused their microphone');
+      }
+    });
+    if (microphone.state == MicrophoneState.refused) {
+      _giveUp('the glasses refused their microphone');
+    }
     debugPrint('YesNo: listening on the glasses microphone');
     return true;
   }
@@ -361,9 +384,11 @@ class _GlassesVoice {
   /// Hands the recogniser what is buffered and asks for its verdict now.
   ///
   /// Vosk finalises an utterance on trailing silence, and after a hold
-  /// there may be none: the firmware closes the microphone it opened for
-  /// the hold on release. Then the microphone is opened again, for a wearer
-  /// who answers once more.
+  /// there may be none. Then the microphone is asked for again, for a
+  /// wearer who answers once more: analysed in firmware 1.6.6, the release
+  /// itself does not close it, but the Even AI screen a left hold opens
+  /// closes it when that screen goes, on an exit or after its own 20 s
+  /// without traffic.
   Future<void> flush() async {
     if (_stopped || _recognizer == null) return;
     await _draining;
@@ -385,6 +410,8 @@ class _GlassesVoice {
     _stopped = true;
     _drainTimer?.cancel();
     _silenceTimer?.cancel();
+    unawaited(_micStates?.cancel());
+    _micStates = null;
 
     final collector = _receiver.voiceCollector;
     collector.isRecording = false;
