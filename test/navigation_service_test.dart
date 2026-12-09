@@ -76,6 +76,7 @@ class _Rig {
       connected: () => link.isConnected,
       textVersion: () => textVersion,
       applySilence: () async => silence.add(service.isNavigating),
+      othersStandAside: () async => stoodAside.add(native.isOpen),
       now: () => _start.add(async.elapsed),
     );
   }
@@ -101,6 +102,10 @@ class _Rig {
   /// Each time silent mode was put where the app wants it, whether a trip
   /// was under way then.
   final silence = <bool>[];
+
+  /// Each time the track card was asked to stand aside, whether the
+  /// navigation screen was open then.
+  final stoodAside = <bool>[];
 
   void post(ServiceNotificationEvent n) => unawaited(service.handle(n));
 
@@ -466,11 +471,13 @@ void main() {
         rig.post(_maps(1, '200 m', 'Rue X'));
         async.flushMicrotasks();
         expect(rig.silence, [true], reason: 'before the screen opens');
+        expect(rig.stoodAside, [false], reason: 'the card went first');
         expect(rig.link.count(start), 2);
 
         rig.post(_maps(1, '100 m', 'Rue X'));
         async.elapse(const Duration(seconds: 3));
         expect(rig.silence, [true], reason: 'once per trip');
+        expect(rig.stoodAside, hasLength(1));
 
         rig.end();
         async.flushMicrotasks();

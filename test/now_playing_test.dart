@@ -1,5 +1,45 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notification_listener_service/notification_event.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:g1_extended/services/now_playing_service.dart';
+
+/// The glasses' text screen, as the service sees it.
+class _Lens implements NowPlayingLens {
+  int version = 0;
+  bool directions = false;
+  final shown = <String>[];
+  var closes = 0;
+
+  @override
+  int get textVersion => version;
+
+  @override
+  bool get directionsUnderWay => directions;
+
+  @override
+  Future<void> show(String text) async {
+    version++;
+    shown.add(text);
+  }
+
+  @override
+  Future<void> close() async => closes++;
+}
+
+ServiceNotificationEvent _spotify(String title, String artist,
+        {bool removed = false}) =>
+    ServiceNotificationEvent(
+      id: 7,
+      packageName: 'com.spotify.music',
+      title: title,
+      content: artist,
+      onGoing: true,
+      hasRemoved: removed,
+    );
 
 /// A player's notification is not an alert. These pin the two things that
 /// distinguish the two: what a track line looks like, and the fact that a
@@ -52,6 +92,66 @@ void main() {
           isNot(contains('com.whatsapp')));
       expect(NowPlayingService.supportedApps,
           isNot(contains('com.google.android.apps.maps')));
+    });
+  });
+
+  group('On the lens', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    const showFor = Duration(seconds: 8);
+
+    test('a card comes down by itself once read', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('Redbone', 'Childish Gambino')));
+        async.flushMicrotasks();
+        expect(lens.shown, hasLength(1));
+        async.elapse(showFor);
+        expect(lens.closes, 1);
+      });
+    });
+
+    test('a trip that starts under the card keeps its screen', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('Redbone', 'Childish Gambino')));
+        async.flushMicrotasks();
+        lens.directions = true;
+        async.elapse(showFor);
+        expect(lens.closes, 0, reason: 'its exit would close the directions');
+      });
+    });
+
+    test('directions take the card down at once, and only once', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('Redbone', 'Childish Gambino')));
+        async.flushMicrotasks();
+        unawaited(service.yieldToDirections());
+        async.flushMicrotasks();
+        expect(lens.closes, 1);
+        async.elapse(showFor);
+        expect(lens.closes, 1, reason: 'the timed close was called off');
+      });
+    });
+
+    test('directions leave alone a text the card no longer owns', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('Redbone', 'Childish Gambino')));
+        async.flushMicrotasks();
+        lens.version++; // an answer from the assistant
+        unawaited(service.yieldToDirections());
+        async.elapse(showFor);
+        expect(lens.closes, 0);
+      });
     });
   });
 }

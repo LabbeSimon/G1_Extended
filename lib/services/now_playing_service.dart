@@ -15,6 +15,7 @@ import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/even_ai_screen.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/media_sessions.dart';
+import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 
 /// What is playing, on the lens, when it changes — and only then.
@@ -41,9 +42,27 @@ import 'package:g1_extended/services/navigation_service.dart';
 /// ([MediaSessions]); the notification remains the trigger, and the fallback
 /// when the session cannot be read.
 class NowPlayingService {
-  NowPlayingService._internal();
+  NowPlayingService._internal()
+      : _lens = const _GlassesLens(),
+        _session = _playerSession;
+
+  /// A service drawing on a stand-in lens, with no media session to read,
+  /// for tests.
+  @visibleForTesting
+  NowPlayingService.test(NowPlayingLens lens)
+      : _lens = lens,
+        _session = ((_) async => null);
+
   static final NowPlayingService singleton = NowPlayingService._internal();
   factory NowPlayingService() => singleton;
+
+  final NowPlayingLens _lens;
+
+  /// The player's media session, [prefer]'s if it has one.
+  final Future<MediaSessionInfo?> Function(String prefer) _session;
+
+  static Future<MediaSessionInfo?> _playerSession(String prefer) =>
+      MediaSessions.singleton.current(prefer: prefer);
 
   /// Players whose ongoing notification describes a track.
   ///
@@ -101,6 +120,10 @@ class NowPlayingService {
   /// [BluetoothManager.priorityTextVersion] when the card was drawn; null
   /// when the card is not up.
   int? _cardVersion;
+
+  /// The same, for whatever this service last drew, card or message: the
+  /// only text its closing may take down.
+  int? _drawnVersion;
   DateTime? _lastShortcut;
 
   /// The player last shown, so a command goes back to it when several have a
@@ -145,8 +168,22 @@ class NowPlayingService {
   /// True while the card is the thing on the lens: drawn, not timed out,
   /// and nothing has taken the text screen since.
   bool get cardOnLens =>
-      _cardVersion != null &&
-      _cardVersion == BluetoothManager.singleton.priorityTextVersion;
+      _cardVersion != null && _cardVersion == _lens.textVersion;
+
+  /// A trip is about to put directions on the lens. Directions win it, so
+  /// what this service drew comes down now, before the navigation screen
+  /// is asked for — analysed in the firmware 1.6.6, the glasses ignore
+  /// that request while a text is up — and its timed close is called off:
+  /// fired later, it would close the navigation screen instead.
+  Future<void> yieldToDirections() async {
+    _expiry?.cancel();
+    _expiry = null;
+    final drawn = _drawnVersion;
+    _drawnVersion = null;
+    _cardVersion = null;
+    if (drawn == null || drawn != _lens.textVersion) return;
+    await _closeLens();
+  }
 
   /// True when this notification describes a track rather than an alert.
   bool isNowPlaying(ServiceNotificationEvent notification) {
@@ -174,7 +211,7 @@ class NowPlayingService {
 
     // Directions win the lens. Someone following a route through a junction
     // does not need the next song announced over the turn they are taking.
-    if (NavigationService.singleton.isNavigating) return true;
+    if (_lens.directionsUnderWay) return true;
 
     final track = format(notification.title, notification.content);
     if (track == null) return true;
@@ -328,7 +365,7 @@ class NowPlayingService {
     _lastSent = now;
 
     final package = notification.packageName ?? '';
-    final session = await MediaSessions.singleton.current(prefer: package);
+    final session = await _session(package);
     await _showCard(
       session != null && session.package == package
           ? session
@@ -357,7 +394,7 @@ class NowPlayingService {
   }) async {
     // Directions win the lens, even over a card the wearer asked for: the
     // command has gone through, the card can wait.
-    if (NavigationService.singleton.isNavigating) return;
+    if (_lens.directionsUnderWay) return;
 
     final card = NowPlayingCard.build(
       session,
@@ -380,13 +417,13 @@ class NowPlayingService {
   Future<void> _showMessage(String text) => _display(text, isCard: false);
 
   Future<void> _display(String text, {required bool isCard}) async {
-    final bluetooth = BluetoothManager.singleton;
     // The version is taken by the call itself, synchronously, before its
     // first await: read now it is this text's, read after the await it may
     // already belong to whatever replaced it.
-    final sending = bluetooth.sendPriorityText(text);
-    final version = bluetooth.priorityTextVersion;
+    final sending = _lens.show(text);
+    final version = _lens.textVersion;
     _cardVersion = isCard ? version : null;
+    _drawnVersion = version;
 
     try {
       await sending;
@@ -402,30 +439,38 @@ class NowPlayingService {
   ///
   /// The glasses keep whatever text was sent until told otherwise; left
   /// alone, a track announcement stayed up for the length of the song.
+  ///
+  /// It takes down only what this service drew: once any other text has
+  /// taken the lens, or while directions are under way, it does nothing —
+  /// its exit would close the navigation screen.
   void _scheduleClose(int version) {
     _expiry?.cancel();
     _expiry = Timer(_showFor, () async {
       _expiry = null;
-      final bluetooth = BluetoothManager.singleton;
-      if (bluetooth.priorityTextVersion != version) return;
+      if (_drawnVersion != version || _lens.textVersion != version) return;
+      if (_lens.directionsUnderWay) return;
       // Only the display is transient. What is playing stays known, so the
       // next notification for the same track is still recognised as a
       // repeat rather than announced a second time.
       _cardVersion = null;
-      try {
-        if (!await EvenAiScreen.singleton.close()) {
-          await bluetooth.sendCommandToGlasses(ClearScreen.buildCommand());
-        }
-      } catch (e) {
-        debugPrint('NowPlayingService: could not close the lens: $e');
-      }
+      _drawnVersion = null;
+      await _closeLens();
     });
+  }
+
+  Future<void> _closeLens() async {
+    try {
+      await _lens.close();
+    } catch (e) {
+      debugPrint('NowPlayingService: could not close the lens: $e');
+    }
   }
 
   Future<void> _clear() async {
     _expiry?.cancel();
     _expiry = null;
     _cardVersion = null;
+    _drawnVersion = null;
     _lastTrack = null;
     _lastSent = null;
   }
@@ -433,4 +478,45 @@ class NowPlayingService {
   /// Forgets what is playing. For tests and for switching the feature off.
   @visibleForTesting
   Future<void> reset() => _clear();
+}
+
+/// Where the card goes: the glasses' text screen, as [NowPlayingService]
+/// sees it. A seam for tests.
+abstract interface class NowPlayingLens {
+  /// [BluetoothManager.priorityTextVersion].
+  int get textVersion;
+
+  /// True while a trip owns the lens.
+  bool get directionsUnderWay;
+
+  /// Sends priority text; [textVersion] moves synchronously, before the
+  /// first await.
+  Future<void> show(String text);
+
+  /// Takes the text screen down.
+  Future<void> close();
+}
+
+class _GlassesLens implements NowPlayingLens {
+  const _GlassesLens();
+
+  @override
+  int get textVersion => BluetoothManager.singleton.priorityTextVersion;
+
+  @override
+  bool get directionsUnderWay =>
+      NavigationService.singleton.isNavigating ||
+      NativeNavigation.singleton.isOpen;
+
+  @override
+  Future<void> show(String text) =>
+      BluetoothManager.singleton.sendPriorityText(text);
+
+  @override
+  Future<void> close() async {
+    if (!await EvenAiScreen.singleton.close()) {
+      await BluetoothManager.singleton
+          .sendCommandToGlasses(ClearScreen.buildCommand());
+    }
+  }
 }

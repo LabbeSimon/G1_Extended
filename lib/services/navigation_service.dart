@@ -10,6 +10,7 @@ import 'package:g1_extended/models/g1/navigation.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_capture.dart';
+import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/services/speedometer_service.dart';
 
 /// Puts turn-by-turn directions on the glasses by reading the notification the
@@ -33,6 +34,7 @@ class NavigationService {
         _connected = (() => BluetoothManager.singleton.isConnected),
         _textVersion = (() => BluetoothManager.singleton.priorityTextVersion),
         _applySilence = BluetoothManager.singleton.applySilentMode,
+        _othersStandAside = NowPlayingService.singleton.yieldToDirections,
         _speed = (() => SpeedometerService.singleton.label),
         _now = DateTime.now,
         _leftHandTraffic = (() => _drivesOnTheLeft) {
@@ -48,6 +50,7 @@ class NavigationService {
     required bool Function() connected,
     int Function()? textVersion,
     Future<void> Function()? applySilence,
+    Future<void> Function()? othersStandAside,
     String? Function()? speed,
     DateTime Function()? now,
   })  : _native = native,
@@ -56,6 +59,7 @@ class NavigationService {
         _connected = connected,
         _textVersion = textVersion ?? (() => 0),
         _applySilence = applySilence ?? (() async {}),
+        _othersStandAside = othersStandAside ?? (() async {}),
         _speed = speed ?? (() => null),
         _now = now ?? DateTime.now,
         _leftHandTraffic = (() => false) {
@@ -78,6 +82,10 @@ class NavigationService {
   /// screen and text within a second, so it is lifted for the trip when the
   /// display is switched off, and put back at the end.
   final Future<void> Function() _applySilence;
+
+  /// [NowPlayingService.yieldToDirections]: the track card comes down, and
+  /// its timed close is called off, before the trip's first frame.
+  final Future<void> Function() _othersStandAside;
   final String? Function() _speed;
   final DateTime Function() _now;
   final bool Function() _leftHandTraffic;
@@ -149,8 +157,9 @@ class NavigationService {
   /// [_textVersion] when the navigation screen was last drawn.
   int? _nativeTextVersion;
 
-  /// Whether silent mode was set for this trip, to be set back at its end.
-  bool _silenceLifted = false;
+  /// Whether this trip has put anything on the lens yet: silent mode lifted,
+  /// the track card taken down. Silent mode is set back at the end.
+  bool _tripOnLens = false;
 
   /// Set when the wearer dismisses the screen: nothing is shown again until
   /// the manoeuvre changes.
@@ -407,8 +416,9 @@ class NavigationService {
     final interval = native ? nativeInterval : textInterval;
     if (_lastSent != null && now.difference(_lastSent!) < interval) return;
 
-    if (!_silenceLifted) {
-      _silenceLifted = true;
+    if (!_tripOnLens) {
+      _tripOnLens = true;
+      await _othersStandAside();
       await _applySilence();
     }
 
@@ -496,8 +506,8 @@ class NavigationService {
     _arrivalSent = false;
     _nativeRefusedAt = null;
     if (wasInTrip || _native.isOpen || _sending != null) await _takeDown();
-    if (_silenceLifted) {
-      _silenceLifted = false;
+    if (_tripOnLens) {
+      _tripOnLens = false;
       // No trip any more, so silent mode goes back to the display switch.
       await _applySilence();
     }
