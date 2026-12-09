@@ -96,6 +96,20 @@ void main() {
     });
   });
 
+  test('the glasses\' serial number and firmware stay with the pair',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'glasses_advertised_serial_left': 'S100LCBC260009',
+      'glasses_firmware_right': '1.6.5',
+      'wake_word': 'souffleur',
+    });
+
+    final backup = await SettingsBackup.export();
+    expect(backup, isNot(contains('S100LCBC260009')));
+    expect(backup, isNot(contains('glasses_firmware_right')));
+    expect(backup, contains('souffleur'));
+  });
+
   group('Refusals a person can act on', () {
     test('not JSON', () async {
       expect(() => SettingsBackup.restore('hello'),

@@ -44,6 +44,14 @@ class SettingsBackup {
     'right',
     'leftName',
     'rightName',
+    // What was read off that pair, for the same reason: another install
+    // would show a serial number and firmware that are not its glasses'.
+    'glasses_advertised_serial_left',
+    'glasses_advertised_serial_right',
+    'glasses_serial_left',
+    'glasses_serial_right',
+    'glasses_firmware_left',
+    'glasses_firmware_right',
   ];
 
   /// Hive boxes worth carrying: user content and user filters.
