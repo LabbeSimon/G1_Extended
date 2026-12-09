@@ -376,6 +376,15 @@ class BluetoothReciever {
       debugPrint('[$side] Capture already running');
       return;
     }
+    // Another session is already listening through the glasses microphone:
+    // live captions, the teleprompter, a yes/no question, voice input. A
+    // dictation would reset the buffer under it, renumber the stream so its
+    // decoder took everything after for late packets, and close the
+    // microphone at the release. The hold is left to the firmware.
+    if (voiceCollector.isRecording) {
+      debugPrint('[$side] Microphone already in use, hold not acted on');
+      return;
+    }
     _isCapturing = true;
     // Asking again while the last answer is still up is how questions are
     // chained: its scheduled close must not land in this capture.
