@@ -6,7 +6,7 @@
  *
  * Covers the proof of work (good, wrong nonce, raised difficulty, expired,
  * replayed), validation (control and bidi characters included), both size
- * limits (Apache's 16 KiB, the script's 8 KiB), the honeypot, the hourly
+ * limits (the script's 8 KiB, Apache's 16 KiB on chunked bodies), the honeypot, the hourly
  * limit and the daily limits per address and per network.
  * It reads config.php next to it to forge an expired challenge and to reset
  * its own rate-limit buckets, and removes every message it stored at the end.
@@ -207,8 +207,10 @@ reset_rate($cfg);
 check('body over 8 KiB', 413, $code);
 [$code] = http('POST', URL, json_encode(message(['message' => str_repeat('x', 9000)])), 'application/json', true);
 check('chunked body over 8 KiB', 413, $code);
-[$code, $out] = http('POST', URL, json_encode(message(['message' => str_repeat('x', 20000)])));
-check('body over 16 KiB, 413 from Apache itself', 1, (int) ($code === 413 && !str_contains($out, '{"ok"')));
+// Chunked past 16 KiB: Apache's LimitRequestBody stops the spooling and
+// PHP gets an empty body.
+[$code] = http('POST', URL, json_encode(message(['message' => str_repeat('x', 17000)])), 'application/json', true);
+check('chunked body over 16 KiB, cut by Apache', 400, $code);
 
 // 10. Honeypot: success on the surface, nothing stored.
 $trap = solved(message(['website' => 'http://spam.example']));
