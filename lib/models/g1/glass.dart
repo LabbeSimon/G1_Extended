@@ -280,9 +280,10 @@ class Glass {
   /// something else happened to write to them.
   ///
   /// Every frame is checked by [CommandGuard] first: one it refuses is never
-  /// written, and counts as a failed write.
-  Future<bool> sendData(List<int> data) async {
-    final refused = CommandGuard.refusal(data);
+  /// written, and counts as a failed write. [allow] is for the one caller
+  /// entitled to a given dangerous command.
+  Future<bool> sendData(List<int> data, {ExplicitCommand? allow}) async {
+    final refused = CommandGuard.refusal(data, allow: allow);
     if (refused != null) {
       debugPrint('[$side Glass] Frame not sent: $refused');
       return false;

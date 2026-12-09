@@ -922,9 +922,18 @@ class BluetoothManager {
 
   /// Sends to one temple only, for requests whose reply does not name the
   /// side that answered.
-  Future<bool> sendTo(GlassSide side, List<int> command) => _writeTo(
+  ///
+  /// [allow] lets the one caller entitled to a dangerous command send it
+  /// (see [CommandGuard]).
+  Future<bool> sendTo(
+    GlassSide side,
+    List<int> command, {
+    ExplicitCommand? allow,
+  }) =>
+      _writeTo(
         side == GlassSide.left ? leftGlass : rightGlass,
         command,
+        allow: allow,
       );
 
   /// True when a write reached one temple and not the other.
@@ -972,15 +981,19 @@ class BluetoothManager {
   ///
   /// Most write failures are momentary. Retrying costs a few hundred
   /// milliseconds and is what keeps the two sides showing the same thing.
-  Future<bool> _writeTo(Glass? glass, List<int> command) async {
+  Future<bool> _writeTo(
+    Glass? glass,
+    List<int> command, {
+    ExplicitCommand? allow,
+  }) async {
     if (glass == null) return false;
     // A frame the guard refuses will be refused again: no retries.
-    if (CommandGuard.refusal(command) != null) {
-      return glass.sendData(command);
+    if (CommandGuard.refusal(command, allow: allow) != null) {
+      return glass.sendData(command, allow: allow);
     }
 
     for (var attempt = 1; attempt <= _writeAttempts; attempt++) {
-      if (await glass.sendData(command)) {
+      if (await glass.sendData(command, allow: allow)) {
         // The firmware drops writes that arrive back to back.
         await Future.delayed(const Duration(milliseconds: 100));
         return true;

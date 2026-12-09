@@ -217,10 +217,6 @@ abstract final class DeviceInfo {
   static Uint8List buildUptimeCommand() =>
       Uint8List.fromList([SettingsCommands.timeSinceBoot]);
 
-  /// `23 72` restarts the glasses. There is no response.
-  static Uint8List buildHardResetCommand() =>
-      Uint8List.fromList([SettingsCommands.deviceInfo, 0x72]);
-
   /// Pulls the printable part out of the firmware reply, which starts with a
   /// few binary bytes before the "net build time: ..." text.
   static String? parseFirmware(List<int> data) {

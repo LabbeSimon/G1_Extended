@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/command_guard.dart';
 import 'package:g1_extended/models/g1/device_information.dart';
 import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/glass.dart';
@@ -370,20 +371,25 @@ class GlassesSettingsService {
     await _sendBoth(ClearScreen.buildCommand());
   }
 
-  /// Restarts the glasses. They drop the BLE link and reconnect on their own.
-  Future<void> restartGlasses() async {
-    await _sendBoth(DeviceInfo.buildHardResetCommand());
-  }
-
   /// Unpairs the glasses the way the official app does: `47` to each
   /// temple, a second for them to act on it, then both links dropped. This
   /// app also forgets their addresses and everything read from them, so the
   /// next pair starts clean from a scan.
   Future<void> unpair() async {
     // Each temple that is there, even if its partner is not.
-    final left = await _bluetooth.sendTo(GlassSide.left, Unpair.buildCommand());
-    final right =
-        await _bluetooth.sendTo(GlassSide.right, Unpair.buildCommand());
+    // 47 is refused everywhere else (CommandGuard): this, reached only
+    // from the confirmation dialog of the Device information screen, is
+    // its one path.
+    final left = await _bluetooth.sendTo(
+      GlassSide.left,
+      Unpair.buildCommand(),
+      allow: ExplicitCommand.unpair,
+    );
+    final right = await _bluetooth.sendTo(
+      GlassSide.right,
+      Unpair.buildCommand(),
+      allow: ExplicitCommand.unpair,
+    );
     if (left || right) await Future.delayed(const Duration(seconds: 1));
     await _bluetooth.forgetGlasses();
 

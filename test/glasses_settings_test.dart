@@ -195,9 +195,6 @@ void main() {
       );
     });
 
-    test('hard reset is the documented two byte command', () {
-      expect(DeviceInfo.buildHardResetCommand(), [0x23, 0x72]);
-    });
   });
 
   group('DashboardLayoutCommand', () {
