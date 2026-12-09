@@ -322,14 +322,20 @@ class _GlassesVoice {
     if (decoder == null) return;
     final packets = await _receiver.voiceCollector.takePackets();
     if (_stopped) return;
-    if (packets.isNotEmpty) _heard = true;
 
     try {
       var ended = false;
       if (packets.isNotEmpty) {
         final pcm = await decoder.decode(packets);
         if (_stopped) return;
-        if (pcm.isNotEmpty) ended = await recognizer.acceptWaveformBytes(pcm);
+        // Heard means audio the recogniser can use. Packets that cannot be
+        // decoded — the background engine had no decoder at all until LC3
+        // went through FFI — used to count, so the phone never took over
+        // and the question listened to nothing until it timed out.
+        if (pcm.isNotEmpty) {
+          _heard = true;
+          ended = await recognizer.acceptWaveformBytes(pcm);
+        }
       }
       // Final results only: a partial "non" can still become "non… oui".
       if (!ended && !finalise) return;
