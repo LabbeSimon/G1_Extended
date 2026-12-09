@@ -11,6 +11,7 @@ import 'package:g1_extended/services/notification_history.dart';
 import 'package:g1_extended/models/g1/voice_note.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/services/voice_recordings.dart';
+import 'package:g1_extended/services/yes_no_service.dart';
 import 'package:g1_extended/utils/lc3.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mutex/mutex.dart';
@@ -497,6 +498,16 @@ class BluetoothReciever {
   }
 
   void handleEvenAICommand(GlassSide side, int subcmd) async {
+    // A yes/no question on the lens takes the single taps as its answer,
+    // and keeps holds from starting a dictation over its microphone. First,
+    // because the tap handlers below close the microphone it listens with.
+    if (YesNoService.instance.handleTempleEvent(
+      right: side == GlassSide.right,
+      subcommand: subcmd,
+    )) {
+      return;
+    }
+
     // A running teleprompter takes the taps itself; switching the microphone
     // off here would also stop it following the reader's voice.
     if (GlassesTeleprompter.isActive && (subcmd == 0 || subcmd == 1)) return;
