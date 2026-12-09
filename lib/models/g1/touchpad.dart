@@ -34,3 +34,30 @@ abstract final class TouchpadHold {
     return HoldStep.none;
   }
 }
+
+/// What several taps in a row do on the glasses, whatever the app wants.
+///
+/// Analysed in the firmware 1.6.6: taps less than about 0.3 s apart are
+/// counted together, and some counts act at once without telling the
+/// phone. The app never asks for these counts and has no way to send them;
+/// they are listed so the screens that invite tapping can warn about them.
+abstract final class TouchpadTaps {
+  /// Taps closer together than this count as one multiple tap.
+  static const Duration grouping = Duration(milliseconds: 305);
+
+  /// Counts the firmware acts on by itself, with no event to the phone.
+  static const Map<int, String> firmwareOnly = {
+    5: 'restarts the glasses',
+    6: 'unpairs them',
+    10: 'erases everything on them and restarts',
+    11: 'erases everything on them and powers off',
+  };
+
+  /// For a screen where repeated taps are likely: skipping tracks, turning
+  /// pages.
+  static const String rapidTapWarning =
+      'Leave a short pause between taps: taps less than about 0.3 s apart '
+      'count together. Two close what is shown, three switch silent mode, '
+      'five restart the glasses, six unpair them, and ten or eleven erase '
+      'them.';
+}

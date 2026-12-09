@@ -87,9 +87,11 @@ class NowPlayingService {
   /// sooner, the card shows the track that was just left.
   static const Duration _skipSettle = Duration(milliseconds: 700);
 
-  /// A second shortcut this close to the first is the other temple
-  /// reporting the same double tap, not the wearer changing their mind —
-  /// answered twice, a play/pause would undo itself.
+  /// A second shortcut this close to the first is not a new double tap:
+  /// only the touched temple sends F5 20, and the touchpad then ignores
+  /// touches for two seconds (analysed in the firmware 1.6.6). Kept as a
+  /// guard against a frame delivered twice — answered twice, a play/pause
+  /// would undo itself.
   static const Duration _shortcutEcho = Duration(milliseconds: 700);
 
   String? _lastTrack;
@@ -122,9 +124,10 @@ class NowPlayingService {
     if (!enabled) await _clear();
   }
 
-  /// Whether taps on the card skip tracks. Off until chosen: the claim that
-  /// the glasses leave those taps to the phone comes from the official app,
-  /// not yet from a pair of glasses (see [MediaGestureRules]).
+  /// Whether taps on the card skip tracks. Off until chosen. The card is
+  /// sent with status 0x30 then 0x40, and on such a page the glasses report
+  /// a tap rather than act on it (analysed in the firmware 1.6.6, see
+  /// [MediaGestureRules]); not yet tried on a pair of glasses.
   ///
   /// Read fresh from disk: set in the interface isolate, used in whichever
   /// one holds the glasses.

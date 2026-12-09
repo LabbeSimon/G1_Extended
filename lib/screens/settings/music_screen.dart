@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 
 import 'package:g1_extended/models/media_session.dart';
+import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/models/temple_gestures.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 
 /// What is playing on the lens, and which gestures drive the player.
 ///
-/// Every gesture here is off until chosen. Both rest on what the official
-/// app does rather than on a pair of glasses, and the one time this app
-/// answered a gesture the firmware also answers, the firmware won.
+/// Every gesture here is off until chosen. Both are gestures the firmware
+/// hands to the phone (analysed in the firmware 1.6.6), not yet tried on a
+/// pair of glasses, and the one time this app answered a gesture the
+/// firmware also answers, the firmware won. Taps invite tapping fast, and
+/// fast taps add up to counts the glasses act on alone, so the screen says
+/// so ([TouchpadTaps]).
 class MusicSettingsScreen extends StatefulWidget {
   const MusicSettingsScreen({super.key});
 
@@ -99,7 +103,7 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
             subtitle: const Text(
               'While the card is on the lens: left temple, previous track; '
               'right temple, next. Anywhere else a tap keeps its usual '
-              'meaning.',
+              'meaning.\n${TouchpadTaps.rapidTapWarning}',
             ),
             onChanged: (value) async {
               await _nowPlaying.setCardTapsEnabled(value);

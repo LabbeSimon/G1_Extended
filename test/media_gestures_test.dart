@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
+import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/models/media_gestures.dart';
 import 'package:g1_extended/models/media_session.dart';
 import 'package:g1_extended/models/temple_gestures.dart';
@@ -114,17 +115,24 @@ void main() {
       }
     });
 
-    test('media actions cannot be put on a tap or a hold', () {
-      const firmwareGestures = [
-        TempleGesture.leftTap,
-        TempleGesture.rightTap,
-        TempleGesture.leftHold,
-        TempleGesture.rightHold,
-      ];
-      for (final gesture in firmwareGestures) {
-        final media = TempleGestureRules.allowed[gesture]!
-            .where((action) => action.mediaCommand != null);
-        expect(media, isEmpty, reason: '$gesture');
+    test('only a gesture the glasses hand over can be given a meaning', () {
+      // Taps and holds on each temple used to be listed with actions to
+      // put on them. Analysed in the firmware 1.6.6, none of them reaches
+      // the phone free of the firmware's own action, so none is offered.
+      expect(TempleGesture.values, [TempleGesture.doubleTapShortcut]);
+    });
+
+    test('the app never proposes a tap count the glasses act on alone', () {
+      // 5 restarts, 6 unpairs, 10 and 11 erase. No action stands for a
+      // count, and the warning shown where taps are invited names them.
+      for (final count in [5, 6, 10, 11]) {
+        expect(TouchpadTaps.firmwareOnly, contains(count));
+      }
+      for (final words in ['five restart', 'six unpair', 'erase']) {
+        expect(TouchpadTaps.rapidTapWarning, contains(words));
+      }
+      for (final action in GestureAction.values) {
+        expect(action.wire, isNot(matches(RegExp(r'\d'))));
       }
     });
 
