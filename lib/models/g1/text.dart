@@ -66,6 +66,35 @@ class TextMessage {
   /// The piece size a split page is cut into, as the Even demo app does.
   static const int splitChunk = 191;
 
+  /// The most UTF-8 text one 0x4E message may carry before the glasses
+  /// crash.
+  ///
+  /// Analysed in firmware 1.6.6: every packet of a message is appended to a
+  /// 480-byte buffer with no bound on the total, so byte 480 overwrites the
+  /// stored length and the heap after it, and the next redraw aborts. The
+  /// limit holds for the whole message, however many packets carry it.
+  static const int firmwareMaxBytes = 479;
+
+  /// What this app sends at most: [firmwareMaxBytes] with a margin, so no
+  /// rounding anywhere can bring a message to the edge.
+  static const int maxMessageBytes = 448;
+
+  /// [text] as UTF-8, `#` commands neutralized (see [HashCommands]), cut
+  /// to [limit] bytes between two characters.
+  @visibleForTesting
+  static List<int> utf8Capped(String text, {int limit = maxMessageBytes}) {
+    final bytes = HashCommands.encode(text);
+    if (bytes.length <= limit) return bytes;
+    var end = limit;
+    // Back off continuation bytes (10xxxxxx) to the start of a character.
+    while (end > 0 && (bytes[end] & 0xC0) == 0x80) {
+      end--;
+    }
+    debugPrint('TextMessage: ${bytes.length} bytes cut to $end, '
+        'the glasses crash past $firmwareMaxBytes');
+    return bytes.sublist(0, end);
+  }
+
   List<int> _sendTextPacket({
     required String textMessage,
     int pageNumber = 1,
@@ -92,7 +121,12 @@ class TextMessage {
     int screenStatus = ScreenAction.NEW_CONTENT | AIStatus.DISPLAYING,
     int seq = 0,
   }) {
-    final List<int> textBytes = HashCommands.encode(textMessage);
+    final textBytes = utf8Capped(textMessage);
+    if (textBytes.length > firmwareMaxBytes) {
+      // Unreachable by construction; a crash of the glasses is worse than
+      // one of the app.
+      throw StateError('0x4E message of ${textBytes.length} bytes');
+    }
     final chunks = <List<int>>[];
     if (textBytes.length <= maxSingleFrameText) {
       chunks.add(textBytes);
