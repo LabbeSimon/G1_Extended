@@ -272,7 +272,7 @@ Text layout: UiUtils.splitTextIntoLines(text, 450.0): the text is split on "\n",
 ## 5.1 Microphone in the glasses (analysed in firmware 1.6.6)
 Everything in this section is [analysed] unless marked otherwise.
 
-**Which arm.** `0x0E` is handled by the arm that receives it and is not relayed to the other. Opening has no check of the arm's role; closing works only on the master arm. The master is the right arm: deduced from the firmware (its long press records a QuickNote, the left's starts Even AI) and consistent with the official app's choice of R; [not established] by a measurement.
+**Which arm.** `0x0E` is handled by the arm that receives it and is not relayed to the other. Opening has no check of the arm's role; closing works only on the master arm. The master is the right arm: the firmware names the master `_R_` in its advertisement, its long press records a QuickNote while the left's starts Even AI, and the official app chooses R [analysed]; that the `_R_` arm sits physically on the right is wiring.
 - `0E 01` opens the microphone on the right arm only. Sent to the left, it starts a capture that no `0E 00` can stop: **never send `0E 01` to the left.** Whether the left arm has a microphone at all: [not established].
 - `0E xx` with xx != 01 closes, on the right arm. On the left it does nothing and is still answered C9.
 

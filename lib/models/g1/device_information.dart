@@ -74,12 +74,12 @@ abstract final class GlassesAdvertisement {
 /// The reply holds two version triplets, and per the firmware 1.6.6
 /// (analysed) they are the same in either temple's reply: bytes 7 to 9 are
 /// the version of the master temple, bytes 10 to 12 that of the slave.
-/// Which temple is the master is set by the hardware; which side that is
-/// on a given pair is not established. The official app reads the first
-/// triplet when the right temple answered and the second when the left
-/// one did — that is, it takes the right temple for the master. This app
-/// no longer does: it names them master and slave. "0.0.0" means "not
-/// known".
+/// Which temple is the master is set by the hardware, and per the same
+/// analysis the master is the right temple: the one that advertises itself
+/// `_R_`. The official app reads the first triplet when the right temple
+/// answered and the second when the left one did, which comes to the same.
+/// This app reads both from one reply and names them master and slave.
+/// "0.0.0" means "not known".
 abstract final class FirmwareVersion {
   static const int command = 0x2C;
 
