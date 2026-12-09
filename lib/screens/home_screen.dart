@@ -38,6 +38,7 @@ import 'package:g1_extended/services/vosk_model_manager.dart';
 import 'package:g1_extended/widgets/bento.dart';
 import 'package:g1_extended/widgets/pixel_art.dart';
 import 'package:g1_extended/widgets/permission_banner.dart';
+import 'package:g1_extended/widgets/feedback_invite_card.dart';
 import 'package:g1_extended/widgets/update_banner.dart';
 
 /// The home screen: a Bento grid over a hero tile that mirrors what the
@@ -472,6 +473,7 @@ class _HomeScreenState extends State<HomeScreen>
               const SizedBox(height: 12),
               PermissionBanner(key: _permissionBanner),
               const UpdateBanner(),
+              const FeedbackInviteCard(),
               _buildHero(),
               const SizedBox(height: AppMetrics.gutter),
               _buildDeviceRow(),
