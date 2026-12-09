@@ -101,8 +101,10 @@ class _DeviceInformationScreenState extends State<DeviceInformationScreen> {
         title: const Text('Unpair Even G1?'),
         content: const Text(
           'The glasses are told to forget this phone, the link is dropped, '
-          'and G1 Extended forgets them too. To use them again, pair them '
-          'from the Glasses screen with Connect.',
+          'and G1 Extended forgets them too. To use them again with this '
+          'phone, pair them from the Glasses screen with Connect. Another '
+          'phone can only pair while the glasses sit in their case with '
+          'the lid open.',
         ),
         actions: [
           TextButton(

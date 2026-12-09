@@ -258,7 +258,12 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
                   ),
                 ] else
                   Text(
-                    'Put both temples in range and pair them.',
+                    // Analysed in the firmware 1.6.6: each temple keeps
+                    // one phone and hangs up on any other, unless it sits
+                    // in the case with the lid open.
+                    'Put both temples in range and pair them. To pair a '
+                    'phone they have not been paired with, put the glasses '
+                    'in their case and leave the lid open.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ..._buildSerials(),

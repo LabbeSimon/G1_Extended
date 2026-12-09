@@ -54,7 +54,9 @@ still an independent project, not made or endorsed by Even Realities.
 ## What it does
 
 **Glasses**
-- Pairs with both temples over BLE and reconnects on its own
+- Pairs with both temples over BLE and reconnects on its own. Each temple
+  keeps one phone: to pair a phone they have not been paired with, put the
+  glasses in their case and leave the lid open
 - Battery level for each side
 - Brightness, silent mode, head-up angle, dashboard position
 - Keeps the connection alive from a background service
