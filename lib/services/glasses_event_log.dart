@@ -56,10 +56,17 @@ class GlassesEventLog {
 
   Stream<List<GlassesEvent>> get changes => _changes.stream;
 
+  /// Each event alone, as it arrives, for whoever reacts to one rather than
+  /// redrawing the list — a nod is two of them a fraction of a second apart.
+  Stream<GlassesEvent> get arrivals => _arrivals.stream;
+  final _arrivals = StreamController<GlassesEvent>.broadcast();
+
   void record(String side, int subcommand) {
-    _events.insert(0, GlassesEvent(side: side, subcommand: subcommand));
+    final event = GlassesEvent(side: side, subcommand: subcommand);
+    _events.insert(0, event);
     if (_events.length > depth) _events.removeRange(depth, _events.length);
     if (!_changes.isClosed) _changes.add(events);
+    if (!_arrivals.isClosed) _arrivals.add(event);
   }
 
   void clear() {
