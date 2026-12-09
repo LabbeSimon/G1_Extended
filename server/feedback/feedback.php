@@ -20,6 +20,17 @@
  *                             (file "cron" here): retention and housekeeping,
  *                             whether or not messages keep arriving
  *
+ * Ownership: every PHP script of simonlabbe.fr runs as www in the same pool,
+ * so www gets no more than it needs.
+ *   g1/ and its files          root:root, 755 and 644: read, never rewritten
+ *   g1-feedback/               root:www 1770: www creates its own files, and
+ *                             the sticky bit stops it from deleting or
+ *                             replacing root's (config.php, read.php, test.php)
+ *   config.php                 root:www 640: www must read it to send mail
+ * Anything else that runs as www can still read config.php; only a pool of
+ * its own for /g1/ (own user, open_basedir on g1/ and g1-feedback/) would
+ * close that.
+ *
  * What a message is: {schema: 1, id: uuid, type: feature|opinion|bug,
  * message: 1..2000 chars, rating?: 1..5, email?: string, tech?: {app,
  * android, firmware}, createdAt?: ISO 8601, challenge: string, nonce: int}.
