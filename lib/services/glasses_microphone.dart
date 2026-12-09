@@ -16,16 +16,31 @@ import 'package:flutter/foundation.dart';
 ///    a new `0E 01`, as the receiver used to, turned one refusal into a
 ///    stream of requests on the link. A refused open is tried once more,
 ///    after [retryDelay], and then left alone.
+///  * The capture only ends up to about 100 ms after a `0E 00`. A `0E 01`
+///    arriving before that is answered C9 and does nothing: the microphone
+///    stays closed. An open is therefore held back until [reopenGap] has
+///    passed since the last close was written.
 class GlassesMicrophone {
   GlassesMicrophone({
     required Future<bool> Function(List<int> command) sendToRight,
     this.retryDelay = const Duration(seconds: 1),
-  }) : _send = sendToRight;
+    this.reopenGap = const Duration(milliseconds: 150),
+    DateTime Function()? now,
+  })  : _send = sendToRight,
+        _now = now ?? DateTime.now;
 
   final Future<bool> Function(List<int> command) _send;
+  final DateTime Function() _now;
 
   /// How long a refused open waits before its single second try.
   final Duration retryDelay;
+
+  /// The least time between a `0E 00` and the next `0E 01`. The firmware
+  /// needs about 100 ms; the margin covers the write's own latency.
+  final Duration reopenGap;
+
+  /// When the last `0E 00` was written.
+  DateTime? _closedAt;
 
   static const int command = 0x0E;
   static const int accepted = 0xC9;
@@ -51,14 +66,30 @@ class GlassesMicrophone {
     _wanted = true;
     _retried = false;
     _cancelRetry();
-    return _enqueue(() => _write(openCommand));
+    return _enqueue(_writeOpen);
   }
 
   /// Asks the right temple to close the microphone. Never throws.
   Future<void> close() {
     _wanted = false;
     _cancelRetry();
-    return _enqueue(() => _write(closeCommand));
+    return _enqueue(_writeClose);
+  }
+
+  Future<void> _writeOpen() async {
+    final closedAt = _closedAt;
+    if (closedAt != null) {
+      final wait = reopenGap - _now().difference(closedAt);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    }
+    // Closed again while waiting: the open would only be undone.
+    if (!_wanted) return;
+    await _write(openCommand);
+  }
+
+  Future<void> _writeClose() async {
+    await _write(closeCommand);
+    _closedAt = _now();
   }
 
   /// A `0E` reply from the right temple.
@@ -91,7 +122,7 @@ class GlassesMicrophone {
         '${retryDelay.inMilliseconds} ms');
     _retry = Timer(retryDelay, () {
       _retry = null;
-      if (_wanted) unawaited(_enqueue(() => _write(openCommand)));
+      if (_wanted) unawaited(_enqueue(_writeOpen));
     });
   }
 

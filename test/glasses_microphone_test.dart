@@ -79,6 +79,7 @@ void main() {
         final right = _RightTemple();
         final mic = GlassesMicrophone(sendToRight: right.send);
         mic.open();
+        async.flushMicrotasks();
         mic.close();
         mic.handleReply(reply(GlassesMicrophone.refused, 0x01));
         async.elapse(const Duration(seconds: 5));
@@ -99,9 +100,96 @@ void main() {
         right.sent.clear();
 
         mic.open();
+        async.elapse(const Duration(milliseconds: 150));
         mic.handleReply(reply(GlassesMicrophone.refused, 0x01));
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const Duration(seconds: 2));
         expect(right.sent, [open, open]);
+      });
+    });
+  });
+
+  group('Open after a close', () {
+    /// A microphone on fake time: the clock follows [async].
+    GlassesMicrophone onFakeTime(FakeAsync async, _RightTemple right) {
+      final start = DateTime(2026, 12, 9);
+      return GlassesMicrophone(
+        sendToRight: right.send,
+        now: () => start.add(async.elapsed),
+      );
+    }
+
+    test('waits until the capture has had time to end', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = onFakeTime(async, right);
+        mic.open();
+        async.elapse(const Duration(seconds: 2));
+        mic.close();
+        async.flushMicrotasks();
+        mic.open();
+        async.elapse(const Duration(milliseconds: 100));
+        expect(right.sent, [open, close],
+            reason: 'within ~100 ms the open would be answered C9 and lost');
+        async.elapse(const Duration(milliseconds: 50));
+        expect(right.sent, [open, close, open]);
+      });
+    });
+
+    test('only waits what is left of the gap', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = onFakeTime(async, right);
+        mic.close();
+        async.elapse(const Duration(milliseconds: 120));
+        mic.open();
+        async.elapse(const Duration(milliseconds: 29));
+        expect(right.sent, [close]);
+        async.elapse(const Duration(milliseconds: 1));
+        expect(right.sent, [close, open]);
+      });
+    });
+
+    test('long after a close, opens at once', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = onFakeTime(async, right);
+        mic.close();
+        async.elapse(const Duration(seconds: 1));
+        mic.open();
+        async.flushMicrotasks();
+        expect(right.sent, [close, open]);
+      });
+    });
+
+    test('an open overtaken by a close is not sent', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = onFakeTime(async, right);
+        mic.close();
+        async.flushMicrotasks();
+        mic.open();
+        async.elapse(const Duration(milliseconds: 50));
+        mic.close();
+        async.elapse(const Duration(seconds: 1));
+        expect(right.sent, [close, close]);
+      });
+    });
+
+    test('the second try after a refusal keeps the gap too', () {
+      fakeAsync((async) {
+        final right = _RightTemple();
+        final mic = GlassesMicrophone(
+          sendToRight: right.send,
+          retryDelay: const Duration(milliseconds: 10),
+          now: () => DateTime(2026).add(async.elapsed),
+        );
+        mic.close();
+        async.flushMicrotasks();
+        mic.open();
+        async.elapse(const Duration(milliseconds: 150));
+        mic.handleReply(reply(GlassesMicrophone.refused, 0x01));
+        async.elapse(const Duration(milliseconds: 10));
+        expect(right.sent, [close, open, open]);
       });
     });
   });
@@ -111,6 +199,7 @@ void main() {
       final right = _RightTemple();
       final mic = GlassesMicrophone(sendToRight: right.send);
       mic.open();
+      async.flushMicrotasks();
       mic.handleReply(reply(GlassesMicrophone.accepted, 0x01));
       mic.close();
       mic.handleReply(reply(GlassesMicrophone.accepted, 0x00));
