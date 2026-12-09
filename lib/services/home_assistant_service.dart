@@ -60,7 +60,11 @@ class HaOk extends HaResult {
   /// the next sentence keeps the agent's context.
   final String? conversationId;
 
-  const HaOk(this.text, {this.conversationId});
+  /// Whether the agent expects a reply — it asked something. Null when
+  /// Home Assistant does not say (versions before 2025.4).
+  final bool? continueConversation;
+
+  const HaOk(this.text, {this.conversationId, this.continueConversation});
 }
 
 class HaFailure extends HaResult {
@@ -294,7 +298,11 @@ class HomeAssistantService implements DashboardWidget {
       if (spoken == null || spoken.isEmpty) {
         return const HaFailure('Home Assistant had nothing to say.');
       }
-      return HaOk(spoken, conversationId: conversationIdFrom(response.body));
+      return HaOk(
+        spoken,
+        conversationId: conversationIdFrom(response.body),
+        continueConversation: continueConversationFrom(response.body),
+      );
     } on TimeoutException {
       return const HaFailure('Home Assistant did not answer in time.');
     } catch (e) {
@@ -322,6 +330,19 @@ class HomeAssistantService implements DashboardWidget {
       final decoded = jsonDecode(body);
       final id = decoded is Map ? decoded['conversation_id'] : null;
       return id is String && id.isNotEmpty ? id : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether the agent is waiting for a reply, null when the response does
+  /// not say.
+  @visibleForTesting
+  static bool? continueConversationFrom(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      final flag = decoded is Map ? decoded['continue_conversation'] : null;
+      return flag is bool ? flag : null;
     } catch (_) {
       return null;
     }

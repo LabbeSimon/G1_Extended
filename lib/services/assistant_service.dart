@@ -578,25 +578,72 @@ class AssistantService {
 
   /// Asks Home Assistant's conversation agent — the one chosen, or the
   /// model it runs — inside the current thread, so questions chain.
+  ///
+  /// When the agent answers with a closed question — "Shall I turn off all
+  /// the lights?" — the wearer is asked it through the yes/no service and
+  /// their "oui" or "non" goes back in the same thread, so the action is
+  /// confirmed without a second long press. An open question, or one the
+  /// wearer leaves unanswered, is shown as it is: the thread stays open
+  /// and they can still reply by voice.
   Future<AssistantResult> askHomeAssistant(
     String question, {
     void Function(String lensText)? onProgress,
   }) async {
     _expireThread();
-    final result = await HomeAssistantService.singleton.converse(
+    final house = HomeAssistantService.singleton;
+    final agent = await resolvedHaAgent();
+    final width = LensTextWidth.current;
+
+    var result = await house.converse(
       question,
-      agentId: await resolvedHaAgent(),
+      agentId: agent,
       conversationId: _houseConversation,
     );
-    switch (result) {
-      case HaOk(:final text, :final conversationId):
-        _houseConversation = conversationId ?? _houseConversation;
-        _lastExchange = DateTime.now();
-        return AssistantAnswer(shorten(text));
-      case HaFailure(:final reason):
-        return AssistantFailure(reason);
+
+    for (var asked = 0;; asked++) {
+      switch (result) {
+        case HaFailure(:final reason):
+          return AssistantFailure(reason);
+        case final HaOk ok:
+          _houseConversation = ok.conversationId ?? _houseConversation;
+          _lastExchange = DateTime.now();
+          if (asked >= WearerQuestions.maxPerRequest || !wantsYesNo(ok)) {
+            return AssistantAnswer(shorten(ok.text));
+          }
+
+          final shown = WearerQuestions.forLens(ok.text, width: width);
+          YesNoResult? answer;
+          try {
+            answer = await askWearer(shown);
+          } catch (e) {
+            debugPrint('AssistantService: the yes/no question failed: $e');
+          }
+          onProgress?.call(WearerQuestions.progressText(shown, answer));
+          if (answer == null) {
+            // Nothing is sent: Home Assistant keeps waiting, and a reply by
+            // voice within the follow-up window still lands in the thread.
+            return const AssistantAnswer('No answer, nothing was confirmed.');
+          }
+
+          final language = (await VoskModelManager.chosen()).language;
+          result = await house.converse(
+            WearerQuestions.replyWord(answer.answer, language),
+            agentId: agent,
+            conversationId: _houseConversation,
+          );
+      }
     }
   }
+
+  /// Whether a Home Assistant answer is a question for the yes/no service.
+  ///
+  /// Home Assistant flags an answer that expects a reply; an agent that says
+  /// it does not is taken at its word. Older versions say nothing, and then
+  /// the wording alone decides.
+  @visibleForTesting
+  static bool wantsYesNo(HaOk answer) =>
+      answer.continueConversation != false &&
+      WearerQuestions.looksClosed(answer.text);
 }
 
 /// A decoded Claude response, told apart from a failure by its type.
