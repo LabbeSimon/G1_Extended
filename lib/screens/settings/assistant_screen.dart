@@ -307,8 +307,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
             maxLines: 4,
             decoration: const InputDecoration(
               labelText: 'System prompt',
-              helperText: 'The brevity instruction matters: a model that '
-                  'answers in paragraphs is unreadable on glasses.',
+              helperText: 'Tone and manner. The size of the lens and your '
+                  'dictation language are always added to it.',
               helperMaxLines: 3,
               border: OutlineInputBorder(),
             ),

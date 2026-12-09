@@ -6,7 +6,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
+import 'package:g1_extended/services/lens_text_width.dart';
+import 'package:g1_extended/services/vosk_model_manager.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 /// How a request to the assistant ended.
 sealed class AssistantResult {
@@ -69,22 +73,66 @@ class AssistantService {
   /// token; a harder question is a one-word change to a stronger model.
   static const String defaultClaudeModel = 'claude-haiku-4-5';
 
-  /// Room for the answer. [shorten] trims it to [maxAnswerLength] anyway; this
+  /// Room for the answer. [shorten] trims it to one screen anyway; this
   /// only has to be large enough not to cut a sentence off mid-generation.
   static const int maxTokens = 512;
 
-  /// Answers longer than this cannot be read on the glasses.
-  static const int maxAnswerLength = 220;
+  /// One screen of the lens at the widest setting: five lines of forty.
+  /// [shorten] fits the lines actually in force, which is never more.
+  static const int maxAnswerLength =
+      LensLayout.linesPerScreen * TextMessage.charsPerLine;
 
   /// Local models on modest hardware are not fast.
   static const Duration timeout = Duration(seconds: 60);
 
-  /// What the assistant is told before every question. The brevity matters
-  /// more than it looks: a model that answers in paragraphs is unusable here.
+  /// The part of the system prompt the user may rewrite: tone and
+  /// manner. What the lens can hold and which language to answer in are
+  /// added by [systemPrompt] whatever this says, so an edited prompt cannot
+  /// lose them.
   static const String defaultPrompt =
-      'You are shown on a pair of smart glasses with room for about two short '
-      'lines. Answer in one or two sentences, under 200 characters. No '
-      'preamble, no markdown, no lists. If you cannot answer briefly, say so.';
+      'Answer directly, in one or two plain sentences. No preamble, no '
+      'markdown, no lists. If you cannot answer briefly, say so.';
+
+  /// Defaults this app shipped before, which the settings screen saved as if
+  /// typed. Read back as the current default, so they do not keep an old
+  /// instruction alive.
+  static const List<String> _formerDefaults = [
+    'You are shown on a pair of smart glasses with room for about two short '
+        'lines. Answer in one or two sentences, under 200 characters. No '
+        'preamble, no markdown, no lists. If you cannot answer briefly, say so.',
+  ];
+
+  /// What a language code is called in the prompt.
+  static const Map<String, String> _languageNames = {
+    'fr': 'French',
+    'en': 'English',
+  };
+
+  /// The whole system prompt: the user's part, then what the lens imposes.
+  ///
+  /// The lens shows [lines] lines of about [width] characters and nothing
+  /// scrolls back, so the length limit is given in characters the model can
+  /// count, a little under the screen because words do not fill a line.
+  /// [language] is the one dictation is set to: the wearer speaks it, and a
+  /// French question answered in English is a failure even when correct.
+  @visibleForTesting
+  static String systemPrompt({
+    required String base,
+    required String language,
+    int width = TextMessage.charsPerLine,
+    int lines = LensLayout.linesPerScreen,
+  }) {
+    final name = _languageNames[language] ?? language;
+    final limit = (width * lines * 0.8).round();
+    return [
+      base.trim(),
+      'You are shown on smart glasses whose lens holds $lines lines of about '
+          '$width characters. Keep every answer under $limit characters, '
+          'plain text only.',
+      'The wearer speaks $name: answer in $name unless they ask in another '
+          'language.',
+    ].where((part) => part.isNotEmpty).join('\n\n');
+  }
 
   final FlutterSecureStorage _secure = const FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -210,13 +258,31 @@ class AssistantService {
 
   Future<String> prompt() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_promptKey) ?? defaultPrompt;
+    final stored = prefs.getString(_promptKey);
+    if (stored == null || _formerDefaults.contains(stored)) {
+      return defaultPrompt;
+    }
+    return stored;
   }
 
+  /// Keeps [value], unless it is the default: storing the default would
+  /// pin it, and a better one in a later version would never reach them.
   Future<void> setPrompt(String value) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_promptKey, value);
+    final trimmed = value.trim();
+    if (trimmed == defaultPrompt || _formerDefaults.contains(trimmed)) {
+      await prefs.remove(_promptKey);
+    } else {
+      await prefs.setString(_promptKey, value);
+    }
   }
+
+  /// The system prompt the next question is sent with.
+  Future<String> fullPrompt() async => systemPrompt(
+        base: await prompt(),
+        language: (await VoskModelManager.chosen()).language,
+        width: LensTextWidth.current,
+      );
 
   Future<String?> apiKey() async {
     try {
@@ -276,24 +342,19 @@ class AssistantService {
     return null;
   }
 
-  /// Collapses an answer into something a lens can hold.
+  /// Collapses an answer into one screen of the lens.
+  ///
+  /// One screen, not a character count: a second page turns by itself after
+  /// a few seconds and cannot be turned back, so whatever spills onto it is
+  /// as good as lost to someone who looked away.
   @visibleForTesting
-  static String shorten(String answer) {
+  static String shorten(String answer, {int? width}) {
     final flat = answer
         .replaceAll(RegExp(r'^\s*[-*]\s*', multiLine: true), '')
         .replaceAll(RegExp(r'[*_`#]'), '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-
-    if (flat.length <= maxAnswerLength) return flat;
-
-    // Cut at a sentence if there is one nearby, rather than mid-word.
-    final cut = flat.substring(0, maxAnswerLength);
-    final lastStop = cut.lastIndexOf(RegExp(r'[.!?]'));
-    if (lastStop > maxAnswerLength ~/ 2) return cut.substring(0, lastStop + 1);
-
-    final lastSpace = cut.lastIndexOf(' ');
-    return '${cut.substring(0, lastSpace > 0 ? lastSpace : cut.length)}…';
+    return LensLayout.fit(flat, width: width ?? LensTextWidth.current);
   }
 
   /// Asks the configured assistant a question.
@@ -327,7 +388,7 @@ class AssistantService {
             body: jsonEncode({
               'model': await claudeModel(),
               'max_tokens': maxTokens,
-              'system': await prompt(),
+              'system': await fullPrompt(),
               // The thread so far, then the question: a follow-up is
               // read in the light of what came before.
               'messages': [
