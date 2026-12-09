@@ -5,10 +5,10 @@ import 'package:g1_extended/services/lens_emulator.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/bluetooth_background_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
+import 'package:g1_extended/services/glasses_microphone.dart';
 import 'package:android_package_manager/android_package_manager.dart';
 import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/bmp.dart';
-import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/crc.dart';
 import 'package:g1_extended/models/g1/dashboard.dart';
 import 'package:g1_extended/models/g1/setup.dart';
@@ -1527,13 +1527,16 @@ class BluetoothManager {
     if (isConnected) _setupBatteryMonitoring();
   }
 
-  Future<void> setMicrophone(bool open) async {
-    final subCommand = open ? 0x01 : 0x00;
+  /// The glasses microphone. Right temple only: see [GlassesMicrophone].
+  late final GlassesMicrophone microphone = GlassesMicrophone(
+    sendToRight: (command) async =>
+        await rightGlass?.sendData(command) ?? false,
+  );
 
-    // for an unknown issue the microphone will not close when sent to the left side
-    // to work around this we send the command to the right side only
-    await rightGlass!.sendData([Commands.OPEN_MIC, subCommand]);
-  }
+  /// Opens or closes the glasses microphone, on the right temple only.
+  /// Never throws: a close that cannot be written is only logged.
+  Future<void> setMicrophone(bool open) =>
+      open ? microphone.open() : microphone.close();
 
   Future<void> disconnectFromGlasses() {
     // Behind the gate: disconnecting in the middle of another flow's setup

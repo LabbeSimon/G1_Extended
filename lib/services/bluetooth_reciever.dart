@@ -316,11 +316,7 @@ class BluetoothReciever {
         break;
 
       case Commands.MIC_RESPONSE: // Mic Response
-        if (data.length >= 3) {
-          int status = data[1];
-          int enable = data[2];
-          handleMicResponse(side, status, enable);
-        }
+        handleMicResponse(side, data);
         break;
 
       case Commands.RECEIVE_MIC_DATA: // Voice Data
@@ -589,16 +585,15 @@ class BluetoothReciever {
     }
   }
 
-  void handleMicResponse(GlassSide side, int status, int enable) {
-    if (status == RESPONSE_SUCCESS) {
-      debugPrint(
-        '[$side] Mic ${enable == 1 ? "enabled" : "disabled"} successfully',
-      );
-    } else if (status == RESPONSE_FAILURE) {
-      debugPrint('[$side] Failed to ${enable == 1 ? "enable" : "disable"} mic');
-      final bt = BluetoothManager();
-      bt.setMicrophone(enable == 1);
+  /// A `0E` reply. Only the right temple is ever asked, so only its replies
+  /// mean anything; a refusal gets one spaced second try there, not the
+  /// immediate resend that used to loop for as long as the glasses refused.
+  void handleMicResponse(GlassSide side, List<int> data) {
+    if (side != GlassSide.right) {
+      debugPrint('[$side] Microphone reply from the left temple, ignored');
+      return;
     }
+    BluetoothManager().microphone.handleReply(data);
   }
 
   // Make this function async
