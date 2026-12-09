@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/g1/battery.dart';
@@ -17,6 +18,7 @@ import 'package:g1_extended/screens/settings/speedometer_screen.dart';
 import 'package:g1_extended/screens/settings/voice_settings_screen.dart';
 import 'package:g1_extended/screens/settings/widget_screen.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:g1_extended/theme/app_theme.dart';
 import 'package:g1_extended/widgets/battery_gauge.dart';
 import 'package:g1_extended/widgets/bento.dart';
@@ -36,6 +38,7 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
   StreamSubscription<G1BatteryStatus>? _batterySubscription;
   bool _isConnected = false;
   StreamSubscription<bool>? _connectionSubscription;
+  ({String? left, String? right}) _serials = (left: null, right: null);
 
   @override
   void initState() {
@@ -46,6 +49,18 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
     }
     _startBatteryStatusTracking();
     _startConnectionStatusTracking();
+    _loadSerials();
+  }
+
+  /// The cached serials first, so the tile is not empty while the glasses
+  /// answer, then the glasses' own.
+  Future<void> _loadSerials() async {
+    final service = GlassesSettingsService();
+    final cached = await service.cachedSerials();
+    if (mounted) setState(() => _serials = cached);
+    if (!BluetoothManager.singleton.isConnected) return;
+    final fresh = await service.readSerials();
+    if (mounted) setState(() => _serials = fresh);
   }
 
   Future<void> _loadGlassesDisplayPreference() async {
@@ -118,6 +133,7 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
       setState(() {
         _isConnected = connected;
       });
+      if (connected) _loadSerials();
     });
   }
 
@@ -233,6 +249,7 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
                     'Put both temples in range and pair them.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                ..._buildSerials(),
                 const SizedBox(height: 18),
                 const GlassStatus(),
               ],
@@ -241,6 +258,42 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
         ),
       ),
     );
+  }
+
+  /// One line when both temples report the same serial, one per temple
+  /// otherwise. A tap copies it: it is what support and warranty ask for.
+  List<Widget> _buildSerials() {
+    final left = _serials.left;
+    final right = _serials.right;
+    if (left == null && right == null) return const [];
+
+    final lines = left == right || left == null || right == null
+        ? [('Serial', left ?? right!)]
+        : [('Serial L', left), ('Serial R', right)];
+
+    return [
+      const SizedBox(height: 10),
+      for (final (label, serial) in lines)
+        InkWell(
+          onTap: () async {
+            await Clipboard.setData(ClipboardData(text: serial));
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('$label copied')),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text(
+              '$label  $serial',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+          ),
+        ),
+    ];
   }
 
   /// Silent mode reads better as an on/off tile than as a paragraph and a

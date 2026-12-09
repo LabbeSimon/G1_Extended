@@ -112,6 +112,29 @@ void main() {
     });
   });
 
+  group('TempleSerial', () {
+    test('asks with the bare command byte', () {
+      expect(TempleSerial.buildCommand(), [0x34]);
+    });
+
+    test('reads the 16 bytes after the status', () {
+      final reply = [0x34, 0xC9, ...'S110LABL0000123A'.codeUnits, 0x00];
+      expect(TempleSerial.parseResponse(reply), 'S110LABL0000123A');
+    });
+
+    test('drops padding, and treats an unset serial as none', () {
+      expect(
+        TempleSerial.parseResponse([0x34, 0xC9, ...'S110'.codeUnits, 0, 0]),
+        'S110',
+      );
+      expect(TempleSerial.parseResponse([0x34, 0xC9, 0, 0, 0, 0]), isNull);
+    });
+
+    test('ignores another command\'s reply', () {
+      expect(TempleSerial.parseResponse([0x37, 0xC9, 0x41, 0x42]), isNull);
+    });
+  });
+
   group('DeviceInfo', () {
     test('reads the ASCII build string out of a binary reply', () {
       final payload = <int>[

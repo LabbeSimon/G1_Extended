@@ -806,6 +806,13 @@ class BluetoothManager {
     return _writeTo(leftGlass, command);
   }
 
+  /// Sends to one temple only, for requests whose reply does not name the
+  /// side that answered.
+  Future<bool> sendTo(GlassSide side, List<int> command) => _writeTo(
+        side == GlassSide.left ? leftGlass : rightGlass,
+        command,
+      );
+
   /// True when a write reached one temple and not the other.
   ///
   /// The lenses are then showing different things, and no amount of waiting

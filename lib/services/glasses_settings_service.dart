@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
@@ -82,6 +83,42 @@ class GlassesSettingsService {
         SettingsCommands.timeSinceBoot,
         DeviceInfo.parseUptime,
       );
+
+  /// Reads both temples' serial numbers, one after the other.
+  ///
+  /// The reply is the same `34` on either side, so asking both at once would
+  /// let the second request supersede the first. A temple that does not
+  /// answer keeps the serial it gave last time: it does not change.
+  Future<({String? left, String? right})> readSerials() async {
+    final left = await _readSerial(GlassSide.left);
+    final right = await _readSerial(GlassSide.right);
+    return (left: left, right: right);
+  }
+
+  /// The serials from the last successful read, for drawing before the
+  /// glasses answer or while they are away.
+  Future<({String? left, String? right})> cachedSerials() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (
+      left: prefs.getString('glasses_serial_left'),
+      right: prefs.getString('glasses_serial_right'),
+    );
+  }
+
+  Future<String?> _readSerial(GlassSide side) async {
+    final key = 'glasses_serial_${side == GlassSide.left ? 'left' : 'right'}';
+    final prefs = await SharedPreferences.getInstance();
+    if (!_bluetooth.isConnected) return prefs.getString(key);
+
+    final reply = _receiver.awaitReply(SettingsCommands.getSerial, side: side);
+    await _bluetooth.sendTo(side, TempleSerial.buildCommand());
+    final data = await reply;
+
+    final serial = data == null ? null : TempleSerial.parseResponse(data);
+    if (serial == null) return prefs.getString(key);
+    await prefs.setString(key, serial);
+    return serial;
+  }
 
   // ---------------------------------------------------------------- writing
 

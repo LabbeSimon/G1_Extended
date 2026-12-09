@@ -37,6 +37,9 @@ abstract final class SettingsCommands {
   static const int deviceInfo = 0x23;
   static const int timeSinceBoot = 0x37;
 
+  /// Reads the serial number of the temple it is sent to.
+  static const int getSerial = 0x34;
+
   static const int responseSuccess = 0xC9;
   static const int responseFailure = 0xCA;
 }
@@ -236,6 +239,26 @@ abstract final class DeviceInfo {
         (data[at + 2] << 16) |
         (data[at + 3] << 24);
     return Duration(seconds: seconds);
+  }
+}
+
+/// The serial number each temple carries, as the official app reads it.
+abstract final class TempleSerial {
+  /// `34`, sent to one temple at a time: the reply does not say which one
+  /// answered.
+  static Uint8List buildCommand() =>
+      Uint8List.fromList([SettingsCommands.getSerial]);
+
+  /// Response is `34 <status> <16 bytes of serial>`. The official app turns
+  /// bytes 2 to 17 into text without looking at the status; padding and
+  /// control bytes are dropped here so an unset serial reads as null.
+  static String? parseResponse(List<int> data) {
+    if (data.length < 3 || data[0] != SettingsCommands.getSerial) return null;
+    final end = data.length < 18 ? data.length : 18;
+    final text = String.fromCharCodes(
+      data.sublist(2, end).where((b) => b >= 0x20 && b < 0x7F),
+    ).trim();
+    return text.isEmpty ? null : text;
   }
 }
 
