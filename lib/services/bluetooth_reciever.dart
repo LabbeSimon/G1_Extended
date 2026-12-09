@@ -229,10 +229,44 @@ class BluetoothReciever {
     }
   }
 
+  /// Requests whose reply has no command byte to be matched on, waiting for
+  /// the next suitable frame from one temple — see [awaitNextFrame].
+  final List<_PendingReply> _pendingFrames = [];
+
+  /// Waits for the next frame from [side] that [accept] recognises.
+  ///
+  /// For the few replies that do not echo their command: `23 74` answers
+  /// with bare ASCII. The official app takes "the next frame from that
+  /// temple" as the answer; [accept] is stricter, so a heartbeat or a
+  /// battery reply arriving first is left to ordinary dispatch instead of
+  /// being mistaken for it.
+  Future<List<int>?> awaitNextFrame({
+    required GlassSide side,
+    required bool Function(List<int> data) accept,
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final pending = _PendingReply(Completer<List<int>>(), accept, side);
+    _pendingFrames.add(pending);
+    try {
+      return await pending.completer.future.timeout(timeout);
+    } on TimeoutException {
+      debugPrint('No matching frame from the $side temple');
+      return null;
+    } finally {
+      _pendingFrames.remove(pending);
+    }
+  }
+
   /// Hands [data] to a waiting request, if one asked for this command and
   /// this packet is the sub-message it is waiting for.
   /// Returns true when the packet was consumed by a pending request.
   bool _deliverToPendingReply(GlassSide side, List<int> data) {
+    for (final frame in _pendingFrames) {
+      if (frame.completer.isCompleted || frame.side != side) continue;
+      if (!frame.accept!(data)) continue;
+      frame.completer.complete(List<int>.unmodifiable(data));
+      return true;
+    }
     final pending = _pendingReplies[data[0]];
     if (pending == null || pending.completer.isCompleted) return false;
     if (pending.side != null && pending.side != side) return false;

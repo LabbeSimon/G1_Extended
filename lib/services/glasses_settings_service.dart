@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/device_information.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
@@ -71,12 +72,65 @@ class GlassesSettingsService {
         SilentMode.parseResponse,
       );
 
-  // No readFirmware() here on purpose. [_ask] matches a reply to its request
-  // by the command byte the glasses echo back, but the firmware reply carries
-  // no header at all: it starts with 0x02 and is raw ASCII from there. Wiring
-  // it to the generic path would silently time out on every call. The command
-  // builder and parser in DeviceInfo are kept and tested, ready for whoever
-  // adds a payload-matching path for it.
+  /// Reads one temple's firmware build string (`23 74`).
+  ///
+  /// [_ask] matches a reply by the command byte the glasses echo back, and
+  /// this reply has none: it is bare ASCII. It goes through the receiver's
+  /// next-frame path instead, which recognises the text itself.
+  Future<String?> readFirmwareBuild(GlassSide side) async {
+    if (!_bluetooth.isConnected) return null;
+    final reply = _receiver.awaitNextFrame(
+      side: side,
+      accept: DeviceInfo.isFirmwareReply,
+    );
+    await _bluetooth.sendTo(side, DeviceInfo.buildFirmwareCommand());
+    final data = await reply;
+    return data == null ? null : DeviceInfo.parseFirmware(data);
+  }
+
+  /// Reads both temples' firmware versions from the `2C` reply, as the
+  /// official app does, one temple after the other: the reply does not say
+  /// which temple answered. A temple that stays silent falls back to the
+  /// version in its build string, then to the last one read.
+  Future<({String? left, String? right})> readFirmwareVersions() async {
+    final left = await _readFirmwareVersion(GlassSide.left);
+    final right = await _readFirmwareVersion(GlassSide.right);
+    return (left: left, right: right);
+  }
+
+  /// The versions from the last successful read.
+  Future<({String? left, String? right})> cachedFirmwareVersions() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (
+      left: prefs.getString(_firmwareKey(GlassSide.left)),
+      right: prefs.getString(_firmwareKey(GlassSide.right)),
+    );
+  }
+
+  static String _firmwareKey(GlassSide side) =>
+      'glasses_firmware_${side == GlassSide.left ? 'left' : 'right'}';
+
+  Future<String?> _readFirmwareVersion(GlassSide side) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _firmwareKey(side);
+    if (!_bluetooth.isConnected) return prefs.getString(key);
+
+    final reply = _receiver.awaitReply(
+      FirmwareVersion.command,
+      side: side,
+      timeout: const Duration(seconds: 2),
+    );
+    await _bluetooth.sendTo(side, FirmwareVersion.buildCommand());
+    final data = await reply;
+
+    final version = (data == null
+            ? null
+            : FirmwareVersion.fromDeviceInfo(data, side)) ??
+        FirmwareVersion.fromBuildString(await readFirmwareBuild(side));
+    if (version == null) return prefs.getString(key);
+    await prefs.setString(key, version);
+    return version;
+  }
 
   Future<Duration?> readUptime() => _ask(
         DeviceInfo.buildUptimeCommand(),

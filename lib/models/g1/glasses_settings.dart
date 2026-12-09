@@ -226,6 +226,15 @@ abstract final class DeviceInfo {
     return text.isEmpty ? null : text;
   }
 
+  /// True when a frame is the `23 74` reply: it has no header, so it is
+  /// recognised by its text ("net build time: ..., ver 1.4.5, ...").
+  static bool isFirmwareReply(List<int> data) {
+    // 0xF4 frames are the glasses' own debug log, which is text too.
+    if (data.isEmpty || data[0] == 0xF4) return false;
+    final text = parseFirmware(data);
+    return text != null && (text.contains('build') || text.contains('ver '));
+  }
+
   /// Response is `37 <status> <uint32 little endian seconds>`: the official
   /// app reads bytes 2 to 5. A five-byte reply, as in the community
   /// document's example, carries the value at 1 to 4.

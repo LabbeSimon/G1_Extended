@@ -145,6 +145,21 @@ void main() {
       expect(DeviceInfo.parseFirmware(payload), contains('ver 1.4.5'));
     });
 
+    test('recognises the headerless build string reply by its text', () {
+      final payload = <int>[
+        0x02, 0x03, 0x20, 0xcf, 0x00, 0xcb,
+        ...'net build time: 2024-12-28, ver 1.4.5'.codeUnits,
+      ];
+      expect(DeviceInfo.isFirmwareReply(payload), isTrue);
+      expect(DeviceInfo.isFirmwareReply([0x2C, 0x66, 0x64, 0x64]), isFalse);
+      expect(DeviceInfo.isFirmwareReply([0x25, 0x06, 0x00, 0x01]), isFalse);
+      // The debug log is text as well, but it is not the answer.
+      expect(
+        DeviceInfo.isFirmwareReply([0xF4, ...'build ver 1.4.5'.codeUnits]),
+        isFalse,
+      );
+    });
+
     test('decodes uptime as little endian seconds', () {
       expect(
         DeviceInfo.parseUptime([0x37, 0x49, 0x1a, 0x00, 0x00]),
