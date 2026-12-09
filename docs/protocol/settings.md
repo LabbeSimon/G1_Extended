@@ -82,6 +82,7 @@ Marks: [certain] = seen directly in the official app; [probable] = inferred.
 ## 0x27 - setConfigWearCheck
 - Frame (2 bytes): `[0x27, enable]`, enable = 0x01 on, 0x00 off. [certain]
 - Side: no side given, so `sendData` writes BOTH arms (R then L in the usual case), fire-and-forget: no reply is awaited. Called from the wear-detection settings page. [certain]
+- Analysed in the firmware 1.6.6: there is no wear sensor. "Worn" is estimated from the strength of the radio link between the two temples, which the head in between weakens. Judged not worn, the glasses close what is shown, sleep and switch the touchpad off ([transport.md](transport.md) section 8b). With `27 00` (saved in flash, read back by `3A`, default on) they always count as worn: the touchpad is never switched off, but they no longer sleep when removed.
 
 ## 0x2A - getEIS
 - Side: R. Frame: `[0x2A]`. request, 500 ms (default). [certain]
@@ -91,6 +92,7 @@ Marks: [certain] = seen directly in the official app; [probable] = inferred.
 - Side: no side given, so `sendData` writes BOTH arms (R then L in the usual case), fire-and-forget. [certain]
 - Frame (6 bytes): `[0x26, 0x06, 0x00, seq, 0x05, function]`. seq = counter C value (0..255). [certain]
 - function (wire value for the app enum DoubleTapFunction): 0x00 = None (close feature), 0x01 = Navigate, 0x02 = Translate, 0x03 = Teleprompt, 0x04 = Dashboard, 0x05 = Transcribe. Note the app enum order is Dashboard 0, Navigate 1, Translate 2, Teleprompt 3, Transcribe 4, None 5, so Dashboard / Transcribe / None are remapped on the wire. [certain]
+- Analysed in the firmware 1.6.6: the value decides what a double tap on the idle lens does. 1, 2, 3 or 5: the glasses send `F5 20` (without the value) and do nothing else, then ignore the touchpad for 2 s. 4: they open the dashboard themselves and send nothing. 0: nothing. On anything shown, a double tap closes it (`F5 00`) whatever the setting.
 
 ## 0x3F - getDoubleTapFunction
 - Side: R. Frame: `[0x3F, 0x05]`. request, 500 ms (default). [certain for bytes; the 0x05 is the same sub-id as in the set command, probable]
@@ -152,6 +154,7 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 
 ## 0x2B - getGlassMode (update)
 - Per the reference doc and the values above: `data[2] == 0x0C` means silent mode enabled, 0x0A disabled; `data[3]` is an extra byte (doc samples 0x06 / 0x08). Default on timeout (0x0A, 0x07). [probable]
+- Analysed in the firmware 1.6.6: the reply is `2B 69 <mode> <state>`. mode is the display mode (0x0C silent, 0x0A normal). state is the last wear or case event the temple sent: 0x06 worn, 0x07 not worn, 0x08 in the case lid open, 0x0B in the case lid closed. The glasses send those events only on a change and not again after a reconnection, so `2B` is how the state is read back; this app does it on both temples after each connection. "Worn" is an estimate from the radio link between the temples ([transport.md](transport.md) section 8b).
 
 ## 0x26 sub 0x02 - setDisplaySetting (display height / depth)
 - Side: one arm, default (R preferred), `request` with 1000 ms timeout. [certain]

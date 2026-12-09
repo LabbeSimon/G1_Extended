@@ -205,6 +205,7 @@ App states: IDLE, COMMAND_DETECTION, COMMAND_LLM_ANALYSING, AI_REPLY_ANSWERING, 
 3. Glasses stream `F1 seq <200 bytes LC3>` while the touchpad is held. (Analysed in firmware 1.6.6: from the right arm, which opens its microphone itself; the release does not close it, see 5.1.)
 4. Glasses -> app `F5 18` (release). Handler responseToTouchBarReleased: stops the `F1` subscription at once (audio after the release is discarded), ignored if less than 500 ms after the previous `F5 18`, cancels the 33 s watchdog, then handleTouchBarAIRecordingOver().
    - If no `F5 18` arrives within 33 s of the long press, the watchdog sends Proto.exit (`18`, see section 6) and clears the session.
+   - Analysed in the firmware 1.6.6: the glasses skip `F5 18` when a `54` from the phone has changed the Even AI screen's state between the press and the release; the watchdog is what ends the session then. They also send `F5 18` by themselves after 32 s of holding.
 5. handleTouchBarAIRecordingOver (only when state = COMMAND_DETECTION):
    a. `54 ... 02` fixed ASR frame (the app passes the text "Waiting..." internally, it is NOT transmitted), up to 3 attempts 100 ms apart while the state is COMMAND_DETECTION or COMMAND_LLM_ANALYSING.
    b. The recording goes to disk first, whole and raw, as `even_ai_<timestamp>/record.lc3` (nothing dropped; duration = bytes / 200 / 10 s). It is then converted file to file: LC3 to PCM through the native decoder (method channel `quickNoteLc3ToPcm`, the same decoder as recordings), PCM to WAV, and the WAV goes to the cloud speech-to-text ("azure Audio2Text"). The files are deleted afterwards and the buffer cleared. No noise reduction on this path.
@@ -214,7 +215,7 @@ App states: IDLE, COMMAND_DETECTION, COMMAND_LLM_ANALYSING, AI_REPLY_ANSWERING, 
 6. Heartbeat for the whole session: `55` every 5 s (1 s periodic timer, every 5th tick, first one 5 s after the start). 4 consecutive failures -> exitAI (`54 01` status 0). exitAI also stops the heartbeat timer.
 7. End of session: 4.3.
 - `F5 19` (touchpad double tap "to continue") is NOT used by Even AI; it only drives the onboarding tutorial (Onboarding.touchBarDoubleTapToContinue).
-- `F5 00` (double tap = exit) -> App.exitAll(isFromGlass): VoiceAssistantCenter.stopAIbyOS() = local cleanup only, no frame is sent for Even AI (the glasses already left). (The legacy EvenAI service class still sends Proto.exit `18` if it was running; it has no other protocol code left.)
+- `F5 00` (double tap = exit) -> App.exitAll(isFromGlass): VoiceAssistantCenter.stopAIbyOS() = local cleanup only, no frame is sent for Even AI (the glasses already left). Analysed in the firmware 1.6.6, `F5 00` is not only the double tap: the glasses send it whenever they close an open screen, including when taken off, put away, in silent mode (every second), on an out-of-range temperature and at the end of their own Even AI screen ([transport.md](transport.md) section 8b). (The legacy EvenAI service class still sends Proto.exit `18` if it was running; it has no other protocol code left.)
 - Old opcode 0x4E ("send AI result"): nothing in app 1.6.5 builds a 0x4E frame. It is replaced by `54 ... 03`. (certain)
 
 ## 4.2 Answer display (0x54 sub 0x03)
