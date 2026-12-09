@@ -25,7 +25,7 @@ void main() {
 
       expect(emulator.state.surface, LensSurface.text);
       expect(emulator.state.text.trim(), 'bonjour');
-      expect(emulator.state.maxPages, 1);
+      expect(emulator.state.scrollBarHidden, isTrue);
     });
 
     test('pagination is reported as the glasses were told it', () {
@@ -37,8 +37,9 @@ void main() {
         emulator.consume(packet);
       }
 
-      expect(emulator.state.maxPages, greaterThan(1));
-      expect(emulator.state.page, emulator.state.maxPages);
+      // The last page: a scroll bar, its cursor at the bottom.
+      expect(emulator.state.scrollBarHidden, isFalse);
+      expect(emulator.state.scrollPercent, 100);
     });
 
     test('lines are cut at the width the lens actually has', () {
@@ -61,11 +62,7 @@ void main() {
     });
 
     test('a page can be sent with any of the candidate status bytes', () {
-      for (final status in [
-        TextMessage.statusToday,
-        TextMessage.statusAiNewContent,
-        TextMessage.statusTextShow,
-      ]) {
+      for (final status in TextMessage.debugStatuses) {
         final emulator = LensEmulator();
         for (final packet in TextMessage('essai')
             .constructPageWithStatus(screenStatus: status)) {
@@ -98,11 +95,7 @@ void main() {
       final packets = TextMessage('salut').constructSendText();
       final emulator = LensEmulator()..consume(packets.first);
 
-      // Whatever the app decided to send, the mirror shows. Today that is
-      // 0x30: AIStatus.DISPLAYING (0x20) | ScreenAction.NEW_CONTENT (0x10).
-      // Worth a look on the glasses — the community spec reads the low
-      // nibble as the action (NEW_CONTENT = 0x01) and the high one as the
-      // mode, which would make this byte 0x31, or 0x71 for plain text.
+      // Whatever the app decided to send, the mirror shows.
       expect(emulator.state.screenStatus, packets.first[4]);
     });
   });

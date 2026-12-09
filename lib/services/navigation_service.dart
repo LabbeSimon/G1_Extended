@@ -555,8 +555,10 @@ class NavigationService {
     }
   }
 
+  /// Held: a direction is re-sent only when it changes, and the glasses
+  /// would close it about eight seconds in. The end of the trip clears it.
   static Future<void> _sendPriorityText(String line) =>
-      BluetoothManager.singleton.sendPriorityText(line);
+      BluetoothManager.singleton.sendPriorityText(line, hold: true);
 
   static Future<void> _sendClearScreen() async {
     await BluetoothManager.singleton

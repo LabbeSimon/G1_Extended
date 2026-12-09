@@ -136,7 +136,9 @@ class _LensPanelState extends State<LensPanel> {
     final chips = <Widget>[_chip(state.surface.name)];
 
     if (state.surface == LensSurface.text) {
-      chips.add(_chip('page ${state.page}/${state.maxPages}'));
+      if (!state.scrollBarHidden) {
+        chips.add(_chip('défilement ${state.scrollPercent} %'));
+      }
       chips.add(_chip(
         'status 0x${state.screenStatus.toRadixString(16).padLeft(2, '0')}',
       ));

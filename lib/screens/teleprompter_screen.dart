@@ -344,7 +344,9 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
   Future<void> _show(int page) async {
     if (page < 0 || page >= _pages.length) return;
     if (mounted) setState(() => _page = page);
-    await _bluetooth.sendPriorityText(_pages[page].text);
+    // Held: a page read slowly or turned by hand would otherwise close
+    // itself about eight seconds in. Stopping clears it.
+    await _bluetooth.sendPriorityText(_pages[page].text, hold: true);
   }
 
   Future<void> _step(int delta) async {

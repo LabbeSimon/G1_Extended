@@ -52,8 +52,8 @@ class LensState {
   const LensState({
     this.surface = LensSurface.blank,
     this.text = '',
-    this.page = 1,
-    this.maxPages = 1,
+    this.scrollPercent = 0,
+    this.scrollBarHidden = true,
     this.screenStatus = 0,
     this.image,
     this.imageComplete = false,
@@ -70,15 +70,16 @@ class LensState {
   final LensSurface surface;
 
   final String text;
-  final int page;
-  final int maxPages;
 
-  /// Kept raw, deliberately.
-  ///
-  /// The community spec reads the high nibble as the mode (0x30 Even AI,
-  /// 0x70 plain text) and the low one as the action (0x01 new content);
-  /// this app composes 0x20 | 0x10. A mirror that quietly normalised the
-  /// byte would hide the one difference worth looking at on real glasses.
+  /// Where the scroll bar's cursor sits, 0 to 100: byte 7 of 0x4E.
+  final int scrollPercent;
+
+  /// Byte 8 of 0x4E at 1: a single page, no scroll bar.
+  final bool scrollBarHidden;
+
+  /// Kept raw. Only its high nibble means anything to the glasses
+  /// (analysed in firmware 1.6.6): 0x30 stays up, 0x40 closes itself about
+  /// eight seconds later, 0x70 is plain text in a wider box.
   final int screenStatus;
 
   /// The BMP payload as it was sent, address bytes stripped.
@@ -116,8 +117,8 @@ class LensState {
   LensState copyWith({
     LensSurface? surface,
     String? text,
-    int? page,
-    int? maxPages,
+    int? scrollPercent,
+    bool? scrollBarHidden,
     int? screenStatus,
     Uint8List? image,
     bool? imageComplete,
@@ -133,8 +134,8 @@ class LensState {
     return LensState(
       surface: surface ?? this.surface,
       text: text ?? this.text,
-      page: page ?? this.page,
-      maxPages: maxPages ?? this.maxPages,
+      scrollPercent: scrollPercent ?? this.scrollPercent,
+      scrollBarHidden: scrollBarHidden ?? this.scrollBarHidden,
       screenStatus: screenStatus ?? this.screenStatus,
       image: image ?? this.image,
       imageComplete: imageComplete ?? this.imageComplete,
@@ -248,7 +249,7 @@ class LensEmulator {
     }
   }
 
-  /// `4E seq total current status pos0 pos1 page maxPage <utf8>`
+  /// `4E seq total current status pos0 pos1 scroll% hideBar <utf8>`
   void _consumeText(List<int> packet) {
     if (packet.length < 9) return;
 
@@ -266,8 +267,8 @@ class LensEmulator {
       surface: LensSurface.text,
       text: text,
       screenStatus: packet[4],
-      page: packet[7],
-      maxPages: packet[8],
+      scrollPercent: packet[7],
+      scrollBarHidden: packet[8] == 1,
     ));
   }
 

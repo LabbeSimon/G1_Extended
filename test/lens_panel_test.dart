@@ -28,7 +28,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(LensPanel), findsOneWidget);
-    expect(find.text('page 1/1'), findsOneWidget);
+    expect(find.textContaining('status 0x'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

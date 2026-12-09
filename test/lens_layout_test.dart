@@ -32,8 +32,8 @@ void main() {
       // part of the last word and the page held one line too many.
       final text = List.filled(6, 'ligne').join('\n');
       final packets = TextMessage(text).constructSendText();
-      // Header packet for a multi-page text, two pages, then the final one.
-      expect(packets.length, 4);
+      // Two pages, one packet each.
+      expect(packets.length, 2);
     });
   });
 

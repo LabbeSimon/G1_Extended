@@ -101,10 +101,8 @@ class _DebugPageSate extends State<DebugPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Sends one page with an explicit status byte.
-  ///
-  /// The three candidates differ only in that byte, so sending the same
-  /// sentence three times and watching the lens is the whole experiment.
+  /// Sends one page with an explicit status byte, to see on a face how
+  /// long each one stays.
   void _sendTextWithStatus(int screenStatus) async {
     final String text = _textController.text;
     if (text.isEmpty) {
@@ -520,33 +518,24 @@ class _DebugPageSate extends State<DebugPage> {
             ],
           ),
           const SizedBox(height: 12),
-          // The status byte is the open question on the text command: this
-          // app sends 0x30, two other implementations compose 0x31, and the
-          // plain-text mode is 0x71. Same sentence, three bytes, one lens.
-          // With 0x71 the taps on the page are no longer reported (analysed
-          // in the firmware 1.6.6).
+          // Only the high nibble of the status counts (analysed in firmware
+          // 1.6.6): 0x30 stays up, 0x40 closes itself about eight seconds
+          // later, 0x70 is plain text in a wider box with no scroll bar,
+          // whose taps are no longer reported.
           const Text(
-            'Octet de statut, à comparer sur les lunettes',
+            'Octet de statut : reste, se ferme seul (8 s), texte large',
             style: TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              OutlinedButton(
-                onPressed: () => _sendTextWithStatus(TextMessage.statusToday),
-                child: const Text('0x30 actuel'),
-              ),
-              OutlinedButton(
-                onPressed: () =>
-                    _sendTextWithStatus(TextMessage.statusAiNewContent),
-                child: const Text('0x31'),
-              ),
-              OutlinedButton(
-                onPressed: () =>
-                    _sendTextWithStatus(TextMessage.statusTextShow),
-                child: const Text('0x71 sans appuis'),
-              ),
+              for (final status in TextMessage.debugStatuses)
+                OutlinedButton(
+                  onPressed: () => _sendTextWithStatus(status),
+                  child: Text(
+                      '0x${status.toRadixString(16).toUpperCase()}'),
+                ),
             ],
           ),
           const SizedBox(height: 8),

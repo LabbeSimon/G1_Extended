@@ -208,8 +208,10 @@ class _GlassesLens implements YesNoLens {
   @override
   Stream<bool> get connection => _bt.connectionStatusStream;
 
+  /// Held: the glasses would close a plain text about eight seconds in,
+  /// while the question waits up to fifteen for its answer. [clear] ends it.
   @override
-  Future<void> show(String text) => _bt.sendPriorityText(text);
+  Future<void> show(String text) => _bt.sendPriorityText(text, hold: true);
 
   /// Exit to the dashboard (0x18). The official app's own fallback when an
   /// AI session will not close, and the one that works whether the question

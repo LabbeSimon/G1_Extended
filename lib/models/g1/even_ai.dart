@@ -1,5 +1,13 @@
 import 'dart:typed_data';
 
+/// One 0x4E packet: `4E seq total index status p5 p6 scroll hide text…`.
+///
+/// As analysed in firmware 1.6.6: a nine-byte header and no length field.
+/// Index 0 starts a message and index total - 1 ends it; the packets in
+/// between are appended with no check of order or count. Only the high
+/// nibble of the status counts. Bytes 5 and 6 are read by nothing that
+/// draws. Byte 7 places the scroll bar's cursor as a percentage, and byte 8
+/// at 1 hides the bar.
 class SendResultPacket {
   final int command;
   final int seq;
@@ -8,8 +16,12 @@ class SendResultPacket {
   final int screenStatus;
   final int newCharPos0;
   final int newCharPos1;
-  final int pageNumber;
-  final int maxPages;
+
+  /// Where the scroll bar's cursor sits, from 0 (top) to 100 (bottom).
+  final int scrollPercent;
+
+  /// Hides the scroll bar: a single page has nothing to scroll.
+  final bool hideScrollBar;
   final List<int> data;
 
   SendResultPacket({
@@ -17,11 +29,11 @@ class SendResultPacket {
     this.seq = 0,
     this.totalPackages = 1,
     this.currentPackage = 0,
-    this.screenStatus = 0x31, // Example value
+    this.screenStatus = 0x30,
     this.newCharPos0 = 0,
     this.newCharPos1 = 0,
-    this.pageNumber = 1,
-    this.maxPages = 1,
+    this.scrollPercent = 0,
+    this.hideScrollBar = true,
     required this.data,
   });
 
@@ -34,8 +46,8 @@ class SendResultPacket {
       screenStatus & 0xFF,
       newCharPos0 & 0xFF,
       newCharPos1 & 0xFF,
-      pageNumber & 0xFF,
-      maxPages & 0xFF,
+      scrollPercent.clamp(0, 100),
+      hideScrollBar ? 1 : 0,
       ...data,
     ];
   }

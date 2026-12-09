@@ -174,7 +174,7 @@ void main() {
         emulator.consume(packet);
       }
 
-      expect(emulator.state.maxPages, 1);
+      expect(emulator.state.scrollBarHidden, isTrue);
       final shown = emulator.state.text
           .split('\n')
           .where((line) => line.isNotEmpty)

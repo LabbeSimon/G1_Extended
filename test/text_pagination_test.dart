@@ -21,7 +21,7 @@ void main() {
     for (final packet in TextMessage(three).constructSendText()) {
       emulator.consume(packet);
     }
-    expect(emulator.state.maxPages, 1);
+    expect(emulator.state.scrollBarHidden, isTrue);
   });
 
   test('streaming a short message no longer reaches past its end', () {

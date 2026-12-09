@@ -74,10 +74,10 @@ void main() {
     });
 
     test('the plain-text status stops them', () {
-      expect(TouchpadTapReport.onTextPage(TextMessage.statusTextShow),
+      expect(TouchpadTapReport.onTextPage(TextStatus.plain),
           isFalse);
       expect(TouchpadTapReport.onTextPage(0x70), isFalse);
-      expect(TouchpadTapReport.onTextPage(TextMessage.statusToday), isTrue);
+      expect(TouchpadTapReport.onTextPage(TextStatus.showing), isTrue);
     });
   });
 

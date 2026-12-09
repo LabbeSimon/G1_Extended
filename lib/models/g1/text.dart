@@ -4,14 +4,24 @@ import 'package:flutter/foundation.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 import 'package:g1_extended/models/g1/hash_commands.dart';
 
-// Define AIStatus and ScreenAction constants
-class AIStatus {
-  static const int DISPLAYING = 0x20;
-  static const int DISPLAY_COMPLETE = 0x40;
-}
+/// The status byte of a 0x4E message, as analysed in firmware 1.6.6.
+///
+/// Only the high nibble is read: 0x30 and 0x31 behave alike, and so do 0x70
+/// and 0x71. What differs between them is how long the text stays.
+abstract final class TextStatus {
+  /// Shown until something else replaces or clears it: the glasses never
+  /// close it by themselves. With 0x30 to 0x60 a single tap is reported to
+  /// the phone (F5 01) and does nothing else on the glasses; everything that
+  /// answers a tap on the app's pages relies on that.
+  static const int showing = 0x30;
 
-class ScreenAction {
-  static const int NEW_CONTENT = 0x10;
+  /// Shown, then closed by the glasses about eight seconds later.
+  static const int complete = 0x40;
+
+  /// Plain text: a 576-pixel box with no scroll bar, never closed by the
+  /// glasses either. Taps are no longer reported: nothing that waits for a
+  /// tap may use it.
+  static const int plain = 0x70;
 }
 
 class TextMessage {
@@ -24,39 +34,38 @@ class TextMessage {
   /// [charsPerLine], and the three buttons in Settings → Debug.
   final int charactersPerLine;
 
+  /// Leaves the text up when the last page is sent, instead of letting the
+  /// glasses close it eight seconds later. Whoever holds it clears it.
+  final bool hold;
+
   TextMessage(
     this.text, {
     this.charactersPerLine = charsPerLine,
+    this.hold = false,
   });
 
-  /// The status byte this app has always sent: 0x30, then 0x40 on the
-  /// last packet.
-  ///
-  /// Analysed in the firmware 1.6.6, statuses 0x30 to 0x60 leave the page in
-  /// a state where a single tap is reported to the phone (F5 01) and does
-  /// nothing else on the glasses. Everything that answers a tap on the
-  /// app's pages — a question, the music card — relies on that.
-  static const int statusToday =
-      AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
+  /// Kept for the Debug screen's comparison: the three behaviours a status
+  /// byte can have.
+  static const List<int> debugStatuses = [
+    TextStatus.showing,
+    TextStatus.complete,
+    TextStatus.plain,
+  ];
 
-  /// The same mode, with the action where the community spec puts it.
-  ///
-  /// openg1-sdk and g1bridge both read the high nibble as the mode and the
-  /// low one as the action, which makes "Even AI, new content" 0x31 rather
-  /// than 0x30. Neither of them has been run against these glasses by
-  /// anyone here, and the current byte does display, so this is a candidate
-  /// to try on hardware rather than a fix to apply blind.
-  static const int statusAiNewContent = 0x31;
+  /// Numbers the messages, so the two temples and their answers can tell
+  /// one page from the next: the right temple uses it to check that the
+  /// left one shows the same page.
+  static int _seq = 0;
 
-  /// Plain text rather than an Even AI answer: 0x70 with the action bit.
-  ///
-  /// The one the SDK's own conformance vector uses for `send_text`.
-  /// Analysed in the firmware 1.6.6, a page sent with it no longer reports
-  /// taps: nothing that waits for a tap may use it.
-  static const int statusTextShow = 0x71;
+  static int _nextSeq() => _seq = (_seq + 1) & 0xFF;
 
   /// The nine bytes before the text in every `4E` frame.
   static const int headerLength = 9;
+
+  /// Whether [packet] ends a message: a page too long for one frame goes
+  /// out in pieces, and only the last one completes it.
+  static bool endsPage(List<int> packet) =>
+      packet.length < headerLength || packet[3] >= packet[2] - 1;
 
   /// The most UTF-8 text one 0x4E message may carry before the glasses
   /// crash.
@@ -119,15 +128,21 @@ class TextMessage {
     return chunks;
   }
 
-  /// One message: the packets that carry [textMessage], in order. A page
-  /// of Latin text takes one; Chinese or Japanese, three bytes a
-  /// character, takes several.
-  List<List<int>> _sendTextPackets({
-    required String textMessage,
-    int pageNumber = 1,
-    int maxPages = 1,
-    int screenStatus = ScreenAction.NEW_CONTENT | AIStatus.DISPLAYING,
-    int seq = 0,
+  /// Where the scroll bar's cursor goes for [page] of [pages], both from 1:
+  /// the top on the first page, the bottom on the last.
+  @visibleForTesting
+  static int scrollPercent(int page, int pages) =>
+      pages <= 1 ? 0 : ((page - 1) * 100 / (pages - 1)).round();
+
+  /// One message: the packets that carry [textMessage], in order.
+  ///
+  /// Every packet of a message shares its sequence number. [page] and
+  /// [pages] only place the scroll bar; a single page hides it.
+  static List<List<int>> message(
+    String textMessage, {
+    required int status,
+    int page = 1,
+    int pages = 1,
   }) {
     final textBytes = utf8Capped(textMessage);
     if (textBytes.length > firmwareMaxBytes) {
@@ -136,6 +151,7 @@ class TextMessage {
       throw StateError('0x4E message of ${textBytes.length} bytes');
     }
 
+    final seq = _nextSeq();
     final chunks = textBytes.length <= maxSingleFrameText
         ? [textBytes]
         : utf8Chunks(textBytes);
@@ -146,11 +162,9 @@ class TextMessage {
           seq: seq,
           totalPackages: chunks.length,
           currentPackage: i,
-          screenStatus: screenStatus,
-          newCharPos0: 0,
-          newCharPos1: 0,
-          pageNumber: pageNumber,
-          maxPages: maxPages,
+          screenStatus: status,
+          scrollPercent: scrollPercent(page, pages),
+          hideScrollBar: pages <= 1,
           data: chunks[i],
         ).build(),
     ];
@@ -178,17 +192,13 @@ class TextMessage {
 
   /// One page, with the screen-status byte named rather than assumed.
   ///
-  /// The Debug screen sends the same sentence three times with the three
-  /// candidate bytes. Whichever behaves best on a face settles a question
-  /// no amount of reading settles.
+  /// The Debug screen sends the same sentence with each of
+  /// [debugStatuses], to see on a face how long each one stays.
   List<List<int>> constructPageWithStatus({required int screenStatus}) {
     final lines = _formatTextLines(text);
-    final page = lines.take(5).join('\n');
-    return _sendTextPackets(
-      textMessage: page,
-      pageNumber: 1,
-      maxPages: 1,
-      screenStatus: screenStatus,
+    return message(
+      _page(lines.take(LensLayout.linesPerScreen).toList()),
+      status: screenStatus,
     );
   }
 
@@ -207,6 +217,25 @@ class TextMessage {
   List<String> _formatTextLines(String textMessage) =>
       LensLayout.wrap(textMessage, charactersPerLine);
 
+  /// [lines] centred on the five lines of the lens.
+  static String _page(List<String> lines) {
+    if (lines.length >= LensLayout.linesPerScreen) return lines.join('\n');
+    final padding = (LensLayout.linesPerScreen - lines.length) ~/ 2;
+    return [
+      ...List.filled(padding, ''),
+      ...lines,
+      ...List.filled(LensLayout.linesPerScreen - lines.length - padding, ''),
+    ].join('\n');
+  }
+
+  /// Lines of page [index], from 0.
+  static List<String> _linesOf(List<String> lines, int index) {
+    final start = index * LensLayout.linesPerScreen;
+    if (start >= lines.length) return const [];
+    final end = start + LensLayout.linesPerScreen;
+    return lines.sublist(start, end > lines.length ? lines.length : end);
+  }
+
   /// Every packet of [constructPages], in sending order.
   List<List<int>> constructSendText() =>
       [for (final message in constructPages()) ...message];
@@ -214,99 +243,38 @@ class TextMessage {
   /// The messages that show the whole text, page after page, each one the
   /// packets of a single 0x4E message. A sender waits between messages, not
   /// between the packets of one.
+  ///
+  /// Every page but the last is sent with [TextStatus.showing], which the
+  /// glasses keep up; the last with [TextStatus.complete], which they close
+  /// by themselves about eight seconds later, unless [hold] asks for it to
+  /// stay. A page used to be sent once more at the end for that, and a lone
+  /// first line ahead of the first page; neither changed what was shown.
   List<List<List<int>>> constructPages() {
-    List<String> lines = _formatTextLines(text);
-    int totalPages = pagesFor(lines.length);
-
-    List<List<List<int>>> packets = [];
-
-    if (totalPages > 1) {
-      debugPrint("Composeing $totalPages pages");
-      int screenStatus = AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
-
-      packets.add(_sendTextPackets(
-        textMessage: lines[0],
-        pageNumber: 1,
-        maxPages: totalPages,
-        screenStatus: screenStatus,
-      ));
-    }
-
-    String lastPageText = '';
-
-    for (int pn = 1, page = 0; page < lines.length; pn++, page += 5) {
-      List<String> pageLines = lines.sublist(
-        page,
-        (page + 5) > lines.length ? lines.length : (page + 5),
-      );
-
-      // Add vertical centering for pages with fewer than 5 lines
-      if (pageLines.length < 5) {
-        int padding = ((5 - pageLines.length) / 2).floor();
-        pageLines = List.filled(padding, '') +
-            pageLines +
-            List.filled(5 - pageLines.length - padding, '');
-      }
-
-      String text = pageLines.join('\n');
-      lastPageText = text;
-      int screenStatus = AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
-
-      packets.add(_sendTextPackets(
-        textMessage: text,
-        pageNumber: pn,
-        maxPages: totalPages,
-        screenStatus: screenStatus,
-      ));
-    }
-
-    // After all pages, send the last page again with DISPLAY_COMPLETE status
-    int screenStatus = AIStatus.DISPLAY_COMPLETE;
-
-    packets.add(_sendTextPackets(
-      textMessage: lastPageText,
-      pageNumber: totalPages,
-      maxPages: totalPages,
-      screenStatus: screenStatus,
-    ));
-
-    return packets;
+    final lines = _formatTextLines(text);
+    final pages = pagesFor(lines.length);
+    return [
+      for (var index = 0; index < pages; index++)
+        message(
+          _page(_linesOf(lines, index)),
+          status: index == pages - 1 && !hold
+              ? TextStatus.complete
+              : TextStatus.showing,
+          page: index + 1,
+          pages: pages,
+        ),
+    ];
   }
 
-  /// Whether [packet] ends a page: a page too long for one frame goes out
-  /// in pieces, and only the last one completes it.
-  static bool endsPage(List<int> packet) =>
-      packet.length < headerLength || packet[3] >= packet[2] - 1;
-
-  /// The last page of text with DISPLAYING status, usually one frame.
-  /// Used during streaming to avoid re-sending all pages on every update.
+  /// The last page alone, left up: used while an answer is still being
+  /// written, to avoid re-sending every page on each update.
   List<List<int>> constructStreamingText() {
-    List<String> lines = _formatTextLines(text);
-    int totalPages = pagesFor(lines.length);
-
-    // Get the last page's lines
-    int lastPageStart = (totalPages - 1) * 5;
-    List<String> pageLines = lines.sublist(
-      lastPageStart,
-      lastPageStart + 5 > lines.length ? lines.length : lastPageStart + 5,
-    );
-
-    // Vertical centering
-    if (pageLines.length < 5) {
-      int padding = ((5 - pageLines.length) / 2).floor();
-      pageLines = List.filled(padding, '') +
-          pageLines +
-          List.filled(5 - pageLines.length - padding, '');
-    }
-
-    String pageText = pageLines.join('\n');
-    int screenStatus = AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
-
-    return _sendTextPackets(
-      textMessage: pageText,
-      pageNumber: totalPages,
-      maxPages: totalPages,
-      screenStatus: screenStatus,
+    final lines = _formatTextLines(text);
+    final pages = pagesFor(lines.length);
+    return message(
+      _page(_linesOf(lines, pages - 1)),
+      status: TextStatus.showing,
+      page: pages,
+      pages: pages,
     );
   }
 }

@@ -1063,6 +1063,7 @@ class BluetoothManager {
     String text, {
     Duration delay = const Duration(seconds: 5),
     int? cancelVersion,
+    bool hold = false,
   }) async {
     // The display has no glyphs for Cyrillic, Arabic and several other
     // scripts. Sending them anyway draws blank boxes, which reads as a broken
@@ -1070,6 +1071,7 @@ class BluetoothManager {
     final textMsg = TextMessage(
       GlassesText.prepare(text),
       charactersPerLine: LensTextWidth.current,
+      hold: hold,
     );
     final pages = textMsg.constructPages();
 
@@ -1081,23 +1083,25 @@ class BluetoothManager {
       for (final packet in pages[i]) {
         await sendCommandToGlasses(packet);
       }
-      if (i < 2) {
-        // init packet
-        await Future.delayed(Duration(milliseconds: 300));
-      } else {
-        await Future.delayed(delay);
-      }
-      pages++;
+      // Reading time for this page before the next one replaces it.
+      await Future.delayed(delay);
     }
   }
 
   /// Send text to the glasses, bypassing the "display enabled" preference.
   /// Used for dictation feedback and system messages the user must see.
   /// and any in-flight sends are cancelled, keeping the display responsive.
+  ///
+  /// The glasses close the last page by themselves about eight seconds
+  /// after it arrives (status 0x40, analysed in firmware 1.6.6). [hold]
+  /// keeps it up instead (status 0x30, never closed by the glasses): for a
+  /// question waiting for its answer, a teleprompter page, a direction.
+  /// Whoever holds a text clears it (0x18) when done.
   Future<void> sendPriorityText(
     String text, {
     Duration delay = const Duration(seconds: 5),
     bool streaming = false,
+    bool hold = false,
   }) async {
     _priorityTextVersion++;
     final version = _priorityTextVersion;
@@ -1118,6 +1122,7 @@ class BluetoothManager {
         text,
         delay: delay,
         cancelVersion: version,
+        hold: hold,
       );
     }
   }
@@ -1737,7 +1742,9 @@ class BluetoothManager {
       return;
     }
     debugPrint('Clearing glasses display');
-    await sendText(' '); // Send empty space to clear display
+    // 0x18 closes the text screen. A blank page did not: it was another
+    // text, shown empty until the glasses closed it.
+    await sendCommandToGlasses(ClearScreen.buildCommand());
   }
 
   /// Updates weather data on the glasses

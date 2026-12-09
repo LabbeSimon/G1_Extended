@@ -40,7 +40,7 @@ void main() {
         ...message.constructSendText(),
         ...message.constructStreamingText(),
         ...message.constructPageWithStatus(
-            screenStatus: TextMessage.statusToday),
+            screenStatus: TextStatus.showing),
       ];
       for (final text in messagesOf(packets)) {
         expect(text.length, lessThanOrEqualTo(TextMessage.maxMessageBytes));
@@ -67,7 +67,7 @@ void main() {
   test('a page too long for one write goes out as one message in pieces',
       () {
     final packets = TextMessage('你好世界' * 30).constructPageWithStatus(
-        screenStatus: TextMessage.statusToday);
+        screenStatus: TextStatus.showing);
     expect(packets.length, greaterThan(1));
     for (var i = 0; i < packets.length; i++) {
       expect(packets[i][1], packets.first[1], reason: 'same sequence');
