@@ -23,8 +23,10 @@ class _Link implements TeleprompterLink {
     required Duration timeout,
   }) async {
     sent.add((side, frame));
-    final status = refuseLeft && side == GlassSide.left ? 0xCA : 0xC9;
-    return [0x0A, 0x06, 0x00, frame[3], frame[4], status];
+    final refused = refuseLeft && side == GlassSide.left;
+    // As the official app reads them: 0 for success, but 1 for exit.
+    final ok = frame[4] == NavigationProtocol.exitSub ? 1 : 0;
+    return [0x0A, 0x06, 0x00, frame[3], frame[4], refused ? 0xCA : ok];
   }
 
   List<(GlassSide, int)> get steps => [for (final s in sent) (s.$1, s.$2[4])];

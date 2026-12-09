@@ -63,14 +63,29 @@ abstract final class NavigationProtocol {
   }) =>
       _framed(seq, arriveSub, [complete ? 2 : 1, ...utf8.encode(text), 0x00]);
 
-  /// The answer the official app waits for: same command, sequence and
-  /// sub-command. Anything but an explicit failure, 0xCA, counts as taken.
-  static bool accepts(List<int> reply, Uint8List sent) =>
+  /// The answer to [sent]: same command, sequence and sub-command. Picks
+  /// the reply out of the stream; whether it says yes is [succeeded].
+  static bool matches(List<int> reply, Uint8List sent) =>
       reply.length >= 6 &&
       reply[0] == command &&
       reply[3] == sent[3] &&
-      reply[4] == sent[4] &&
-      reply[5] != 0xCA;
+      reply[4] == sent[4];
+
+  /// Whether the glasses took [sent], judged as the official app judges
+  /// it: status byte 5 is 0 for open, route and arrival, but 1 for exit.
+  /// Like the teleprompter, these frames do not answer with 0xC9.
+  static bool succeeded(List<int> reply, Uint8List sent) =>
+      matches(reply, sent) && reply[5] == (sent[4] == exitSub ? 1 : 0);
+
+  /// A heartbeat answer. The official app does not check its sequence,
+  /// only the command and the sub-command.
+  static bool isHeartbeatReply(List<int> reply) =>
+      reply.length >= 6 && reply[0] == command && reply[4] == heartbeatSub;
+
+  /// What a heartbeat answer says: byte 5 is non-zero while the glasses
+  /// still show the navigation screen. A zero is how they report that it
+  /// is gone — the official app then ends navigation, "by device".
+  static bool heartbeatSaysAlive(List<int> reply) => reply[5] != 0;
 
   /// UTF-8 cut to [max] bytes with an ellipsis, as the official app does,
   /// never mid-character, then the zero that ends the field.

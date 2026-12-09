@@ -91,7 +91,7 @@ class NativeNavigation {
       await _link.exchange(
         GlassSide.right,
         frame,
-        accept: (reply) => NavigationProtocol.accepts(reply, frame),
+        accept: NavigationProtocol.isHeartbeatReply,
         timeout: timeout,
       );
     }));
@@ -116,10 +116,10 @@ class NativeNavigation {
     final reply = await _link.exchange(
       side,
       frame,
-      accept: (reply) => NavigationProtocol.accepts(reply, frame),
+      accept: (reply) => NavigationProtocol.matches(reply, frame),
       timeout: wait,
     );
-    return reply != null && NavigationProtocol.accepts(reply, frame);
+    return reply != null && NavigationProtocol.succeeded(reply, frame);
   }
 
   Future<T> _serial<T>(Future<T> Function() job) {

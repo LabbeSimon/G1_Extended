@@ -45,12 +45,30 @@ void main() {
           [0x0A, 9, 0x00, 2, 0x06, 1, 0x4F, 0x4B, 0]);
     });
 
-    test('a reply counts unless it says 0xCA', () {
+    test('open, route and arrival succeed on a zero status', () {
       final sent = NavigationProtocol.start(seq: 5);
-      expect(NavigationProtocol.accepts([0x0A, 6, 0, 5, 0, 0xC9], sent), isTrue);
-      expect(NavigationProtocol.accepts([0x0A, 6, 0, 5, 0, 0xCA], sent), isFalse);
-      expect(NavigationProtocol.accepts([0x0A, 6, 0, 6, 0, 0xC9], sent), isFalse,
+      expect(NavigationProtocol.matches([0x0A, 6, 0, 5, 0, 0xC9], sent), isTrue);
+      expect(NavigationProtocol.succeeded([0x0A, 6, 0, 5, 0, 0], sent), isTrue);
+      expect(NavigationProtocol.succeeded([0x0A, 6, 0, 5, 0, 1], sent), isFalse);
+      expect(NavigationProtocol.succeeded([0x0A, 6, 0, 5, 0, 0xC9], sent), isFalse);
+      expect(NavigationProtocol.matches([0x0A, 6, 0, 6, 0, 0], sent), isFalse,
           reason: 'another exchange');
+      expect(NavigationProtocol.matches([0x0A, 6, 0, 5, 1, 0], sent), isFalse,
+          reason: 'another sub-command');
+    });
+
+    test('exit succeeds on a status of one', () {
+      final sent = NavigationProtocol.exit(seq: 9);
+      expect(NavigationProtocol.succeeded([0x0A, 6, 0, 9, 5, 1], sent), isTrue);
+      expect(NavigationProtocol.succeeded([0x0A, 6, 0, 9, 5, 0], sent), isFalse);
+    });
+
+    test('a heartbeat answer says whether the screen is still up', () {
+      expect(NavigationProtocol.isHeartbeatReply([0x0A, 6, 0, 77, 4, 1]), isTrue,
+          reason: 'any sequence');
+      expect(NavigationProtocol.isHeartbeatReply([0x0A, 6, 0, 77, 1, 1]), isFalse);
+      expect(NavigationProtocol.heartbeatSaysAlive([0x0A, 6, 0, 1, 4, 1]), isTrue);
+      expect(NavigationProtocol.heartbeatSaysAlive([0x0A, 6, 0, 1, 4, 0]), isFalse);
     });
   });
 
