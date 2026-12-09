@@ -36,8 +36,11 @@ export 'package:g1_extended/models/yes_no.dart'
 ///    the glasses microphone; Android's recogniser on the phone microphone
 ///    when the glasses one is not chosen, not streaming, or there is no
 ///    offline model.
-///  * temples — a single tap: right is yes, left is no. A double tap closes
-///    the question, as the firmware closes everything on it.
+///  * temples — a single tap: right is yes, left is no. The question goes
+///    up as a text page (status 0x30 then 0x40), the one kind of screen on
+///    which the glasses report a tap (analysed in the firmware 1.6.6). A
+///    double tap closes the question, as the firmware closes everything on
+///    it — and so do silent mode and taking the glasses off.
 ///  * head — a nod is a yes. The head's pitch is polled with `#p` for the
 ///    length of the question ([PitchNodSource]); glasses that do not answer
 ///    it fall back to the head crossing the display angle
@@ -138,8 +141,9 @@ class YesNoService {
   /// True when the event answered (or belonged to) the question, in which
   /// case the receiver must leave it alone.
   ///
-  /// A long press during a question answers it by voice rather than
-  /// starting a dictation; see [YesNoTempleRouter.onHoldReleased].
+  /// A long press during a question would answer it by voice rather than
+  /// start a dictation, should one reach the phone; see
+  /// [YesNoTempleRouter.onHoldReleased].
   bool handleTempleEvent({required bool right, required int subcommand}) =>
       _temples.handle(right: right, subcommand: subcommand);
 }

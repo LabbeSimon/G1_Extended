@@ -30,7 +30,13 @@ class TextMessage {
     this.charactersPerLine = charsPerLine,
   });
 
-  /// The status byte this app has always sent: 0x30.
+  /// The status byte this app has always sent: 0x30, then 0x40 on the
+  /// last packet.
+  ///
+  /// Analysed in the firmware 1.6.6, statuses 0x30 to 0x60 leave the page in
+  /// a state where a single tap is reported to the phone (F5 01) and does
+  /// nothing else on the glasses. Everything that answers a tap on the
+  /// app's pages — a question, the music card — relies on that.
   static const int statusToday =
       AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
 
@@ -46,6 +52,8 @@ class TextMessage {
   /// Plain text rather than an Even AI answer: 0x70 with the action bit.
   ///
   /// The one the SDK's own conformance vector uses for `send_text`.
+  /// Analysed in the firmware 1.6.6, a page sent with it no longer reports
+  /// taps: nothing that waits for a tap may use it.
   static const int statusTextShow = 0x71;
 
   List<int> _sendTextPacket({

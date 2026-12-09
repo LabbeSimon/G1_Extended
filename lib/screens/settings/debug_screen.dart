@@ -506,6 +506,8 @@ class _DebugPageSate extends State<DebugPage> {
           // The status byte is the open question on the text command: this
           // app sends 0x30, two other implementations compose 0x31, and the
           // plain-text mode is 0x71. Same sentence, three bytes, one lens.
+          // With 0x71 the taps on the page are no longer reported (analysed
+          // in the firmware 1.6.6).
           const Text(
             'Octet de statut, à comparer sur les lunettes',
             style: TextStyle(fontSize: 12),
@@ -526,7 +528,7 @@ class _DebugPageSate extends State<DebugPage> {
               OutlinedButton(
                 onPressed: () =>
                     _sendTextWithStatus(TextMessage.statusTextShow),
-                child: const Text('0x71'),
+                child: const Text('0x71 sans appuis'),
               ),
             ],
           ),

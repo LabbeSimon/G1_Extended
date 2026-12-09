@@ -226,13 +226,15 @@ class YesNoTempleRouter {
   /// Told when a hold swallowed during a question is released while the
   /// question is still up.
   ///
-  /// A hold during a question is the wearer talking to it: the firmware
-  /// opens its own microphone on a held left temple, as it does for Even
-  /// AI, and the answer is in that audio. Starting a dictation instead —
-  /// what a hold means the rest of the time — would send the spoken "oui"
-  /// to the assistant as a new question while the old one waited. So the
-  /// hold is kept from the receiver, the voice channel keeps listening, and
-  /// the release is its cue that the utterance is complete.
+  /// Kept for a hold that does reach the phone, but analysed in the
+  /// firmware 1.6.6 none should while the question is on the lens: it is a
+  /// text page, and there the firmware refuses the hold that sends F5 17.
+  /// The voice channel listens without it. Were a hold to arrive anyway,
+  /// starting a dictation — what a hold means the rest of the time — would
+  /// send the spoken "oui" to the assistant as a new question while the old
+  /// one waited. So the hold is kept from the receiver, the voice channel
+  /// keeps listening, and the release is its cue that the utterance is
+  /// complete.
   void Function()? onHoldReleased;
 
   /// Whether the event was taken. Called by the receiver for every touchpad

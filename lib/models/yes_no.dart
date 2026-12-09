@@ -230,19 +230,19 @@ enum TempleOutcome {
 
 /// Maps touchpad events to answers, during a question and only then.
 ///
-/// Single taps are the one gesture free to take. The firmware gives them a
-/// meaning on the dashboard — the left opens its notification list, the
-/// right turns the page — but a question is a text page the app sent, and
-/// on a text page a tap only reports a page turn for the app to act on; the
-/// teleprompter takes them the same way. The question is laid out on a
-/// single page, so there is no page for the firmware to turn either.
+/// Single taps are the one gesture free to take. The question is a text
+/// page the app sent (`4E`, status 0x30 then 0x40), and analysed in the
+/// firmware 1.6.6, on such a page the touched temple reports a single tap
+/// (F5 01) and the glasses do nothing else with it — the teleprompter takes
+/// them the same way. With status 0x70 or 0x71 the taps would stop coming,
+/// so the question must not be sent that way. The question is laid out on
+/// a single page, so there is no page to turn either.
 ///
-/// Holds are left alone, on purpose. The firmware opens Even AI on a left
-/// hold and its own quick-note recorder on a right hold, whatever the app
-/// does: making a hold mean "no" would be the two-handlers-on-one-gesture
-/// fight that cost a released bug (see TempleGestureRules). They are only
-/// swallowed, so the app's own dictation does not start on top of the
-/// question and take over its microphone.
+/// Holds are left alone, on purpose. While a text page is up the firmware
+/// refuses the hold that opens Even AI and sends no F5 17; on the other
+/// temple a hold records its own quick note. Making a hold mean "no" would
+/// promise a gesture that never comes. They are only swallowed, in case a
+/// hold that began just before the question reports its release during it.
 abstract final class YesNoTemple {
   static const int doubleTap = 0x00;
   static const int singleTap = 0x01;
