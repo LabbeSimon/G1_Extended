@@ -37,6 +37,9 @@ abstract final class SettingsCommands {
   static const int deviceInfo = 0x23;
   static const int timeSinceBoot = 0x37;
 
+  /// Reads the serial number of the temple it is sent to.
+  static const int getSerial = 0x34;
+
   static const int responseSuccess = 0xC9;
   static const int responseFailure = 0xCA;
 }
@@ -183,6 +186,10 @@ abstract final class SilentMode {
 
   /// `03 0C 00` to enable, `03 0A 00` to disable — both arms. The official
   /// app always sends the third byte.
+  ///
+  /// The answer says nothing: per the firmware 1.6.6 (analysed) it is
+  /// `03 C9` every time, a mode the glasses refuse included. Whether the
+  /// mode took is read back with [buildGetCommand].
   static Uint8List buildSetCommand(bool enabled) => Uint8List.fromList([
         SettingsCommands.setSilentMode,
         enabled ? _on : _off,
@@ -210,10 +217,6 @@ abstract final class DeviceInfo {
   static Uint8List buildUptimeCommand() =>
       Uint8List.fromList([SettingsCommands.timeSinceBoot]);
 
-  /// `23 72` restarts the glasses. There is no response.
-  static Uint8List buildHardResetCommand() =>
-      Uint8List.fromList([SettingsCommands.deviceInfo, 0x72]);
-
   /// Pulls the printable part out of the firmware reply, which starts with a
   /// few binary bytes before the "net build time: ..." text.
   static String? parseFirmware(List<int> data) {
@@ -221,6 +224,15 @@ abstract final class DeviceInfo {
       data.where((b) => b >= 0x20 && b < 0x7F),
     ).trim();
     return text.isEmpty ? null : text;
+  }
+
+  /// True when a frame is the `23 74` reply: it has no header, so it is
+  /// recognised by its text ("net build time: ..., ver 1.4.5, ...").
+  static bool isFirmwareReply(List<int> data) {
+    // 0xF4 frames are the glasses' own debug log, which is text too.
+    if (data.isEmpty || data[0] == 0xF4) return false;
+    final text = parseFirmware(data);
+    return text != null && (text.contains('build') || text.contains('ver '));
   }
 
   /// Response is `37 <status> <uint32 little endian seconds>`: the official
@@ -236,6 +248,80 @@ abstract final class DeviceInfo {
         (data[at + 2] << 16) |
         (data[at + 3] << 24);
     return Duration(seconds: seconds);
+  }
+}
+
+/// The head's pitch, read on demand with `#p` (`23 70`).
+///
+/// Per the analysed firmware (1.6.6): the temple answers with a 20-byte
+/// frame holding the NUL-terminated text `pitch: <n>`, n being the pitch
+/// its IMU fusion currently holds, in hundredths of a degree. Nothing else
+/// is in the frame — no command byte, no status — so the reply is
+/// recognised by its text, like the `23 74` one. The answer does not
+/// depend on any display mode, and asking changes nothing on the glasses.
+///
+/// Not established: which temple carries the IMU (only one computes the
+/// pitch; ask both) and which way is positive (the detection must not care).
+abstract final class HeadPitch {
+  static const int _p = 0x70;
+
+  static Uint8List buildCommand() =>
+      Uint8List.fromList([SettingsCommands.deviceInfo, _p]);
+
+  static final List<int> _prefix = 'pitch: '.codeUnits;
+
+  /// The pitch is an arcsine: it cannot leave ±90°. Anything beyond is not
+  /// a pitch reply, whatever it looks like.
+  static const int limit = 9000;
+
+  /// Hundredths of a degree, or null when [data] is not a whole `#p` reply.
+  ///
+  /// Whole means the number ends on the NUL the firmware writes after it:
+  /// the longest possible text, `pitch: -2147483648`, still leaves room for
+  /// it in the 20 bytes, so a frame without one was cut short and its
+  /// number may have lost digits. Bytes after the NUL are not read.
+  static int? parse(List<int> data) {
+    if (data.length <= _prefix.length) return null;
+    for (var i = 0; i < _prefix.length; i++) {
+      if (data[i] != _prefix[i]) return null;
+    }
+    var at = _prefix.length;
+    final negative = data[at] == 0x2D; // '-'
+    if (negative) at++;
+    final digitsFrom = at;
+    var value = 0;
+    while (at < data.length && data[at] >= 0x30 && data[at] <= 0x39) {
+      value = value * 10 + (data[at] - 0x30);
+      // Past the limit already: no need to keep reading a runaway number.
+      if (value > limit) return null;
+      at++;
+    }
+    if (at == digitsFrom) return null;
+    if (at >= data.length || data[at] != 0x00) return null;
+    return negative ? -value : value;
+  }
+
+  /// True when a frame is a `#p` reply, for the receiver's next-frame path.
+  static bool isReply(List<int> data) => parse(data) != null;
+}
+
+/// The serial number each temple carries, as the official app reads it.
+abstract final class TempleSerial {
+  /// `34`, sent to one temple at a time: the reply does not say which one
+  /// answered.
+  static Uint8List buildCommand() =>
+      Uint8List.fromList([SettingsCommands.getSerial]);
+
+  /// Response is `34 <status> <16 bytes of serial>`. The official app turns
+  /// bytes 2 to 17 into text without looking at the status; padding and
+  /// control bytes are dropped here so an unset serial reads as null.
+  static String? parseResponse(List<int> data) {
+    if (data.length < 3 || data[0] != SettingsCommands.getSerial) return null;
+    final end = data.length < 18 ? data.length : 18;
+    final text = String.fromCharCodes(
+      data.sublist(2, end).where((b) => b >= 0x20 && b < 0x7F),
+    ).trim();
+    return text.isEmpty ? null : text;
   }
 }
 
@@ -317,59 +403,63 @@ abstract final class DashboardLayoutCommand {
 /// whatever the glasses last decided was level, which drifts with how they
 /// sit on a face. Calibrating is what makes the angle setting mean anything.
 ///
-/// The official app performs a fixed exchange, captured in the protocol
-/// notes. Nothing here is inferred: it is that sequence, replayed.
+/// Frames as analysed in the firmware 1.6.6: `10 07 00 <seq> 02 <a> <b>`.
+/// Byte 3 is a sequence number the glasses copy back into their answer,
+/// not a sub-command; the sub-command is byte 4. With a = 1 the calibration
+/// screen opens, and only when b = 1 as well is the head's current pitch
+/// recorded as the base, and saved. a = 0 closes it. Each frame is answered
+/// `10 06 00 <seq> 02 C9`.
+///
+/// The app used to replay `10 07 00 0C 02 01 00` then `10 07 00 05 02 00
+/// 00`, the 0x0C and 0x05 taken for sub-commands: the screen opened and
+/// closed, and the base never changed. The `10 06 00 0D 02 C9` it waited
+/// for as the wearer's confirmation is the answer to a frame numbered
+/// 0x0D, which it never sent.
 abstract final class ZeroCalibration {
-  /// Subcommand that opens calibration and puts the prompt on the lens.
-  static const int _begin = 0x0C;
+  static const int _sub = 0x02;
 
-  /// Subcommand the glasses send once the wearer confirms on the touchpad.
-  static const int acknowledged = 0x0D;
-
-  /// Subcommand that closes it.
-  static const int _finish = 0x05;
-
-  /// `39 05 00 5f 01` — sent to both arms first.
+  /// `39 05 00 5f 01` — sent to both arms first, as the official app does.
   static Uint8List buildPrelude() => Uint8List.fromList(
         [SettingsCommands.calibrationPrelude, 0x05, 0x00, 0x5F, 0x01],
       );
 
-  /// `50 06 00 00 01 01` — right arm only. Holds the dashboard still so it
-  /// does not paint over the calibration prompt.
+  /// `50 06 00 00 01 01` — holds the dashboard still so it does not paint
+  /// over the calibration prompt.
   static Uint8List buildDashboardLock() => Uint8List.fromList(
         [SettingsCommands.dashboardLock, 0x06, 0x00, 0x00, 0x01, 0x01],
       );
 
-  /// `10 07 00 0c 02 01 00` — both arms. The lens then asks the wearer to
-  /// look straight ahead and confirm.
-  static Uint8List buildBegin() => Uint8List.fromList(
-        [SettingsCommands.flow, 0x07, 0x00, _begin, 0x02, 0x01, 0x00],
-      );
+  static Uint8List _frame(int sequence, int open, int record) =>
+      Uint8List.fromList([
+        SettingsCommands.flow,
+        0x07,
+        0x00,
+        sequence & 0xFF,
+        _sub,
+        open,
+        record,
+      ]);
 
-  /// `10 07 00 05 02 00 00` — both arms, once the wearer has confirmed.
-  static Uint8List buildFinish() => Uint8List.fromList(
-        [SettingsCommands.flow, 0x07, 0x00, _finish, 0x02, 0x00, 0x00],
-      );
+  /// `10 07 00 <seq> 02 01 00`: the prompt goes up, nothing is recorded.
+  static Uint8List buildOpen(int sequence) => _frame(sequence, 0x01, 0x00);
 
-  /// True when a frame is the glasses reporting that the wearer confirmed.
-  ///
-  /// Shape is `10 06 00 0d 02 c9`: the flow command, the acknowledgement
-  /// subcommand, and the generic success byte.
-  static bool isAcknowledgement(List<int> data) {
-    if (data.length < 6) return false;
-    return data[0] == SettingsCommands.flow &&
-        data[3] == acknowledged &&
-        data[5] == SettingsCommands.responseSuccess;
-  }
+  /// `10 07 00 <seq> 02 01 01`: the current pitch becomes the base.
+  static Uint8List buildRecord(int sequence) => _frame(sequence, 0x01, 0x01);
 
-  /// True when a frame acknowledges one of the steps we sent.
-  static bool isStepAccepted(List<int> data, int subcommand) {
-    if (data.length < 6) return false;
-    return data[0] == SettingsCommands.flow &&
-        data[3] == subcommand &&
-        data[5] == SettingsCommands.responseSuccess;
-  }
+  /// `10 07 00 <seq> 02 00 00`: closes the calibration.
+  static Uint8List buildClose(int sequence) => _frame(sequence, 0x00, 0x00);
 
-  static const int beginSubcommand = _begin;
-  static const int finishSubcommand = _finish;
+  /// True when [data] is the glasses taking the frame numbered [sequence]:
+  /// `10 06 00 <seq> 02 C9`.
+  static bool isAccepted(List<int> data, int sequence) =>
+      data.length >= 6 &&
+      data[0] == SettingsCommands.flow &&
+      data[3] == (sequence & 0xFF) &&
+      data[4] == _sub &&
+      data[5] == SettingsCommands.responseSuccess;
+
+  /// The wearer's tap on the touchpad: while the calibration screen is up,
+  /// a single tap does nothing on the glasses but send `F5 01`.
+  static bool isWearerTap(List<int> data) =>
+      data.length >= 2 && data[0] == 0xF5 && data[1] == 0x01;
 }

@@ -1,11 +1,11 @@
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/battery.dart';
+import 'package:g1_extended/models/g1/command_guard.dart';
+import 'package:g1_extended/models/g1/link_setup.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'dart:async';
-import 'case_battery.dart';
 import '../../services/battery_frame_log.dart';
-import '../../services/bluetooth_manager.dart';
 import '../../services/bluetooth_reciever.dart';
 import '../../utils/constants.dart';
 
@@ -112,12 +112,18 @@ class Glass {
           '[$side Glass] Trying to connect (attempt $attempt/$maxConnectRetries)',
         );
         if (!device.isConnected) {
-          await device.connect(timeout: const Duration(seconds: 15));
+          // mtu: null, or flutter_blue_plus asks for 512 on its own: the
+          // request is the app's, and only LinkSetup's (see there).
+          await device.connect(
+            timeout: const Duration(seconds: 15),
+            mtu: null,
+          );
         }
         debugPrint('[$side Glass] Connected, discovering services...');
         await discoverServices();
         debugPrint('[$side Glass] Services discovered, setting up MTU...');
-        await device.requestMtu(251);
+        final mtu = await device.requestMtu(LinkSetup.requestedMtu);
+        await _sendInit(mtu);
         debugPrint('[$side Glass] Setting connection priority...');
         await device.requestConnectionPriority(
           connectionPriorityRequest: ConnectionPriority.high,
@@ -146,6 +152,22 @@ class Glass {
     throw Exception(
       'Failed to connect after $maxConnectRetries attempts: $lastError',
     );
+  }
+
+  /// Writes `4D` so the temple starts sending (see [LinkSetup]). Its
+  /// `4D C9` answer is only logged: whether it comes is the sign that
+  /// replies and events will.
+  Future<void> _sendInit(int mtu) async {
+    final reply = reciever.awaitNextFrame(
+      side: side,
+      accept: LinkSetup.isInitReply,
+      timeout: const Duration(seconds: 2),
+    );
+    final sent = await sendData(LinkSetup.buildInit());
+    unawaited(reply.then((data) => debugPrint(
+          '[$side Glass] MTU $mtu, 4D ${sent ? 'sent' : 'not sent'}: '
+          '${data != null ? 'the temple answers' : 'no answer yet'}',
+        )));
   }
 
   Future<void> discoverServices() async {
@@ -220,13 +242,9 @@ class Glass {
       // Parse battery info using the protocol parser
       BatteryFrameLog.singleton.record(side, data);
 
-      // The polled reply may also carry the case level. The manager decides
-      // whether to believe it: a suspected value never displaces a confirmed
-      // one.
-      final caseReading = CaseBatteryParser.fromPolledReply(data);
-      if (caseReading != null) {
-        BluetoothManager.singleton.updateCaseBattery(caseReading);
-      }
+      // Byte 3 is not the case's level, though it was read as one: analysed
+      // in the firmware 1.6.6, it is a value copied from the other temple.
+      // The case's level comes only from F5 0F, while in the case.
 
       final batteryInfo = G1BatteryInfo.fromResponse(data, side);
       if (batteryInfo != null) {
@@ -252,7 +270,17 @@ class Glass {
   /// above exactly like a write that had succeeded on both, so nothing
   /// retried and nothing noticed. The pair then stayed out of step until
   /// something else happened to write to them.
-  Future<bool> sendData(List<int> data) async {
+  ///
+  /// Every frame is checked by [CommandGuard] first: one it refuses is never
+  /// written, and counts as a failed write. [allow] is for the one caller
+  /// entitled to a given dangerous command.
+  Future<bool> sendData(List<int> data, {ExplicitCommand? allow}) async {
+    final refused = CommandGuard.refusal(data, allow: allow);
+    if (refused != null) {
+      debugPrint('[$side Glass] Frame not sent: $refused');
+      return false;
+    }
+
     if (uartTx == null) {
       debugPrint('UART TX not available for $side glass.');
       return false;

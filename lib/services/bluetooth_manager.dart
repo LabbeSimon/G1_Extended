@@ -5,15 +5,20 @@ import 'package:g1_extended/services/lens_emulator.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/bluetooth_background_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
+import 'package:g1_extended/services/glasses_microphone.dart';
+import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:android_package_manager/android_package_manager.dart';
 import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/bmp.dart';
-import 'package:g1_extended/models/g1/commands.dart';
+import 'package:g1_extended/models/g1/command_guard.dart';
+import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/crc.dart';
 import 'package:g1_extended/models/g1/dashboard.dart';
 import 'package:g1_extended/models/g1/setup.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
+import 'package:g1_extended/models/g1/device_information.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/services/dashboard_controller.dart';
 import 'package:g1_extended/models/g1/note.dart';
 import 'package:g1_extended/models/g1/note_slots.dart';
@@ -23,6 +28,8 @@ import 'package:g1_extended/services/widget_panel.dart';
 import 'package:g1_extended/services/world_clocks.dart';
 import 'package:g1_extended/models/g1/notification.dart';
 import 'package:g1_extended/models/g1/text.dart';
+import 'package:g1_extended/services/head_up_angle_lease.dart';
+import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/services/notification_history.dart';
@@ -53,6 +60,9 @@ typedef OnUpdate = void Function(String message);
 
 class BluetoothManager {
   NCSNotification? _lastNotification;
+
+  /// The last notification sent to the glasses, if any.
+  NCSNotification? get lastNotification => _lastNotification;
   static final BluetoothManager singleton = BluetoothManager._internal();
 
   factory BluetoothManager() {
@@ -119,6 +129,10 @@ class BluetoothManager {
   /// Incremented each time sendPriorityText is called so in-flight sends abort.
   int _priorityTextVersion = 0;
 
+  /// Changes whenever priority text takes the lens. A screen that recorded it
+  /// when it drew itself can tell later whether it is still the one shown.
+  int get priorityTextVersion => _priorityTextVersion;
+
   Timer? _syncTimer;
 
   /// Battery has its own timer on purpose.
@@ -164,22 +178,12 @@ class BluetoothManager {
   Stream<CaseBattery> get caseBatteryStream =>
       _caseBatteryController.stream;
 
-  /// Records a case reading, preferring the source we trust.
-  ///
-  /// A documented state change always wins. The byte guessed out of a polled
-  /// reply is only accepted while nothing better has arrived, and never
-  /// overwrites a confirmed value — otherwise a poll every ninety seconds
-  /// would quietly replace a known-good number with a suspected one, and the
-  /// display would flicker between two truths.
+  /// Records a case reading (`F5 0F`, sent only while the glasses are in
+  /// the case).
   void updateCaseBattery(CaseBattery reading) {
     final current = _caseBattery;
 
-    if (current != null && current.isConfirmed && !reading.isConfirmed) {
-      return;
-    }
-    if (current != null &&
-        current.percentage == reading.percentage &&
-        current.source == reading.source) {
+    if (current != null && current.percentage == reading.percentage) {
       return;
     }
 
@@ -212,6 +216,9 @@ class BluetoothManager {
 
     if (!connected) {
       _stopBatteryMonitoring();
+      microphone.connectionLost();
+      // Read again at the next connection rather than trusted from before.
+      GlassesState.instance.reset();
       // Update the notification to show disconnected state, but keep the
       // background service running so it can attempt reconnection.
       _updateBackgroundServiceNotification();
@@ -222,6 +229,15 @@ class BluetoothManager {
       // The allowlist first: until the glasses have it, they discard every
       // notification that arrives.
       unawaited(sendSetup());
+      _readGlassModeSoon();
+
+      // A microphone closed while the link was down is still open on the
+      // glasses; one still in use is opened again.
+      unawaited(microphone.connectionRestored());
+
+      // A yes/no question lowers the head-up angle while it waits; one cut
+      // short by a crash or a dropped link left it lowered.
+      unawaited(HeadUpAngleLease.recover());
 
       // Always start the background service notification when glasses connect
       _startBackgroundService();
@@ -308,6 +324,100 @@ class BluetoothManager {
       name,
     );
   }
+
+  /// The address and Bluetooth name saved for one temple, as the next
+  /// reconnect will use them.
+  Future<({String? id, String? name})> savedTemple(GlassSide side) async =>
+      (id: await _getLastG1UsedUid(side), name: await _getLastG1UsedName(side));
+
+  static String _advertisedSerialKey(GlassSide side) =>
+      'glasses_advertised_serial_${side == GlassSide.left ? 'left' : 'right'}';
+
+  /// The serial each temple broadcast the last time it was seen scanning.
+  Future<({String? left, String? right})> advertisedSerials() async {
+    final pref = await SharedPreferences.getInstance();
+    return (
+      left: pref.getString(_advertisedSerialKey(GlassSide.left)),
+      right: pref.getString(_advertisedSerialKey(GlassSide.right)),
+    );
+  }
+
+  /// Keeps the serial out of a temple's advertisement: it is only visible
+  /// while scanning, and a reconnect from storage never scans.
+  Future<bool> _rememberAdvertisement(AdvertisementData advertisement) async {
+    final decoded =
+        GlassesAdvertisement.fromManufacturerData(advertisement.manufacturerData);
+    if (decoded == null) return false;
+    final pref = await SharedPreferences.getInstance();
+    await pref.setString(_advertisedSerialKey(decoded.side), decoded.serial);
+    return true;
+  }
+
+  /// Listens a few seconds for the saved temples' advertisements, for the
+  /// serial they broadcast, when none is cached yet — glasses paired before
+  /// the serial was kept, or reconnected from storage ever since.
+  ///
+  /// Best effort: a temple may not advertise while it is connected. Never
+  /// runs alongside a pairing scan.
+  Future<({String? left, String? right})> scanForAdvertisedSerials({
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final cached = await advertisedSerials();
+    if (cached.left != null || cached.right != null) return cached;
+    if (_isScanning || FlutterBluePlus.isScanningNow) return cached;
+
+    final ids = [
+      await _getLastG1UsedUid(GlassSide.left),
+      await _getLastG1UsedUid(GlassSide.right),
+    ].nonNulls.toList();
+    if (ids.isEmpty) return cached;
+
+    final found = Completer<void>();
+    final subscription = FlutterBluePlus.onScanResults.listen((results) async {
+      for (final result in results) {
+        if (!ids.contains(result.device.remoteId.str)) continue;
+        if (await _rememberAdvertisement(result.advertisementData) &&
+            !found.isCompleted) {
+          found.complete();
+        }
+      }
+    });
+
+    try {
+      await FlutterBluePlus.startScan(
+        withRemoteIds: ids,
+        timeout: timeout,
+        androidUsesFineLocation: true,
+      );
+      await Future.any([
+        found.future,
+        FlutterBluePlus.isScanning.where((scanning) => !scanning).first,
+      ]);
+    } catch (e) {
+      debugPrint('BluetoothManager: advertisement scan failed: $e');
+    } finally {
+      await subscription.cancel();
+      if (found.isCompleted && !_isScanning) await FlutterBluePlus.stopScan();
+    }
+    return advertisedSerials();
+  }
+
+  /// Forgets the glasses: drops both links and everything saved about them,
+  /// so nothing reconnects until the next scan pairs a pair again.
+  Future<void> forgetGlasses() => _connectionFlows.exclusive(() async {
+        await _disconnectFromGlassesNow();
+        final pref = await SharedPreferences.getInstance();
+        for (final key in [
+          'left',
+          'right',
+          'leftName',
+          'rightName',
+          _advertisedSerialKey(GlassSide.left),
+          _advertisedSerialKey(GlassSide.right),
+        ]) {
+          await pref.remove(key);
+        }
+      });
 
   Future<void> initialize() async {
     FlutterBluePlus.setLogLevel(LogLevel.none);
@@ -631,6 +741,9 @@ class BluetoothManager {
       );
     }
     if (glass != null) {
+      // Not awaited: the side checks above must stay free of any await
+      // before the field is claimed, or two results race for one temple.
+      unawaited(_rememberAdvertisement(result.advertisementData));
       try {
         // Attempt connection up to 3 times
         int retries = 0;
@@ -806,6 +919,22 @@ class BluetoothManager {
     return _writeTo(leftGlass, command);
   }
 
+  /// Sends to one temple only, for requests whose reply does not name the
+  /// side that answered.
+  ///
+  /// [allow] lets the one caller entitled to a dangerous command send it
+  /// (see [CommandGuard]).
+  Future<bool> sendTo(
+    GlassSide side,
+    List<int> command, {
+    ExplicitCommand? allow,
+  }) =>
+      _writeTo(
+        side == GlassSide.left ? leftGlass : rightGlass,
+        command,
+        allow: allow,
+      );
+
   /// True when a write reached one temple and not the other.
   ///
   /// The lenses are then showing different things, and no amount of waiting
@@ -851,11 +980,19 @@ class BluetoothManager {
   ///
   /// Most write failures are momentary. Retrying costs a few hundred
   /// milliseconds and is what keeps the two sides showing the same thing.
-  Future<bool> _writeTo(Glass? glass, List<int> command) async {
+  Future<bool> _writeTo(
+    Glass? glass,
+    List<int> command, {
+    ExplicitCommand? allow,
+  }) async {
     if (glass == null) return false;
+    // A frame the guard refuses will be refused again: no retries.
+    if (CommandGuard.refusal(command, allow: allow) != null) {
+      return glass.sendData(command, allow: allow);
+    }
 
     for (var attempt = 1; attempt <= _writeAttempts; attempt++) {
-      if (await glass.sendData(command)) {
+      if (await glass.sendData(command, allow: allow)) {
         // The firmware drops writes that arrive back to back.
         await Future.delayed(const Duration(milliseconds: 100));
         return true;
@@ -936,7 +1073,11 @@ class BluetoothManager {
     } else {
       // Final send: display all pages with normal pacing
       debugPrint('Sending AI response to glasses (full): $text');
-      await _sendTextDirect(text, delay: delay, cancelVersion: version);
+      await _sendTextDirect(
+        text,
+        delay: delay,
+        cancelVersion: version,
+      );
     }
   }
 
@@ -1056,7 +1197,9 @@ class BluetoothManager {
 
     // Turn-by-turn directions take a different path: they are rewritten
     // several times a second and must not be treated as ordinary alerts.
-    if (isConnected && await NavigationService.singleton.handle(notification)) {
+    // Read even with the glasses away: a trip that ends meanwhile must end,
+    // and one still under way is shown again when they are back.
+    if (await NavigationService.singleton.handle(notification)) {
       return;
     }
 
@@ -1212,6 +1355,22 @@ class BluetoothManager {
     await _sync();
   }
 
+  /// Reads back whether the glasses are worn, in the case, or in silent
+  /// mode (`2B`). The glasses report those as changes only and do not send
+  /// them again after a reconnection; without this, the app would know
+  /// nothing until the next change. Each temple answers for itself; the
+  /// right one, read last, has the final word.
+  void _readGlassModeSoon() {
+    Future.delayed(const Duration(seconds: 3), () async {
+      for (final side in [GlassSide.left, GlassSide.right]) {
+        if (!isConnected) return;
+        final mode = await GlassesSettingsService.singleton.readGlassMode(side);
+        debugPrint('Glass mode ($side): $mode');
+        if (mode != null) GlassesState.instance.onModeRead(mode);
+      }
+    });
+  }
+
   /// Fetches the recordings the glasses made while the phone was away. Asked
   /// a few seconds after the pair is up, as the official app does, once the
   /// first burst of setup traffic has gone through.
@@ -1330,11 +1489,15 @@ class BluetoothManager {
         if (clocks != null) clocks,
       ],
       // Replaces the firmware's own "Hold right touchbar to add quicknote"
-      // text, and only if a slot is going spare.
+      // text, and only if a slot is going spare. It used to promise a hold
+      // that starts a note and a second hold that saves it: the temple that
+      // records quick notes sends the app nothing on a hold (analysed in
+      // the firmware 1.6.6), so that toggle could never run. The glasses
+      // record while the temple is held; the app fetches and keeps it.
       hint: const SlotContent(
         name: 'G1 Extended',
-        text: 'Hold right temple to start\na spoken note, hold again\n'
-            'to save it',
+        text: 'Hold a temple and speak:\none side asks Even AI,\n'
+            'the other saves a note',
       ),
     );
   }
@@ -1369,26 +1532,31 @@ class BluetoothManager {
       return;
     }
 
-    // Synchronize time and weather with glasses
-    try {
-      await TimeSync.updateTimeAndWeather();
-    } catch (e) {
-      debugPrint('Error synchronizing time with glasses: $e');
-    }
+    // The official app leaves the dashboard and the notes alone while its
+    // navigation screen is up: they would be drawn over the directions, or
+    // take the screen from them. They catch up at the next minute after.
+    if (!NativeNavigation.singleton.isOpen) {
+      // Synchronize time and weather with glasses
+      try {
+        await TimeSync.updateTimeAndWeather();
+      } catch (e) {
+        debugPrint('Error synchronizing time with glasses: $e');
+      }
 
-    await _writeNoteSlots();
-
-    if (_displayOutOfStep) {
-      // Rewriting is the only way back into agreement: the app cannot read
-      // what is on a lens, so it cannot tell which side is stale.
-      debugPrint('BluetoothManager: lenses out of step, rewriting both');
-      _displayOutOfStep = false;
       await _writeNoteSlots();
-    }
 
-    final dash = await dashboardController.updateDashboardCommand();
-    for (var command in dash) {
-      await sendCommandToGlasses(command);
+      if (_displayOutOfStep) {
+        // Rewriting is the only way back into agreement: the app cannot read
+        // what is on a lens, so it cannot tell which side is stale.
+        debugPrint('BluetoothManager: lenses out of step, rewriting both');
+        _displayOutOfStep = false;
+        await _writeNoteSlots();
+      }
+
+      final dash = await dashboardController.updateDashboardCommand();
+      for (var command in dash) {
+        await sendCommandToGlasses(command);
+      }
     }
 
     // every 10 minutes sync G1Setup
@@ -1401,13 +1569,16 @@ class BluetoothManager {
     if (isConnected) _setupBatteryMonitoring();
   }
 
-  Future<void> setMicrophone(bool open) async {
-    final subCommand = open ? 0x01 : 0x00;
+  /// The glasses microphone. Right temple only: see [GlassesMicrophone].
+  late final GlassesMicrophone microphone = GlassesMicrophone(
+    sendToRight: (command) async =>
+        await rightGlass?.sendData(command) ?? false,
+  );
 
-    // for an unknown issue the microphone will not close when sent to the left side
-    // to work around this we send the command to the right side only
-    await rightGlass!.sendData([Commands.OPEN_MIC, subCommand]);
-  }
+  /// Opens or closes the glasses microphone, on the right temple only.
+  /// Never throws: a close that cannot be written is only logged.
+  Future<void> setMicrophone(bool open) =>
+      open ? microphone.open() : microphone.close();
 
   Future<void> disconnectFromGlasses() {
     // Behind the gate: disconnecting in the middle of another flow's setup
@@ -1465,9 +1636,11 @@ class BluetoothManager {
       return;
     }
     debugPrint('Setting silent mode: $enabled');
-    // Send silent mode command to glasses
-    List<int> command = [0x03, enabled ? 0x0C : 0x0A];
-    await sendCommandToGlasses(command);
+    // The glasses send no F5 04 / 05 for a mode the app sets: noted here, so
+    // the screen closings it causes are not taken for the wearer's.
+    GlassesState.instance.onSilentSet(enabled);
+    // The answer, 03 C9, comes whatever the glasses did with it.
+    await sendCommandToGlasses(SilentMode.buildSetCommand(enabled));
   }
 
   Future<void> clearGlassesDisplay() async {

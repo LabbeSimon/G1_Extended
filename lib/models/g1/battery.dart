@@ -43,7 +43,8 @@ class G1BatteryInfo {
     final percentage = rawPercentage.clamp(0, 100);
 
     // Millivolts: byte 4 is (volts * 100) - 200, as the official app decodes
-    // it. Byte 3 is a second percentage-like value, not the voltage.
+    // it. Byte 3 is not the voltage, nor the case's level: analysed in the
+    // firmware 1.6.6, it is a value copied from the other temple.
     final voltage = data.length > 4 ? (data[4] + 200) * 10 : 0;
 
     return G1BatteryInfo(

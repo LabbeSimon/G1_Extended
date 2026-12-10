@@ -1,6 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:g1_extended/services/assistant_service.dart';
+import 'package:g1_extended/services/home_assistant_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -121,6 +126,132 @@ void main() {
         await AssistantService.singleton.provider(),
         AssistantProvider.claude,
       );
+    });
+  });
+
+  group('Which Home Assistant agent answers', () {
+    void houseOffers(List<String> agents) {
+      HomeAssistantService.clientFactory = () => MockClient((_) async =>
+          http.Response(
+            jsonEncode([
+              for (final id in agents)
+                {
+                  'entity_id': id,
+                  'state': 'unknown',
+                  'attributes': {'friendly_name': id.split('.').last},
+                },
+            ]),
+            200,
+          ));
+    }
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({
+        'home_assistant_enabled': true,
+        'home_assistant_base_url': 'http://ha.local:8123',
+      });
+      FlutterSecureStorage.setMockInitialValues({
+        'home_assistant_token': 'a-long-lived-token',
+      });
+      AssistantService.singleton.forgetResolvedAgent();
+    });
+
+    tearDown(() => HomeAssistantService.clientFactory = null);
+
+    test('none chosen: the model Home Assistant runs, not its own agent',
+        () async {
+      houseOffers(['conversation.home_assistant', 'conversation.claude']);
+      expect(await AssistantService.singleton.resolvedHaAgent(),
+          'conversation.claude');
+    });
+
+    test('no model: Home Assistant\'s own agent', () async {
+      houseOffers(['conversation.home_assistant']);
+      expect(await AssistantService.singleton.resolvedHaAgent(), isNull);
+    });
+
+    test('a choice is kept, even the built-in agent', () async {
+      houseOffers(['conversation.home_assistant', 'conversation.claude']);
+      await AssistantService.singleton
+          .setHaAgent(AssistantService.builtInAgent);
+      expect(await AssistantService.singleton.resolvedHaAgent(),
+          AssistantService.builtInAgent);
+    });
+  });
+
+  group('Questions chain', () {
+    setUp(() {
+      AssistantService.singleton
+        ..forgetThread()
+        ..forgetResolvedAgent();
+    });
+
+    tearDown(() => HomeAssistantService.clientFactory = null);
+
+    test('Home Assistant: the follow-up carries the thread', () async {
+      SharedPreferences.setMockInitialValues({
+        'assistant_provider': 'ha',
+        'assistant_ha_agent': 'conversation.claude',
+        'home_assistant_enabled': true,
+        'home_assistant_base_url': 'http://ha.local:8123',
+      });
+      FlutterSecureStorage.setMockInitialValues({
+        'home_assistant_token': 'a-long-lived-token',
+      });
+      final bodies = <Map<String, dynamic>>[];
+      HomeAssistantService.clientFactory = () => MockClient((request) async {
+            bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return http.Response(
+              jsonEncode({
+                'conversation_id': 'thread-1',
+                'response': {
+                  'speech': {
+                    'plain': {'speech': 'Lisbonne.'}
+                  }
+                }
+              }),
+              200,
+            );
+          });
+
+      final assistant = AssistantService.singleton;
+      await assistant.ask('Capitale du Portugal ?');
+      await assistant.ask('Et combien d habitants ?');
+      assistant.forgetThread();
+      await assistant.ask('Autre chose');
+
+      expect(bodies[0].containsKey('conversation_id'), isFalse);
+      expect(bodies[1]['conversation_id'], 'thread-1');
+      expect(bodies[2].containsKey('conversation_id'), isFalse,
+          reason: 'a forgotten thread starts afresh');
+    });
+
+    test('Claude: the follow-up carries the earlier turns', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({
+        'assistant_api_key': 'sk-ant-test',
+      });
+      final bodies = <Map<String, dynamic>>[];
+
+      await http.runWithClient(() async {
+        final assistant = AssistantService.singleton;
+        await assistant.ask('Capitale du Portugal ?');
+        await assistant.ask('Et combien d habitants ?');
+      }, () => MockClient((request) async {
+            bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return http.Response(
+              jsonEncode({
+                'content': [
+                  {'type': 'text', 'text': 'Lisbonne.'}
+                ]
+              }),
+              200,
+            );
+          }));
+
+      final second = bodies[1]['messages'] as List;
+      expect(second.map((m) => m['role']), ['user', 'assistant', 'user']);
+      expect(second.first['content'], 'Capitale du Portugal ?');
     });
   });
 }

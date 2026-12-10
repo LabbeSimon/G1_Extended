@@ -1,5 +1,5 @@
-import 'dart:convert';
 import 'dart:typed_data';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 class CalendarItem {
   String name;
@@ -32,9 +32,9 @@ class CalendarItem {
     // read one byte short and take the next field's tag byte as part of
     // the name — every field after that shifts and the event turns to
     // garbage. Encoding once, up front, keeps the two in sync.
-    final nameBytes = utf8.encode(name);
-    final timeBytes = utf8.encode(time);
-    final locationBytes = utf8.encode(location);
+    final nameBytes = HashCommands.encode(name);
+    final timeBytes = HashCommands.encode(time);
+    final locationBytes = HashCommands.encode(location);
 
     bytes.add(0x01); // name of the event
     bytes.add(nameBytes.length);

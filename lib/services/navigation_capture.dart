@@ -53,11 +53,27 @@ class NavigationCapture {
       'ongoing': ongoing,
       'removed': notification.hasRemoved,
       'canReply': notification.canReply,
+      // Maps' classic card puts the manoeuvre in its arrow alone, as the
+      // large icon. A fingerprint per frame shows whether each manoeuvre
+      // has its own picture, which is what reading the arrow would need.
+      'largeIcon': fingerprint(notification.largeIcon),
     });
     while (_frames.length > capacity) {
       _frames.removeFirst();
     }
     _scheduleFlush();
+  }
+
+  /// Size and FNV-1a hash of a picture, enough to tell two apart without
+  /// putting the picture itself in a bug report.
+  @visibleForTesting
+  static String? fingerprint(List<int>? bytes) {
+    if (bytes == null || bytes.isEmpty) return null;
+    var hash = 0x811c9dc5;
+    for (final byte in bytes) {
+      hash = ((hash ^ byte) * 0x01000193) & 0xFFFFFFFF;
+    }
+    return '${bytes.length} bytes, ${hash.toRadixString(16).padLeft(8, '0')}';
   }
 
   Timer? _flushTimer;

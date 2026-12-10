@@ -1,0 +1,43 @@
+// The same shape as the two Java plugins this app already builds with
+// (notification_listener_service, flutter_background_service): a plain
+// Android library, no Kotlin plugin, so it does not have to agree with the
+// app's Kotlin version.
+group 'fr.simonlabbe.media_sessions'
+version '0.1.0'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'fr.simonlabbe.media_sessions'
+
+    compileSdkVersion 34
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        // Media sessions and their controllers exist from API 21; the app
+        // itself starts at 24.
+        minSdkVersion 21
+    }
+}

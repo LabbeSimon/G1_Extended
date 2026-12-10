@@ -40,6 +40,11 @@ Native, per temple (all **[certain]** unless marked):
 8. **A temple is declared "connected" ONLY when it sends an inbound frame whose first two bytes are `F5 11`** **[certain]**. That is the "BLE paired / ready" notification; it flips the per-side connected flag and raises Connected to Dart. (The community doc has it as "BLE paired success?" - confirmed.)
 9. `onMtuChanged(status 0)` stores the MTU and reports MtuChanged to Dart.
 
+Firmware side, analysed in the firmware 1.6.6:
+- A temple sends nothing at all — no reply, no `F5` event — until, since its last disconnection, either the phone's MTU request was above 99 or a `4D` frame arrived. `4D` is answered `4D C9`; the bytes after the command are ignored. So `4D FB` is more than an "MTU announce": it is what lets a temple talk when the MTU exchange does not.
+- The temple's own ATT MTU is 498. When the MTU the phone asks for is exactly 498, the firmware switches to another work mode (the one `17` uses). The value the phone reports afterwards is the smaller of the two sides', so a reported 498 does not by itself mean that 498 was asked for (Android 14 and later ask for 517).
+- This app asks for 251 and nothing else (it connects without flutter_blue_plus's own MTU request) and writes `4D FB` after every connection.
+
 Dart `connect` call **[certain]**: arguments `{L:{uuid}, R:{uuid}}`; L is started first, R immediately after without waiting; a side already connected is skipped. Afterwards a BothState event is generated. There is no strict "left first, wait, then right" ordering in the app at the transport level.
 
 Reconnect **[certain]**:
@@ -48,6 +53,7 @@ Reconnect **[certain]**:
 - Write-failure monitor: more than 3 consecutive write failures spanning more than 3000 ms close the GATT (counter reset on any success).
 
 Master concept **[probable]**: `BleManager.isMaster()` is used when decoding the device-info response (the 0x2C reply) and when picking default sides; `Proto.lR()` returns "R" when both temples are connected (also when only R is), else "L". So R is the default target for single-side requests ("master" = right) - this differs from the community doc which suggests left as primary.
+In the firmware 1.6.6 (analysed), the master/slave role is set by the temple's hardware; which side is the master on a given pair is not established. Several commands only take effect on the master, which relays them to the slave: `08` sub `03` and `3D` (see [settings.md](settings.md)).
 
 ## 5. Write path
 
@@ -108,6 +114,7 @@ A static helper distinct from BleManager's keyed table, used by the newer featur
 
 Frame: `F5 <sub> [args]`. Received separately from each temple; handlers mostly ignore which side except where noted.
 Values are raw bytes, **[certain]** for the dispatch, meaning column **[probable]** where marked.
+This table is what the official app does. What the glasses actually send, and when, is in section 8b (analysed in the firmware 1.6.6); where the two disagree, 8b wins.
 
 | Sub | What the app does with it | Meaning |
 |---|---|---|
@@ -130,8 +137,8 @@ Values are raw bytes, **[certain]** for the dispatch, meaning column **[probable
 | 0x12 | byte 2 stored in an observable of the glass-info notifier | probable: a status counter/level; exact meaning not resolved |
 | 0x13 / 0x14 | onboarding: begin / finish experience "dashboard" | certain |
 | 0x15 / 0x16 | onboarding: begin / finish experience "notification" | certain |
-| 0x17 | long press on touchpad starts the voice assistant | certain |
-| 0x18 | touchpad released after long press | certain |
+| 0x17 | long press on touchpad starts the voice assistant (analysed in firmware 1.6.6: sent only by the temple that runs Even AI, when both temples are connected; a long press on the other one records a QuickNote instead, see 8b) | certain |
+| 0x18 | touchpad released after long press (analysed in firmware 1.6.6: sent by the temple that sent 0x17, and by the other one at the end of the older Even AI flow; never a tap; the release does not close the microphone) | certain |
 | 0x19 | touchpad double tap to continue (voice-assistant flow) | certain |
 | 0x1E | dashboard opened (BleEvent dashboardActivate) | certain |
 | 0x1F | dashboard closed (BleEvent dashboardInactivate) | certain |
@@ -140,16 +147,62 @@ Values are raw bytes, **[certain]** for the dispatch, meaning column **[probable
 Notes:
 - BleEvent enum values in the app: exitFunc 0, nextPageForTeleprompter 1, upHeader 2, downHeader 3, doNotDisturbON 4, doNotDisturbOFF 5, dashboardActivate 0x1A, dashboardInactivate 0x1B.
 - Unknown sub-codes are logged ("eventBleReceive: error").
-- Sub-codes 0x0C and 0x0D are not handled anywhere in the app (**probable**: unused or firmware-internal).
+- Sub-codes 0x0C and 0x0D are not handled anywhere in the app. Firmware 1.6.6 never sends them, nor 0x10 and 0x1A-0x1D (section 8b).
 - The battery/charge/case handling sits in the home-page glass-info notifier, which listens to the same stream independently of the BleManager switch; the device-state publisher then derives: wearing = (work mode == 6), in-case = (work mode in {8, 0x0B}), plus charging and battery values.
 - 0x0F reports only a case percentage, no separate left/right glasses battery here; per-temple glasses battery also comes from the 0x2C device-info reply (section 10).
 
+## 8b. What the glasses send (analysed in the firmware 1.6.6)
+
+**Frame.** Every event leaves the glasses as **21 bytes**: `F5 <code> <value>` followed by zeros. Byte 2 carries a value for five codes only (09, 0A, 0E, 0F, 12); for the others it is 0. A 0x09 relayed through the firmware's outgoing queue carries 0xCB in byte 2 instead of the charging state. Codes 0xF0-0xF2 never leave as `F5` frames (they become delayed replies `0D C9`, `0F C9`, `4E C9`). An `F5` frame written by the phone is echoed back unchanged: it simulates nothing and must not be used.
+
+**Codes that exist.** The firmware sends 00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 0A, 0B, 0E, 0F, 11, 12, 13, 14, 15, 16, 17, 18, 19, 1E, 1F and 20. **It never sends 0C, 0D, 10 or 1A-1D**; this app tolerates them (logged, flagged as not sent by 1.6.6) and waits for none of them.
+
+| Code | When the glasses send it | Which temple |
+|---|---|---|
+| 00 | **The glasses closed what was on the lens.** A double tap on displayed content (which also closes it), but equally: taken off or put away (after 3 s, 60 s while something is shown), **every second while silent mode is on** and something is shown (whichever way silent mode was set, triple tap or `03 0C`), an out-of-range temperature, a low battery, the end of the firmware's own Even AI screen, an order from the other temple. Only sent if a screen was open. | both |
+| 01 | A single tap, **only** on: a `4E` text page with status 0x30, 0x40, 0x50 or 0x60; the teleprompter (`09`); the head-angle calibration (`10`); the Even AI screen in one state; onboarding. A `4E` page with status 0x70/0x71 does not report taps. **On the dashboard, a notification or the idle lens a tap is never sent**: the dashboard turns its page on one temple, a notification moves to the next one on the other, the idle lens does nothing. | the touched one |
+| 02 / 03 | Head up / down, from the IMU (see [settings.md](settings.md), `#p`). | the one with the IMU |
+| 04 | The triple tap entering silent mode (which also closes the screen), **or the glasses entering silent mode by themselves when the temperature leaves its range** (60-120 °C or -50 to -20 °C); they then close the screen too (00). | touched / both |
+| 05 | The triple tap leaving silent mode. | the touched one |
+| 06 / 07 | Worn / not worn, out of the case: an **estimate** (see "Wear" below). | both |
+| 08 / 0B | In the case, lid open / closed. | both |
+| 09 | Glasses charging state (byte 2). | both |
+| 0A | Glasses battery (byte 2): the gauge's level, adjusted (93 → 94/95, 94 → 96/97, 95 → 98, 96 → 99, **97 and above → 100**); the `2C` reply applies the same adjustment. | both |
+| 0E / 0F | Case charging / **case battery %** (byte 2), **only while the glasses are in the case**. This is the only source of the case's level: byte 3 of the `2C` reply is a value copied from the other temple, not the case (section 10). | both |
+| 11 | The link between the temples is complete again: at each such moment, before any other state, not only at the first pairing. | both |
+| 12 | Automatic brightness level, 0-42 (byte 2), when auto brightness is on. | master |
+| 13-16 | Onboarding only, during an onboarding started by the phone (`1F`). | |
+| 17 | A hold (longer than about 0.46 s) on the temple that runs Even AI, from the idle lens or the dashboard, when both temples are connected. The glasses open their own Even AI screen. Refused (nothing sent) in silent mode and on any other screen — **including a `4E` text page**. | that temple |
+| 18 | The release of that hold, or the firmware's 32 s limit on it — **never a tap**. Only while the Even AI screen is still in the state the hold put it in: a `54` from the phone that changes that state in between means no 18 at all, so the phone needs its own time limit. | that temple |
+| 19 | A double tap during onboarding only. | the touched one |
+| 1E | Dashboard opened (in some cases only). | |
+| 1F | Dashboard closed — at every close, **even without a 1E before it**. | |
+| 20 | A double tap **on the idle lens** (display off, nothing open, not silent) when the double-tap shortcut (`26 … 05`) is set to 1, 2, 3 or 5 (navigate, translate, teleprompter, transcribe). Set to 4 the glasses open the dashboard themselves and send nothing; set to 0 nothing happens. The frame does not carry the shortcut. Only the touched temple sends it (no echo to filter), and **the touchpad then ignores touches for 2 s**. | the touched one |
+
+**Touchpad timing.** Taps are counted from press to press, less than about 0.3 s apart (10000 ticks at 32768/s); a multiple tap is decided only 0.3 s after the last release, so a single tap is never reported before a double. A press of up to 0.46 s is a tap; held longer it is a hold; a light brush is rejected.
+
+**Counts the glasses act on alone** (no event to the phone): **5 taps restart the glasses, 6 unpair them, 10 erase everything (notes, settings, pairing) and restart, 11 erase everything and power off**; 15 changes a radio setting. This app never proposes or imitates these counts, and warns where it invites repeated taps (the music card).
+
+**The other temple's long press.** A hold on the temple that does not run Even AI records the firmware's own **quick note** into its flash, sends no `F5` at all, and is fetched later through the `21` list. The press-and-hold setting (`26 … 07`, Even AI or quick note) is stored but **has no effect** in 1.6.6 ([settings.md](settings.md)).
+
+**Which temple is which.** One temple is the master (it carries the IMU, the microphone and the quick notes), the other runs Even AI. The firmware's own help texts ("Single Tap Left TouchBar to See Notification", "Single Tap Right TouchBar to See Next QuickNote", "Hold Right TouchBar to Add QuickNote") point to **right = master**, but the choice is wired on the board and is **not established**. This app does not hard-code it: a hold is whatever temple sent 0x17.
+
+**Wear.** There is **no wear sensor**. Each temple estimates "worn" from the strength of the radio link between the two temples (the head in between weakens it; folded, the antennas are close). It reports "not worn" after about 3 s of weak signal; the screen is closed and **the touchpad switched off** 3 s later (60 s while something is shown, 10 s in onboarding). "In the case" comes from the case's own reader. `27 00` turns the detection off: the glasses then always count as worn, the touchpad is never switched off, but they no longer sleep when removed. The app presents wear as an estimate.
+
+**After a reconnection** the glasses do **not** send 06/07/08/0B again (they only report a change). Read it with **`2B`**: the reply is `2B 69 <mode> <state>`, mode 0x0C = silent / 0x0A = normal, state = the last of 06, 07, 08, 0B the temple reported. This app reads it on both temples after each connection.
+
+**What this app does with them.**
+- 00: a running touchpad capture is ended — dropped when nothing rules out the wearer's double tap, kept and transcribed when the glasses closed the screen on their own account (judged not worn, in the case, silent mode, which includes the silent mode the app itself sets when the display is switched off). No other microphone is touched; a yes/no question counts 00 as dismissed; navigation ends on it.
+- 01: answers only on the app's own text pages (yes/no, the music card) and the teleprompter; it never closes a microphone.
+- 17 / 18: start and end a capture, whichever temple sent them; a 33 s limit covers a missing 18.
+- 20: the music actions chosen in settings.
+
 ## 9. Microphone audio (inbound)
 
-- **[certain]** Start: request `0E 01` on one temple; stop: `0E 00` (stop value probable). Reply byte 1 == 0xC9 means mic started. The temple used is L when a setting flag is on and L is connected, else the other temple (R).
+- **[certain]** Start: request `0E 01` on one temple; stop: `0E 00` (stop value probable). Reply byte 1 == 0xC9 means mic started. The temple used is L when a setting flag is on and L is connected, else the other temple (R). Analysed in firmware 1.6.6: only R can be closed again, so `0E 01` must never go to L; the reply is 20 bytes; C9 means accepted, not that audio will come — only `F1` frames show that; the microphone stays open until `0E 00` (see [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md), section 5.1).
 - **[certain]** Audio frames: byte 0 = `0xF1`, byte 1 = sequence number (0-255 wrapping), bytes 2..201 = 200 bytes of LC3 audio. Total frame length exactly **202** bytes; frames of other lengths are not treated as audio.
 - **[certain]** Native decodes `bytes[2:202]` with an LC3 decoder library (JNI lib "lc3", function decodeLC3) and optionally RNNoise denoising, then feeds PCM to the active consumer chosen by the "mic model" string set from Dart (setMicModel): DebugPlay, DebugClean, DebugSavePcm, modeTranslator, modeTranslatorSync, modeAsr, modeTelepromt, modeMicRawData, azure keyword recognition. In raw-data mode the Dart side receives only an event with the sequence byte (not the audio), so raw audio never reaches Dart.
-- **[probable]** LC3 parameters: 16 kHz mono, 10 ms frames, 20 bytes per frame (10 frames per packet; 20 bytes per 10 ms = 16 kbit/s). The decoder is called once per 200-byte payload. Parameters are inside the native library and were not read; they match the community notes.
+- **[probable]** LC3 parameters: 16 kHz mono, 10 ms frames, 20 bytes per frame (10 frames per packet; 20 bytes per 10 ms = 16 kbit/s). The decoder is called once per 200-byte payload. Parameters are inside the native library and were not read; they match the community notes. Analysed in firmware 1.6.6, the glasses encode exactly that: 16 kHz, 16-bit mono, 10 ms frames of 20 bytes (16 kbit/s), ten whole frames per packet, one packet per 100 ms; the sequence byte is a single counter for the life of the glasses, never reset between sessions, and audio dropped inside the glasses leaves no gap in it (see [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md), section 5.1).
 - **[certain]** `0xF4` frames are device debug text logs, forwarded to a log channel, ignored by the request layer.
 - **[certain]** The audio frame is logged only every 50th packet; no per-packet ack is sent by the app.
 
@@ -164,17 +217,17 @@ Notes:
 |---|---|
 | 0 | 0x2C |
 | 1 | not read by the parser (**[probable]** status) |
-| 2 | battery % (debug label "电量", first value) |
-| 3 | second value printed next to the battery (meaning not resolved) |
+| 2 | battery % (debug label "电量", first value); analysed in the firmware 1.6.6, adjusted like `F5 0A` (97 and above read 100) |
+| 3 | second value printed next to the battery. Analysed in the firmware 1.6.6: a value copied from the other temple (exact meaning not established), **not the case's battery**, which only comes as `F5 0F` (section 8b) |
 | 4 | battery voltage: `(byte4 + 200) / 100` volts |
 | 5 | current (label "电流"), raw unsigned byte |
 | 6 | temperature (label "温度"), raw unsigned byte |
-| 7, 8, 9 | firmware version `b7.b8.b9`, used when the reply comes from **R** |
-| 10, 11, 12 | firmware version `b10.b11.b12`, used when the reply comes from **L** |
-| 13..19 | not used, but the parser bounds-checks up to index 19: a reply shorter than 20 bytes makes it throw |
+| 7, 8, 9 | firmware version `b7.b8.b9`, used when the reply comes from **R**; per the firmware 1.6.6 (analysed), the **master** temple's version |
+| 10, 11, 12 | firmware version `b10.b11.b12`, used when the reply comes from **L**; per the firmware 1.6.6 (analysed), the **slave** temple's version |
+| 13..19 | not used, but the parser bounds-checks up to index 19: a reply shorter than 20 bytes makes it throw. Firmware 1.6.6 (analysed): 17–18 are the BLE core's version |
 
 - **[certain]** The decoded object is stored per temple (L or R slot of the pair object). Version "0.0.0" is treated as "version not valid".
-- **[probable]** Bytes 7-9 / 10-12 are two version fields (master and slave firmware) present in every reply; the app shows the one matching the temple that answered.
+- **[analysed in the firmware 1.6.6]** Bytes 7-9 / 10-12 are the master's and the slave's versions, in that order, in every reply whichever temple sends it. The official app's choice by side amounts to taking R for the master, which is not established. This app reads both from one reply and shows them as master and slave.
 
 ## 11. Keep-alive ("heartbeat") scheduling: BleBeatHeartPool
 
@@ -257,10 +310,12 @@ All are written with `sendData` (no reply expected) unless marked. With no side 
 | `#t` | `23 74` | **[certain]** `Proto.glassDebugInfo(lr)`: sent with `request(..., useNext: true)` because the reply does not start with `23`; the next non-event inbound frame on any key completes it (500 ms). Trailing zero bytes are cut and the rest is decoded as UTF-8 text (community sample: "net build time ..., app build time ..., ver 1.4.5, JBD DeviceID 4010"). Debug page "info". |
 | `#l` | `23 6C` | **[certain]** `Proto.debugLog(true)`: turn the glasses' log stream (inbound `F4` frames) ON. Triggered by the official app's support log feature. |
 | `#l1` | `23 6C 31` | **[certain]** `Proto.debugLog(false)`: log stream OFF (`IsOpenGlassLog = false`). |
-| `#b` | `23 62` | **[certain]** debug page button; **[probable]** the button labelled "set信道" ("set channel", ESB inter-temple radio channel). Meaning not confirmed. |
-| `#d10` | `23 64 31 30` | **[certain]** debug page button labelled "关闭常亮" ("turn off always-on"). **[probable]** disables the always-on display test mode. |
+| `#b` | `23 62` | **[certain]** debug page button; **[probable]** the button labelled "set信道" ("set channel", ESB inter-temple radio channel). Firmware 1.6.6 (analysed): without a number it sets the inter-temple channel to 0, and it rewrites the temple's factory sector. Never sent by this app. |
+| `#d10` | `23 64 31 30` | **[certain]** debug page button labelled "关闭常亮" ("turn off always-on"). **[probable]** disables the always-on display test mode. Firmware 1.6.6 (analysed): switches the work mode. Never sent by this app. |
 
-No other `#...` literal exists in the app.
+No other `#...` literal exists in the app. The firmware answers more of them: `#p` (head pitch) is described in [settings.md](settings.md).
+
+Firmware 1.6.6 (analysed): the firmware looks for these commands in **every** frame it receives, not only in frames that start with `23`, and some of them are found anywhere in a frame. What that means for text sent to the glasses, and what this app does about it, is in [README.md](README.md), section "Safety". `#r` restarts the temple; this app does not send it.
 
 ## 16. Unsolicited inbound frames (besides `F5` events and `F1` audio)
 

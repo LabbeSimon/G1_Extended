@@ -5,7 +5,7 @@ Every settings and device command of the official app's protocol class that the 
 | Opcode | Sub-cmd | Name | Side / timing | Length | Response |
 |---|---|---|---|---|---|
 | 0x01 | - | setBrightness | R, fire-and-forget | 3 | none awaited |
-| 0x03 | - | setDisplayMode (silent mode) | L+R in parallel, 300 ms, 3 retries | 3 | `data[1] == 0xC9` on both |
+| 0x03 | - | setDisplayMode (silent mode) | L+R in parallel, 300 ms, 3 retries | 3 | `data[1] == 0xC9` on both (always C9, see below) |
 | 0x08 | 0x03 | setHeadUpType | both (fire-and-forget) | 6 | none awaited |
 | 0x08 | 0x04 | getHeadUpType | R, 500 ms | 6 | `data[5]`: 0 = dashboard, else none |
 | 0x0B | - | setEyeGlassAngle | R, fire-and-forget | 3 | none awaited |
@@ -82,6 +82,7 @@ Marks: [certain] = seen directly in the official app; [probable] = inferred.
 ## 0x27 - setConfigWearCheck
 - Frame (2 bytes): `[0x27, enable]`, enable = 0x01 on, 0x00 off. [certain]
 - Side: no side given, so `sendData` writes BOTH arms (R then L in the usual case), fire-and-forget: no reply is awaited. Called from the wear-detection settings page. [certain]
+- Analysed in the firmware 1.6.6: there is no wear sensor. "Worn" is estimated from the strength of the radio link between the two temples, which the head in between weakens. Judged not worn, the glasses close what is shown, sleep and switch the touchpad off ([transport.md](transport.md) section 8b). With `27 00` (saved in flash, read back by `3A`, default on) they always count as worn: the touchpad is never switched off, but they no longer sleep when removed.
 
 ## 0x2A - getEIS
 - Side: R. Frame: `[0x2A]`. request, 500 ms (default). [certain]
@@ -91,6 +92,7 @@ Marks: [certain] = seen directly in the official app; [probable] = inferred.
 - Side: no side given, so `sendData` writes BOTH arms (R then L in the usual case), fire-and-forget. [certain]
 - Frame (6 bytes): `[0x26, 0x06, 0x00, seq, 0x05, function]`. seq = counter C value (0..255). [certain]
 - function (wire value for the app enum DoubleTapFunction): 0x00 = None (close feature), 0x01 = Navigate, 0x02 = Translate, 0x03 = Teleprompt, 0x04 = Dashboard, 0x05 = Transcribe. Note the app enum order is Dashboard 0, Navigate 1, Translate 2, Teleprompt 3, Transcribe 4, None 5, so Dashboard / Transcribe / None are remapped on the wire. [certain]
+- Analysed in the firmware 1.6.6: the value decides what a double tap on the idle lens does. 1, 2, 3 or 5: the glasses send `F5 20` (without the value) and do nothing else, then ignore the touchpad for 2 s. 4: they open the dashboard themselves and send nothing. 0: nothing. On anything shown, a double tap closes it (`F5 00`) whatever the setting.
 
 ## 0x3F - getDoubleTapFunction
 - Side: R. Frame: `[0x3F, 0x05]`. request, 500 ms (default). [certain for bytes; the 0x05 is the same sub-id as in the set command, probable]
@@ -100,6 +102,7 @@ Marks: [certain] = seen directly in the official app; [probable] = inferred.
 - Side: no side given, so `sendData` writes BOTH arms, fire-and-forget. [certain]
 - Frame (6 bytes): `[0x08, 0x06, 0x00, 0x00, 0x03, value]`; value = 0x00 -> Dashboard shown on head-up, 0x02 -> None (feature off). The seq byte is always 0 here although counter C is still incremented. [certain]
 - App meaning: the app's parameter is a bool "dashboard selected"; true => 0x00, false => 0x02. [certain]
+- Firmware 1.6.6 (analysed): bytes 1–2 must hold the frame's length, or nothing happens and nothing is answered. The value is applied only by the **master** temple, which then relays it to the slave; the slave echoes the frame without applying it. Values of 3 or more get no answer.
 
 ## 0x08 sub 0x04 - getHeadUpType
 - Side: R. Frame (6 bytes): `[0x08, 0x06, 0x00, seq, 0x04, 0x00]`, seq = counter C. request, 500 ms (default). [certain]
@@ -114,6 +117,12 @@ Marks: [certain] = seen directly in the official app; [probable] = inferred.
 
 ## 0x10 family - eye-glass zero-angle calibration
 Both use `requestRetry` with its defaults on the default side (R preferred): up to 4 attempts of 200 ms. Success = `data[5] == 0xC9`. [certain]
+
+Firmware 1.6.6 (analysed):
+- Byte 3 is a sequence number, copied back into the reply `10 06 00 seq sub C9` (`CA` when bytes 1–2 do not hold the frame's length, or sub is above 2). It is not a sub-command: the sub-command is byte 4.
+- Sub 0x01 clears the base angle. Sub 0x02 with A = 0x01 opens the calibration screen; **only with A = 0x01 and B = 0x01** is the head's current pitch recorded as the base and saved. A = 0x00 closes the calibration.
+- While the calibration screen is up, a single tap on the touchpad does nothing on the glasses and sends `F5 01`.
+- This app opens the screen (`… 02 01 00`), waits for that tap, sends `… 02 01 01` and checks the reply carrying the same sequence number, then closes (`… 02 00 00`). It used to send `10 07 00 0C 02 01 00` then `10 07 00 05 02 00 00`, which opened and closed the screen without ever setting the base, and waited for `10 06 00 0D 02 C9`, the reply to a frame numbered 0x0D it never sent.
 - Sub 0x01, setEyeGlassDefaultZeroAngle: 5 bytes `[0x10, 0x05, 0x00, seq, 0x01]`. seq is a caller-supplied counter, forced to 0 if above 255. Asks the glasses to reset the zero angle to the factory default. [certain bytes, semantics probable]
 - Sub 0x02, startEyeGlassDiyZeroAngle(isEnd, isSuccess): 7 bytes `[0x10, 0x07, 0x00, seq, 0x02, A, B]`. A = 0x01 while the DIY procedure is running (isEnd false) and 0x00 when the app ends it (isEnd true); B = 0x01 if the app reports success, 0x00 otherwise (both flags default to false). [certain]
 
@@ -134,6 +143,7 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 
 ## 0x26 sub 0x07 - setPressHoldMode
 - Side: R, `sendOneSide`, 2 s timeout. Frame (6 bytes): `[0x26, 0x06, 0x00, syncId, 0x07, mode]`. mode: 0x01 = Quick Note (app enum index 0), 0x00 = Even AI (index 1). Success = reply `data[5] == 0xC9`. [certain]
+- **No effect in firmware 1.6.6** (analysed in the firmware 1.6.6): the mode is stored in flash, read back at boot, synchronised between the temples and returned by `3F 07`, but no logic reads it. What a hold does depends only on the temple: one opens Even AI and sends `F5 17` / `F5 18`, the other records the firmware's own quick note and sends no event. This app does not send the command.
 - Note: opcode family `0x3F <subject>` is a "get setting" family: 0x05 double tap, 0x06 glass luminance, 0x07 press-and-hold; and `0x26 <len> 0 seq <subject> ...` is the matching "set" family (subjects 0x05, 0x06, 0x07 plus 0x02 display and 0x04 brightness LUM). [certain]
 
 ## 0x01 - setBrightness
@@ -148,9 +158,11 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 ## 0x03 - setDisplayMode (silent / disturb mode)
 - Side: both arms, `sendBothSide` in parallel (isInOrder = false), 300 ms timeout (default), retryCount 3 (20 ms pause between retries). Reply matcher: `data[0] == 0x03` and reply length >= 2; success when `data[1] == 0xC9` on both arms. [certain]
 - Frame (3 bytes): `[0x03, mode, extra]`. mode: 0x0C = silent mode on, 0x0A = off (0x0B also accepted by the app as a valid value; the app tests 0x0A..0x0C). extra is a second argument: the app passes 0x00 when entering silent mode (mode 0x0C) and 0x01 with mode 0x0A (OTA / firmware-version screens). The reference doc shows only 2 bytes; the app sends 3. [certain bytes; extra semantics unknown]
+- Firmware 1.6.6 (analysed): the reply is `03 C9` every time, also for a mode outside 0x0A–0x0C that the glasses refuse. The `data[1] == 0xC9` check above therefore proves nothing; only `0x2B` tells which mode the glasses are in. This app sends the three bytes, then reads the mode back with `0x2B`.
 
 ## 0x2B - getGlassMode (update)
 - Per the reference doc and the values above: `data[2] == 0x0C` means silent mode enabled, 0x0A disabled; `data[3]` is an extra byte (doc samples 0x06 / 0x08). Default on timeout (0x0A, 0x07). [probable]
+- Analysed in the firmware 1.6.6: the reply is `2B 69 <mode> <state>`. mode is the display mode (0x0C silent, 0x0A normal). state is the last wear or case event the temple sent: 0x06 worn, 0x07 not worn, 0x08 in the case lid open, 0x0B in the case lid closed. The glasses send those events only on a change and not again after a reconnection, so `2B` is how the state is read back; this app does it on both temples after each connection. "Worn" is an estimate from the radio link between the temples ([transport.md](transport.md) section 8b).
 
 ## 0x26 sub 0x02 - setDisplaySetting (display height / depth)
 - Side: one arm, default (R preferred), `request` with 1000 ms timeout. [certain]
@@ -170,6 +182,7 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 
 ## 0x26 sub 0x04 - setBrightnessLUM
 - Side: chosen by caller (`lr`), `requestRetry` with defaults (up to 4 attempts of 200 ms). Frame (6 bytes): `[0x26, 0x06, 0x00, seq, 0x04, lum]`; seq = counter B mod 255; lum = raw luminance byte given by the caller (range not clamped; probable 0..255). Success = reply `data[5] == 0xC9`. [certain]
+- Firmware 1.6.6 (analysed): values up to 0x3F are accepted, and each change rewrites the temple's factory sector (serial numbers, addresses, calibrations). This app never sends it.
 
 ## 0x2C - deviceInfo (battery / firmware version), sub 0x01
 - Sides: each arm is queried separately with an explicit side (`updateDeviceInfo("L")` and `updateDeviceInfo("R")`). [certain]
@@ -182,9 +195,10 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
   - `b4`: voltage, decoded as `(b4 + 200) / 100` volts (range 2.00 to 4.55 V; doc samples 0xEF -> 4.39 V on a full arm, 0xE6 -> 4.30 V). [formula certain, "voltage" probable]
   - `b5`: signed quantity stored as `b5 - 128` (doc samples 0x80 -> 0 on a full arm, 0x5D -> -35). Probably the battery current (negative = discharging). [formula certain, meaning probable]
   - `b6`: one byte stored as is (doc samples 0x19 = 25, 0x24 = 36). Probably the temperature in degrees C. [meaning probable]
-  - `b7.b8.b9`: firmware version (major.minor.patch) reported by the R arm. [certain]
-  - `b10.b11.b12`: firmware version reported by the L arm. [certain]
-  - The displayed firmware version is `b7.b8.b9` when the reply came from R ("master") and `b10.b11.b12` when it came from L. "0.0.0" is treated as "version not known" (`versionCorrect` is false). [certain]
+  - `b7.b8.b9`: firmware version (major.minor.patch) reported by the R arm. [certain] Firmware 1.6.6 (analysed): the **master** temple's version, in every reply.
+  - `b10.b11.b12`: firmware version reported by the L arm. [certain] Firmware 1.6.6 (analysed): the **slave** temple's version, in every reply.
+  - The displayed firmware version is `b7.b8.b9` when the reply came from R ("master") and `b10.b11.b12` when it came from L. "0.0.0" is treated as "version not known" (`versionCorrect` is false). [certain] That takes R for the master, which is not established: the role is set by each temple's hardware. This app reads both triplets from one reply and labels them master and slave.
+  - Bytes 17–18: the BLE core's version (firmware 1.6.6, analysed).
 - Only the version string is used by the app UI (settings, firmware page, feature gating such as heartbeat support). The battery shown in the UI comes from another path (glass state events), not from this reply. [certain]
 - Alignment note: the reference-doc samples `L 00 e6 5d 24 00 00 00 01 04 05 ...` and `R 64 ef 80 19 01 04 05 01 04 05 ...` start at byte 3, not byte 2: with that alignment R gives 1.4.5 at b7..b9 and L gives 1.4.5 at b10..b12, which matches the firmware version of that era. [probable]
 
@@ -192,15 +206,30 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 - Frame (2 bytes): the ASCII string "#r" = `[0x23, 0x72]`. [certain]
 - Side: the caller may pass a side; when none is given `sendData` writes both arms (see conventions). Fire-and-forget: no reply is awaited (the arm reboots). The first argument is only a log label ("from"). [certain]
 - Used by the DFU flow, the link monitor, the quick-note service, the device page and the debug page. [certain]
+- Firmware 1.6.6 (analysed): restarts the temple. This app does not send it (see [README.md](README.md), section "Safety").
 
 ## 0x17 - upgradeMode (enter firmware-upgrade mode)
 - Frame (1 byte): `[0x17]`. [certain]
 - Side: both arms through `sendBoth`: L first (one attempt, 250 ms), then R only if L replied `[0x17, 0xC9, ...]`. Returns true when both acknowledged. Called by the DFU service. [certain]
+- Firmware 1.6.6 (analysed): answered `17 C9` with no condition; the temple then leaves its current task, switches work mode and, once it has been up for 60 s, erases 1.19 MiB of its external flash. This app never sends it.
 
 ## 0x23 0x74 ("#t") - glassDebugInfo (firmware build string)
 - Frame (2 bytes): ASCII "#t" = `[0x23, 0x74]`. Side given by the caller. [certain]
 - Sent with `request(..., useNext: true)`: the reply is not matched on its first byte; the next inbound frame from that arm (other than the special ones) is taken as the answer, because the reply has no command header. Timeout 500 ms (default). [certain]
 - Decoding: trailing 0x00 bytes are stripped and the remaining bytes (from byte 0) are UTF-8 decoded into a string (e.g. "net build time: ..., app build time ..., ver 1.4.5, JBD DeviceID 4010" per the reference doc). Used by the link monitor. [certain]
+
+## 0x23 0x70 ("#p") - head pitch (glasses firmware; not sent by the official app)
+The official app has no `#p` (see [transport.md](transport.md), section 15). This section comes from the analysed glasses firmware 1.6.6, not from the app: [analysed] = traced in that firmware; [not established] = still open, to be measured on the glasses.
+- Frame (2 bytes): ASCII "#p" = `[0x23, 0x70]`, written to one arm. [analysed]
+- Reply: one 20-byte frame holding the ASCII text `pitch: <n>` and a 0x00 terminator. No command header: byte 0 is `p` (0x70). Bytes after the terminator are not part of the value. [analysed]
+- `n` is a signed decimal integer: the pitch currently held by the arm's IMU fusion, in hundredths of a degree. It is an arcsine, so it stays within ±9000. [analysed]
+- Answered whatever the display mode. Changes no setting and nothing on the display. [analysed]
+- The value is refreshed at each accelerometer sample: about every 80 ms (≈12 Hz) while the head is outside the head-up zone, about every 38 ms (≈26 Hz) inside it. Asking faster returns repeated values. [analysed]
+- Only one arm computes the pitch: the accelerometer is configured only on the arm whose hardware role is master. Which arm that is (L or R) is set by the board, not by the firmware. [analysed] Which side it is on a given pair: [not established]. The other arm's value, if it answers, does not follow the head. [analysed]
+- Which way the head moves for `n` to grow: [not established].
+- Only the pitch is exposed. Yaw and roll are computed but no BLE command returns them, and the gyroscope is configured off: a rotation about the vertical (a head shake) is not measured. [analysed]
+- Related `#` commands in the same firmware: `#o` stores the current pitch as the head-up reference in place of the factory calibration and saves it (reply `base: <n>`); `#u<n>` sets the head-up angle like the angle byte of 0x0B (reply `level: <n>`). [analysed]
+- This app: sends `#p` to both arms only while a yes/no question waits, about 10 times a second, keeps the arm whose value moves, and reads a nod as a brief excursion from the rest position and back, whatever its sign. If neither arm answers, it uses the head-up events (0xF5 02/03) instead. It sends neither `#o` nor `#u`.
 
 ## 0x3E - getG1Data (usage statistics, "buried point")
 - Frame (1 byte): `[0x3E]`. Side: R. `request`, 500 ms (default). On timeout the result is null. [certain]
@@ -221,6 +250,7 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 - lang (wire value; app enum `LanguageType` index in brackets): 0x01 Chinese [1], 0x02 English [0], 0x03 Japanese [7], 0x04 Korean [8], 0x05 French [4], 0x06 German [2], 0x07 Spanish [3], 0x08 Russian [6], 0x09 Dutch [9], 0x0A Norwegian [10], 0x0B Danish [11], 0x0C Swedish [12], 0x0D Finnish [13], 0x0E Italian [5], 0x0F Polish [14], 0x10 Czech [15], 0x11 Portuguese [16], 0x12 Turkish [17]. [certain]
 - Transport: `sendBothSide` in order (L, then R), 2 s timeout per arm, retryCount 10 (20 ms pause between retries). [certain]
 - Reply accepted when `data[0] == 0x3D`, length >= 6, `data[3] == seq` and `data[4] == 0x01`; success when `data[5] == lang` (the glasses echo the frame). [certain]
+- Firmware 1.6.6 (analysed): byte 4 is not checked; the language is always byte 5. Both temples take the language for their own display, but only the **master** saves it and relays it to the slave. A frame whose bytes 1–2 do not hold its length gets no answer.
 
 ## 0x39 sub 0x01 - fetchDeviceRunningStatus (what each arm is currently showing)
 - Frame (5 bytes): `[0x39, 0x05, 0x00, seq, 0x01]`; seq = counter A (the shared sync-id counter, value modulo 255). The counter is advanced once when the frame is built and once more after each arm's reply (so +3 per call). [certain]
@@ -263,12 +293,13 @@ Both use `requestRetry` with its defaults on the default side (R preferred): up 
 
 ## 0x47 - sendUnpair
 - Frame (1 byte): `[0x47]`. Side given by the caller, `request`, 500 ms; the reply is not inspected. Used by "About my device" (unpair/forget glasses) and by the debug page, followed by a local `disconnect`. [certain frame; the follow-up probable]
+- Firmware 1.6.6 (analysed): the reply `47 C9` is sent first; the temple then forgets every paired device and drops the link. This app sends it only from the confirmed "Unpair" of its Device information screen.
 
 ## 0x26 sub 0x01 - deviceReset (reset the glasses settings, from the "Reset" settings page)
 - Frame (5 bytes): `[0x26, 0x05, 0x00, syncId, 0x01]`; syncId = counter A (`_getSyncId`, 0..255). [certain]
 - Sides: `sendBothSide` with isInOrder = false (L and R written in parallel), 300 ms timeout (default), retryCount 3 (20 ms pause between retries). [certain]
 - Reply accepted when `data[0] == 0x26`, length >= 6, `data[3] == syncId` and `data[4] == 0x01`; success when `data[5] == 0xC9` on both arms. [certain]
-- What exactly is reset (factory reset vs user settings) is not visible from the app. [unknown]
+- What exactly is reset (factory reset vs user settings) is not visible from the app. [unknown] Firmware 1.6.6 (analysed): the user data (recordings, quick notes, language, start-up mode, settings back to defaults), every paired device forgotten, then a restart. This app never sends it.
 
 ## 0x23 0x6C ("#l" / "#l1") - debugLog (glasses log switch)
 - Frames: `debugLog(true)` sends ASCII "#l" = `[0x23, 0x6C]`; `debugLog(false)` sends "#l1" = `[0x23, 0x6C, 0x31]`. [certain]

@@ -8,6 +8,8 @@ include_directories(include)
 add_library(${CMAKE_PROJECT_NAME} SHARED
         # List C/C++ source files with relative paths to this CMakeLists.txt.
         liblc3.cpp
+        # Called from Dart through FFI, in whichever engine the audio reaches.
+        lc3_ffi.c
 
         liblc3/attdet.c
         liblc3/bits.c

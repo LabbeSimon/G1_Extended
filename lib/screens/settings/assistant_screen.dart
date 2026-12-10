@@ -124,7 +124,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _testResult = null;
     });
 
+    // A thread of its own: the test sentence must not become the context
+    // of the wearer's next real question.
+    _assistant.forgetThread();
     final result = await _assistant.ask('Reply with the single word: ready.');
+    _assistant.forgetThread();
     if (!mounted) return;
 
     setState(() {
@@ -307,8 +311,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
             maxLines: 4,
             decoration: const InputDecoration(
               labelText: 'System prompt',
-              helperText: 'The brevity instruction matters: a model that '
-                  'answers in paragraphs is unreadable on glasses.',
+              helperText: 'Tone and manner. The size of the lens and your '
+                  'dictation language are always added to it.',
               helperMaxLines: 3,
               border: OutlineInputBorder(),
             ),
@@ -347,15 +351,16 @@ class _AssistantScreenState extends State<AssistantScreen> {
           isExpanded: true,
           decoration: const InputDecoration(
             labelText: 'Agent',
-            helperText: 'Add Claude, Ollama or another model to Home '
-                'Assistant and it appears in this list.',
+            helperText: 'Automatic picks a model Home Assistant runs — '
+                'Claude, Ollama — and its own agent only when there is none. '
+                'Add a model to Home Assistant and it appears here.',
             helperMaxLines: 2,
             border: OutlineInputBorder(),
           ),
           items: [
             const DropdownMenuItem(
               value: '',
-              child: Text('Home Assistant\'s default'),
+              child: Text('Automatic'),
             ),
             for (final agent in _agents)
               DropdownMenuItem(

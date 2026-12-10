@@ -13,8 +13,10 @@ class Commands {
 
   /// Dismisses the banner 0x4B put on the lens.
   ///
-  /// No payload. Seen in traffic by the community rather than documented,
-  /// and never tried here — the app has always waited the banner out. Sent
+  /// Always followed by the notification's 4-byte id: see
+  /// [ClearNotification], the one builder. Seen in traffic by the community
+  /// rather than documented, and never tried here — the app has always
+  /// waited the banner out. Sent
   /// to both temples, like 0x4B: the spec calls both left-arm commands, and
   /// routing the notification that way is what made it never appear.
   static const int CLEAR_NOTIFICATION = 0x4C;

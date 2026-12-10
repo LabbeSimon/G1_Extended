@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:g1_extended/utils/emoji.dart';
 import 'package:intl/intl.dart';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 class G1Notification {
   final NCSNotification ncsNotification;
@@ -21,7 +22,7 @@ class G1Notification {
   }
 
   Uint8List toBytes() {
-    return Uint8List.fromList(utf8.encode(jsonEncode(toJson())));
+    return Uint8List.fromList(HashCommands.encode(jsonEncode(toJson())));
   }
 
   Future<List<Uint8List>> constructNotification() async {
@@ -57,6 +58,25 @@ class G1Notification {
     }
     return encodedChunks;
   }
+}
+
+/// Takes a notification off the lens: `4C <id>`, the id on four bytes,
+/// most significant first.
+///
+/// Per the firmware 1.6.6 (analysed), the glasses read those four bytes
+/// whatever the frame's length: a bare `4C` makes them use what the
+/// previous command left in their receive buffer as the id. So the id is
+/// always sent.
+abstract final class ClearNotification {
+  static const int command = 0x4C;
+
+  static Uint8List build(int msgId) => Uint8List.fromList([
+        command,
+        (msgId >> 24) & 0xFF,
+        (msgId >> 16) & 0xFF,
+        (msgId >> 8) & 0xFF,
+        msgId & 0xFF,
+      ]);
 }
 
 class NCSNotification {

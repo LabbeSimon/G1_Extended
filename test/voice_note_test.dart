@@ -38,6 +38,19 @@ void main() {
 
       expect(result, expected);
     });
+
+    test('a delete only ever names a recording id, 1 to 4', () {
+      // From 5 up, a delete erases every recording on the glasses.
+      for (final id in [1, 2, 3, 4]) {
+        expect(VoiceNote(index: id).isDeletable, isTrue);
+        expect(VoiceNote(index: id).buildDeleteCommand(0)[5], id);
+      }
+      for (final id in [0, 5, 0xFF]) {
+        expect(VoiceNote(index: id).isDeletable, isFalse);
+        expect(() => VoiceNote(index: id).buildDeleteCommand(0),
+            throwsArgumentError);
+      }
+    });
   });
 
   group('Asking for the list', () {

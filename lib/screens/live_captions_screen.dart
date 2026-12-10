@@ -31,12 +31,18 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
   final BluetoothManager _bluetooth = BluetoothManager();
 
   Timer? _drainTimer;
+  Lc3LiveDecoder? _decoder;
   LiveTranscription? _session;
   StreamSubscription<String>? _textSubscription;
   Translate? _display;
 
   bool _isRunning = false;
   String _caption = '';
+
+  /// Whether this screen opened the glasses microphone. Its close is owed
+  /// on every way out, and only then: leaving the screen unused must not
+  /// close a microphone something else is listening with.
+  bool _micOpen = false;
 
   // Live translation of what is being said.
   bool _translate = false;
@@ -140,6 +146,7 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
       await _bluetooth.sendCommandToGlasses(command);
     }
     await Future.delayed(const Duration(milliseconds: 200));
+    _micOpen = true;
     await _bluetooth.setMicrophone(true);
 
     final receiver = BluetoothReciever();
@@ -148,10 +155,14 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
 
     _textSubscription = _session!.text.listen(_onCaption);
 
+    // One decoder for the session: the codec carries on from one drain to
+    // the next, and a lost packet is concealed rather than skipped.
+    final decoder = Lc3LiveDecoder();
+    _decoder = decoder;
     _drainTimer = Timer.periodic(_drainInterval, (_) async {
-      final encoded = await receiver.voiceCollector.getAllDataAndReset();
-      if (encoded.isEmpty) return;
-      final pcm = await LC3.decodeLC3(Uint8List.fromList(encoded));
+      final packets = await receiver.voiceCollector.takePackets();
+      if (packets.isEmpty) return;
+      final pcm = await decoder.decode(packets);
       if (pcm.isNotEmpty) await _session?.feed(pcm);
     });
 
@@ -207,6 +218,8 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     _translateDebounce = null;
     _drainTimer?.cancel();
     _drainTimer = null;
+    _decoder?.close();
+    _decoder = null;
 
     await _textSubscription?.cancel();
     _textSubscription = null;
@@ -220,15 +233,22 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     receiver.voiceCollector.isRecording = false;
     receiver.voiceCollector.reset();
 
+    final micOpen = _micOpen;
+    _micOpen = false;
+    try {
+      if (display != null && _bluetooth.isConnected) {
+        // Stop translating, then leave the screen: without the last frame
+        // the glasses stayed on their translation layout after Stop.
+        await _bluetooth.sendCommandToGlasses(display.buildStopCommand());
+      }
+    } finally {
+      // Right temple only, and never skipped: a microphone left open stays
+      // open on the glasses.
+      if (micOpen) await _bluetooth.setMicrophone(false);
+    }
     if (display != null && _bluetooth.isConnected) {
-      // Stop translating, then leave the screen: without the last frame the
-      // glasses stayed on their translation layout after Stop.
-      await _bluetooth.sendCommandToGlasses(display.buildStopCommand());
-      await _bluetooth.setMicrophone(false);
       await Future.delayed(const Duration(milliseconds: 500));
       await _bluetooth.rightGlass?.sendData([0x18]);
-    } else {
-      await _bluetooth.setMicrophone(false);
     }
   }
 

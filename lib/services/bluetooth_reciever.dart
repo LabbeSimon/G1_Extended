@@ -2,23 +2,27 @@ import 'dart:async';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
 import 'package:g1_extended/models/g1/commands.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
+import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/dictation_service.dart';
-import 'package:g1_extended/services/notification_history.dart';
+import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/models/g1/voice_note.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
+import 'package:g1_extended/services/voice_data_collector.dart';
 import 'package:g1_extended/services/voice_recordings.dart';
+import 'package:g1_extended/services/yes_no_service.dart';
 import 'package:g1_extended/utils/lc3.dart';
 import 'package:flutter/foundation.dart';
-import 'package:mutex/mutex.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // Added import
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'package:g1_extended/services/vosk_model_manager.dart';
+
+export 'package:g1_extended/services/voice_data_collector.dart';
 
 // Command response status codes
 const int RESPONSE_SUCCESS = 0xC9;
@@ -52,6 +56,14 @@ class BluetoothReciever {
   /// official app uses the crc as a recording's identity the same way.
   final Set<int> _savedNoteCrcs = {};
 
+  /// Downloads that arrived damaged, by the crc (or minus the id) of the
+  /// recording, with how many times. One gets a second fetch; after that
+  /// what arrived is kept, the glasses copy is left alone, and it is not
+  /// fetched again during this run.
+  final Map<int, int> _damagedNotes = {};
+
+  static int _noteKey(VoiceNote note) => note.crc ?? -note.index;
+
   bool get _noteDownloadInFlight {
     final started = _noteDownloadStarted;
     return _noteDownload != null &&
@@ -69,7 +81,9 @@ class BluetoothReciever {
     await right.sendData(VoiceNote.buildListCommand(_noteSyncId++));
   }
 
-  /// Rolls with each 0x1E exchange, echoed back by the firmware.
+  /// Rolls with each 0x1E exchange. Analysed in firmware 1.6.6, only the
+  /// delete (04) answer echoes it; the list (01) and the download chunks
+  /// (02) carry a counter of the glasses' own instead.
   int _noteSyncId = 0;
 
   // Speech to text setup
@@ -153,10 +167,12 @@ class BluetoothReciever {
         await DictationService.singleton.record(
           _lastWords,
           source: DictationSource.phone,
-          saveAsNote: _captureSide == GlassSide.right,
         );
       } else {
         debugPrint('Final transcription is empty.');
+        // Said so on the lens, and the screen closes after: left silent, the
+        // AI screen the long press opened stayed up and nothing worked.
+        await DictationService.singleton.showOnLens('Nothing understood.\nHold the temple and ask again.');
       }
     }
   }
@@ -226,10 +242,46 @@ class BluetoothReciever {
     }
   }
 
+  /// Requests whose reply has no command byte to be matched on, waiting for
+  /// the next suitable frame from one temple — see [awaitNextFrame].
+  final List<_PendingReply> _pendingFrames = [];
+
+  /// Waits for the next frame from [side] that [accept] recognises.
+  ///
+  /// For the few replies that do not echo their command: `23 74` (the
+  /// build string) and `23 70` (the head's pitch) answer with bare ASCII.
+  /// The official app takes "the next frame from that temple" as the
+  /// answer; [accept] is stricter, so a heartbeat or a battery reply
+  /// arriving first is left to ordinary dispatch instead of being mistaken
+  /// for it — and waits for different replies on the same temple, each
+  /// recognising only its own text, do not take each other's frames.
+  Future<List<int>?> awaitNextFrame({
+    required GlassSide side,
+    required bool Function(List<int> data) accept,
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final pending = _PendingReply(Completer<List<int>>(), accept, side);
+    _pendingFrames.add(pending);
+    try {
+      return await pending.completer.future.timeout(timeout);
+    } on TimeoutException {
+      debugPrint('No matching frame from the $side temple');
+      return null;
+    } finally {
+      _pendingFrames.remove(pending);
+    }
+  }
+
   /// Hands [data] to a waiting request, if one asked for this command and
   /// this packet is the sub-message it is waiting for.
   /// Returns true when the packet was consumed by a pending request.
   bool _deliverToPendingReply(GlassSide side, List<int> data) {
+    for (final frame in _pendingFrames) {
+      if (frame.completer.isCompleted || frame.side != side) continue;
+      if (!frame.accept!(data)) continue;
+      frame.completer.complete(List<int>.unmodifiable(data));
+      return true;
+    }
     final pending = _pendingReplies[data[0]];
     if (pending == null || pending.completer.isCompleted) return false;
     if (pending.side != null && pending.side != side) return false;
@@ -251,15 +303,18 @@ class BluetoothReciever {
         break;
       case Commands.START_AI:
         // 0xF5 carries both the touchpad events and spontaneous state
-        // changes. handleEvenAICommand only receives the subcommand, so
-        // anything with a payload has to be read before dispatching or the
-        // payload is simply dropped.
+        // changes, always as 21 bytes (analysed in the firmware 1.6.6):
+        // `F5 <code> <value>` and zeros. handleEvenAICommand only receives
+        // the code, so a value has to be read here or it is dropped.
+        final event = StateEventFrame.parse(data);
+        if (event == null) break;
         // Recorded before anything is done with it, handled or not — and
         // before the case battery is peeled off below, which returns early
         // and would otherwise keep its own events out of the log.
-        if (data.length >= 2) {
-          GlassesEventLog.instance.record(side.name, data[1]);
-        }
+        GlassesEventLog.instance
+            .record(side.name, event.code, value: event.value);
+        // Silent mode and wear, which say why a later F5 00 closed the lens.
+        GlassesState.instance.onEvent(event.code);
 
         final caseBattery = CaseBatteryParser.fromStateChange(data);
         if (caseBattery != null) {
@@ -267,17 +322,11 @@ class BluetoothReciever {
           break;
         }
 
-        if (data.length >= 2) {
-          handleEvenAICommand(side, data[1]);
-        }
+        handleEvenAICommand(side, event.code);
         break;
 
       case Commands.MIC_RESPONSE: // Mic Response
-        if (data.length >= 3) {
-          int status = data[1];
-          int enable = data[2];
-          handleMicResponse(side, status, enable);
-        }
+        handleMicResponse(side, data);
         break;
 
       case Commands.RECEIVE_MIC_DATA: // Voice Data
@@ -311,49 +360,15 @@ class BluetoothReciever {
   /// True while a touchpad-initiated capture is running.
   bool _isCapturing = false;
 
-  /// Which temple started the running capture.
-  ///
-  /// The two mean different things: the left talks to the glasses —
-  /// commands, the assistant, plain display — while the right dictates a
-  /// note. The phone-microphone path reports its result through a callback
-  /// that has no idea which temple asked, so the side is kept here from
-  /// begin to finish.
-  GlassSide? _captureSide;
+  /// A voice note was announced during the capture; its list is asked for
+  /// again once the capture ends.
+  bool _noteListDeferred = false;
 
   /// Ends a held capture whose release never arrived.
   Timer? _holdWatchdog;
 
   /// How long the official app lets the touchpad be held for Even AI.
   static const Duration _holdLimit = Duration(seconds: 33);
-
-  /// Puts a recent notification back on the lens.
-  ///
-  /// Repeated taps walk further back, which is why the history keeps a
-  /// cursor rather than only the newest.
-  /// Whether we answer the left tap ourselves. Off by default: the glasses
-  /// already do something with it.
-  Future<bool> _recallOnLeftTap() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool('recall_on_left_tap') ?? false;
-  }
-
-  Future<void> _recallNotification() async {
-    // The tap is handled in whichever isolate holds the glasses; the
-    // notifications were recorded in whichever isolate the stream reached.
-    // The file bridges the two — without this line, "Nothing recent" on a
-    // phone that buzzed all morning.
-    await NotificationHistory.singleton.ensureLoaded();
-    final recalled = NotificationHistory.singleton.recallNext();
-    final bt = BluetoothManager();
-
-    try {
-      await bt.sendPriorityText(
-        recalled?.forGlasses() ?? 'Nothing recent',
-      );
-    } catch (e) {
-      debugPrint('Could not recall a notification: $e');
-    }
-  }
 
   /// Start capturing speech after a touchpad press.
   Future<void> _beginDictation(GlassSide side) async {
@@ -362,7 +377,9 @@ class BluetoothReciever {
       return;
     }
     _isCapturing = true;
-    _captureSide = side;
+    // Asking again while the last answer is still up is how questions are
+    // chained: its scheduled close must not land in this capture.
+    DictationService.singleton.beginSession();
 
     final bt = BluetoothManager();
 
@@ -382,22 +399,40 @@ class BluetoothReciever {
       }
     }
 
-    // A hold that never reports its release would record forever. The
-    // official app gives a held touchpad 33 s and then drops the session;
-    // here the capture ends as if released, and what was said is kept and
-    // transcribed rather than thrown away. The right temple toggles, and a
-    // note may run long, so it has no such limit.
+    // A hold that never reports its release would record forever, and the
+    // firmware skips the release when the phone has changed its Even AI
+    // screen in between. The official app gives a held touchpad 33 s and
+    // then drops the session; here the capture ends as if released, and
+    // what was said is kept and transcribed rather than thrown away.
     _holdWatchdog?.cancel();
-    if (side == GlassSide.left) {
-      _holdWatchdog = Timer(_holdLimit, () {
-        debugPrint('[$side] No release after ${_holdLimit.inSeconds} s');
-        unawaited(_finishDictation(side));
-      });
-    }
+    _holdWatchdog = Timer(_holdLimit, () {
+      debugPrint('[$side] No release after ${_holdLimit.inSeconds} s');
+      unawaited(_finishDictation(side));
+    });
 
-    // The glasses need the mic opened either way: it drives the on-screen
-    // recording indicator the wearer sees.
+    // Analysed in firmware 1.6.6, a left hold already opens the Even AI
+    // screen and the right temple's microphone by itself; this `0E 01` is
+    // accepted and changes nothing then. It is sent anyway so the capture
+    // has an open of its own, and with it the close it owes: the release
+    // does not close the microphone.
     await bt.setMicrophone(true);
+  }
+
+  /// Stops the running capture and drops it: the wearer closed the screen
+  /// it was shown on. Ends it properly, so the next hold starts a new one.
+  Future<void> _cancelDictation(GlassSide side) async {
+    if (!_isCapturing) return;
+    _isCapturing = false;
+    _holdWatchdog?.cancel();
+    _holdWatchdog = null;
+    debugPrint('[$side] Capture cancelled');
+    if (await _useGlassesMicrophone()) {
+      voiceCollector.isRecording = false;
+      voiceCollector.reset();
+    } else {
+      _stopListening();
+    }
+    await BluetoothManager().setMicrophone(false);
   }
 
   /// Stop capturing, transcribe what was said and hand it to the dictation log.
@@ -410,6 +445,11 @@ class BluetoothReciever {
     _holdWatchdog?.cancel();
     _holdWatchdog = null;
 
+    if (_noteListDeferred) {
+      _noteListDeferred = false;
+      unawaited(requestVoiceNoteList());
+    }
+
     final bt = BluetoothManager();
 
     if (!await _useGlassesMicrophone()) {
@@ -420,11 +460,18 @@ class BluetoothReciever {
     }
 
     voiceCollector.isRecording = false;
+    // Read before the close: the microphone counts as open only once audio
+    // arrived, whatever the glasses answered to the open.
+    final micWasLive = bt.microphone.isLive;
     await bt.setMicrophone(false);
 
     final encoded = await voiceCollector.getAllDataAndReset();
     if (encoded.isEmpty) {
-      debugPrint('[$side] No audio captured');
+      debugPrint('[$side] No audio captured (microphone '
+          '${micWasLive ? 'was streaming' : 'never sent audio'})');
+      await DictationService.singleton.showOnLens(micWasLive
+          ? 'Nothing understood.\nHold the temple and ask again.'
+          : 'No sound from the glasses microphone.\nHold the temple and ask again.');
       return;
     }
 
@@ -441,9 +488,8 @@ class BluetoothReciever {
 
     if (raw == null) {
       debugPrint('[$side] Live capture could not be saved');
-      try {
-        await bt.sendPriorityText('Could not save that recording.');
-      } catch (_) {}
+      await DictationService.singleton
+          .showOnLens('Could not save that recording.');
       return;
     }
 
@@ -452,72 +498,73 @@ class BluetoothReciever {
       side: side,
       recording: kept.recording,
       pcm: kept.pcm,
-      saveAsNote: side == GlassSide.right,
+      saveAsNote: false,
     );
   }
 
   void handleEvenAICommand(GlassSide side, int subcmd) async {
-    // A running teleprompter takes the taps itself; switching the microphone
-    // off here would also stop it following the reader's voice.
+    // A yes/no question on the lens takes the single taps as its answer,
+    // and keeps holds from starting a dictation over its microphone. First,
+    // because a tap there is an answer, not a page turn.
+    if (YesNoService.instance.handleTempleEvent(
+      right: side == GlassSide.right,
+      subcommand: subcmd,
+    )) {
+      return;
+    }
+
+    // A running teleprompter takes the taps itself, as page turns.
     if (GlassesTeleprompter.isActive && (subcmd == 0 || subcmd == 1)) return;
 
-    final bt = BluetoothManager();
+    // The player's gestures: the double-tap shortcut, and taps while the
+    // now-playing card is up. Whatever it does not claim carries on below,
+    // and a tap off the card is never claimed.
+    if (await NowPlayingService.singleton.handleGesture(side, subcmd)) return;
+
     switch (subcmd) {
       case 0:
-        debugPrint('[$side] Exit to dashboard manually');
-        await bt.setMicrophone(false);
-        voiceCollector.isRecording = false;
-        voiceCollector.reset();
-        break;
       case 1:
-        debugPrint(
-          '[$side] Page ${side == GlassSide.left ? 'up' : 'down'} control',
-        );
-        await bt.setMicrophone(false);
-        voiceCollector.isRecording = false;
+        // A tap, or the glasses closing what was on the lens — a double
+        // tap, or, analysed in the firmware 1.6.6, the glasses taken off or
+        // put away, silent mode (once a second while it lasts, including the
+        // one the app sets itself when the display is off), an out-of-range
+        // temperature, the end of their Even AI screen. Only the touchpad
+        // capture is ever ended here; any other microphone belongs to the
+        // function that opened it. See TouchpadCapture.
+        final cause = GlassesState.instance.closeCause();
+        if (subcmd == 0) {
+          debugPrint('[$side] Screen closed (${cause.name})');
+        } else {
+          debugPrint(
+            '[$side] Page ${side == GlassSide.left ? 'up' : 'down'} control',
+          );
+        }
+        switch (TouchpadCapture.step(
+          event: subcmd,
+          capturing: _isCapturing,
+          cause: cause,
+        )) {
+          case CaptureStep.finish:
+            await _finishDictation(side);
+          case CaptureStep.cancel:
+            await _cancelDictation(side);
+          case CaptureStep.keep:
+            break;
+        }
         break;
       case 23:
-        // Subcmd 23 (0x17) = TouchPad pressed and held.
-        // Left temple holds to dictate; right temple toggles a running capture.
-        if (side == GlassSide.right) {
-          if (_isCapturing) {
-            await _finishDictation(side);
-          } else {
-            await _beginDictation(side);
-          }
-        } else {
-          await _beginDictation(side);
-        }
-        break;
-
       case 24:
-        // Subcmd 24 (0x18) = TouchPad pressed and released.
-        // Only the left temple is hold-to-record; the right one toggles on
-        // press, so its release carries no meaning.
-        if (side != GlassSide.left) {
-          debugPrint(
-              '[$side] Right touchpad released, toggle handled on press');
-          break;
-        }
-
-        if (_isCapturing) {
-          await _finishDictation(side);
-          break;
-        }
-
-        // A tap on the left temple is the firmware's own gesture, and it
-        // already means something there: on the dashboard it opens the
-        // notification list, inside it it moves to the next one. Answering
-        // it ourselves put two handlers on one gesture and the firmware won
-        // — what the wearer saw was Even AI opening instead of a recall.
-        //
-        // So we stand aside by default. The recall still exists and is
-        // still useful when the firmware's own list is not what you want;
-        // it is behind a setting rather than fighting for the gesture.
-        if (await _recallOnLeftTap()) {
-          await _recallNotification();
-        } else {
-          debugPrint('[$side] Left tap left to the firmware');
+        // A hold (0x17) and its release (0x18), never a tap. They come from
+        // the temple that runs Even AI, whichever side that is; a hold on
+        // the other one is the firmware's quick note, fetched through 0x21
+        // below. See TouchpadHold.
+        switch (TouchpadHold.step(event: subcmd, capturing: _isCapturing)) {
+          case HoldStep.begin:
+            await _beginDictation(side);
+          case HoldStep.finish:
+            await _finishDictation(side);
+          case HoldStep.none:
+            debugPrint('[$side] Hold released with no capture running');
         }
         break;
 
@@ -528,16 +575,15 @@ class BluetoothReciever {
     }
   }
 
-  void handleMicResponse(GlassSide side, int status, int enable) {
-    if (status == RESPONSE_SUCCESS) {
-      debugPrint(
-        '[$side] Mic ${enable == 1 ? "enabled" : "disabled"} successfully',
-      );
-    } else if (status == RESPONSE_FAILURE) {
-      debugPrint('[$side] Failed to ${enable == 1 ? "enable" : "disable"} mic');
-      final bt = BluetoothManager();
-      bt.setMicrophone(enable == 1);
+  /// A `0E` reply. Only the right temple is ever asked, so only its replies
+  /// mean anything; a refusal gets one spaced second try there, not the
+  /// immediate resend that used to loop for as long as the glasses refused.
+  void handleMicResponse(GlassSide side, List<int> data) {
+    if (side != GlassSide.right) {
+      debugPrint('[$side] Microphone reply from the left temple, ignored');
+      return;
     }
+    BluetoothManager().microphone.handleReply(data);
   }
 
   // Make this function async
@@ -549,6 +595,9 @@ class BluetoothReciever {
     debugPrint(
       '[$side] Received voice data chunk: seq=$seq, length=${voiceData.length}',
     );
+
+    // The first packet, not the C9, is what shows the microphone is open.
+    if (side == GlassSide.right) BluetoothManager().microphone.handleAudio();
 
     // Buffered for whoever opened the stream: glasses-microphone dictation,
     // the teleprompter's voice mode, live captions. Checking the dictation
@@ -576,10 +625,14 @@ class BluetoothReciever {
   /// the announcement is a list, not a touchpad event, so acting on it
   /// cannot double-toggle the dictation flow.
   void handleQuickNoteCommand(GlassSide side, List<int> data) {
-    // Mid-capture the firmware is announcing the very speech the running
-    // dictation is already streaming; fetching it too would save it twice.
+    // A recording in flash and the live `F1` stream exclude each other
+    // (analysed in firmware 1.6.6), so this is never the speech a running
+    // dictation is streaming. The fetch only waits so that its transfer
+    // does not share the link with the capture; the list is asked for
+    // again when the capture ends.
     if (_isCapturing) {
       debugPrint('[$side] Voice note announced during capture, deferred');
+      _noteListDeferred = true;
       return;
     }
 
@@ -605,7 +658,11 @@ class BluetoothReciever {
       for (final entry in notif.entries) {
         if (entry.crc != null && _savedNoteCrcs.contains(entry.crc)) {
           // Already on the phone; its delete did not take. Ask again.
-          right.sendData(entry.buildDeleteCommand(_noteSyncId++));
+          if (entry.isDeletable) {
+            right.sendData(entry.buildDeleteCommand(_noteSyncId++));
+          }
+        } else if ((_damagedNotes[_noteKey(entry)] ?? 0) >= 2) {
+          // Kept as it arrived, twice damaged: not fetched again this run.
         } else {
           next ??= entry;
         }
@@ -663,6 +720,36 @@ class BluetoothReciever {
     _noteDownloadCrc = null;
     _noteDownloadStarted = null;
 
+    final bt = BluetoothManager();
+
+    // Chunks are not acknowledged: counted complete, a transfer can still
+    // miss one, with a repeat counted in its place. The list's crc covers
+    // exactly what is downloaded (analysed in firmware 1.6.6), so a damaged
+    // transfer is fetched once more before anything is saved or deleted.
+    var keepGlassesCopy = false;
+    if (!download.isIntact(crc)) {
+      final note = VoiceNote(index: index, crc: crc);
+      final damaged = (_damagedNotes[_noteKey(note)] ?? 0) + 1;
+      _damagedNotes[_noteKey(note)] = damaged;
+      final why = download.isWhole
+          ? 'crc ${download.crc.toRadixString(16)}, '
+              'listed ${crc?.toRadixString(16)}'
+          : 'chunks missing';
+      debugPrint('[$side] Voice note #$index damaged ($why), try $damaged');
+      if (damaged < 2) {
+        final right = bt.rightGlass;
+        if (right != null) {
+          _noteDownload = VoiceNoteDownload(index);
+          _noteDownloadCrc = crc;
+          _noteDownloadStarted = DateTime.now();
+          await right.sendData(note.buildFetchCommand(_noteSyncId++));
+        }
+        return;
+      }
+      // Damaged twice: what arrived is kept, and so is the original.
+      keepGlassesCopy = true;
+    }
+
     if (encoded.isEmpty) {
       debugPrint('[$side] Voice note carried no audio; glasses copy kept');
       return;
@@ -677,8 +764,6 @@ class BluetoothReciever {
       encoded: encoded,
       source: RecordingSource.glassesNote,
     );
-
-    final bt = BluetoothManager();
 
     if (raw == null) {
       // Nothing reached disk, so the glasses hold the only copy and it
@@ -698,10 +783,15 @@ class BluetoothReciever {
     // decoder runs, so that a decoder taking the app down cannot leave the
     // same recording on the glasses to be fetched, and fail, at every
     // connection. The id to delete is the one the list gave, which is what
-    // the download echoed back.
-    if (crc != null) _savedNoteCrcs.add(crc);
-    await bt.rightGlass
-        ?.sendData(VoiceNote(index: index).buildDeleteCommand(_noteSyncId++));
+    // the download echoed back. A damaged copy does not free the slot.
+    final note = VoiceNote(index: index);
+    if (keepGlassesCopy) {
+      debugPrint('[$side] Voice note #$index kept as it arrived; '
+          'the glasses copy stays');
+    } else if (note.isDeletable) {
+      if (crc != null) _savedNoteCrcs.add(crc);
+      await bt.rightGlass?.sendData(note.buildDeleteCommand(_noteSyncId++));
+    }
 
     final kept = await _decodeKept(side: side, raw: raw, encoded: encoded);
     await _transcribeKept(
@@ -709,6 +799,9 @@ class BluetoothReciever {
       recording: kept.recording,
       pcm: kept.pcm,
       saveAsNote: true,
+      // Fetched in the background: nothing on the lens may close whatever
+      // the wearer is doing at the time.
+      interactive: false,
     );
 
     // Recordings are fetched one at a time; ask whether more are waiting.
@@ -786,11 +879,20 @@ class BluetoothReciever {
     required Recording recording,
     required Uint8List pcm,
     required bool saveAsNote,
+    bool interactive = true,
   }) async {
     final store = VoiceRecordings.singleton;
 
+    // During a capture the wearer is waiting, on a screen the long press
+    // opened: every ending says something and then closes, or the glasses
+    // stay stuck there. A note fetched in the background stays quiet.
+    Future<void> tell(String message) async {
+      if (interactive) await DictationService.singleton.showOnLens(message);
+    }
+
     if (pcm.isEmpty) {
       // Raw LC3 was kept; there is nothing a recogniser could read.
+      await tell('Recording kept, but it could not be decoded.');
       return;
     }
 
@@ -804,6 +906,7 @@ class BluetoothReciever {
           recording.id,
           'Nothing intelligible was recognised. The audio is kept.',
         );
+        await tell('Nothing understood.\nHold the temple and ask again.');
         return;
       }
 
@@ -812,6 +915,7 @@ class BluetoothReciever {
         transcript,
         saveAsNote: saveAsNote,
         recordingId: recording.id,
+        interactive: interactive,
       );
     } on SpeechModelMissingException {
       await store.attachTranscriptError(
@@ -819,17 +923,21 @@ class BluetoothReciever {
         'No speech model installed. The audio is kept; install a model in '
         'Settings > Voice and it can be transcribed later.',
       );
-      try {
-        await BluetoothManager().sendPriorityText(
-          'Recording saved.\nNo speech model — Settings > Voice.',
-        );
-      } catch (_) {}
+      const message = 'Recording saved.\nNo speech model — Settings > Voice.';
+      if (interactive) {
+        await tell(message);
+      } else {
+        try {
+          await BluetoothManager().sendPriorityText(message);
+        } catch (_) {}
+      }
     } catch (e) {
       debugPrint('[$side] Transcription failed: $e');
       await store.attachTranscriptError(
         recording.id,
         'Transcription failed. The audio is kept.',
       );
+      await tell('Transcription failed. The recording is kept.');
     }
   }
 
@@ -837,56 +945,5 @@ class BluetoothReciever {
   void dispose() {
     _stopListening();
     // Note: speech_to_text doesn't require explicit disposal
-  }
-}
-
-// Voice data buffer to collect chunks
-class VoiceDataCollector {
-  final Map<int, List<int>> _chunks = {};
-  int seqAdd = 0;
-  final m = Mutex();
-
-  bool isRecording = false;
-
-  Future<void> addChunk(int seq, List<int> data) async {
-    await m.acquire();
-    if (seq == 255) {
-      seqAdd += 255;
-    }
-    _chunks[seqAdd + seq] = data;
-    m.release();
-  }
-
-  List<int> getAllData() {
-    List<int> complete = [];
-    final keys = _chunks.keys.toList()..sort();
-
-    for (int key in keys) {
-      complete.addAll(_chunks[key]!);
-    }
-    return complete;
-  }
-
-  Future<List<int>> getAllDataAndReset() async {
-    await m.acquire();
-    final data = getAllData();
-    reset();
-    m.release();
-
-    return data;
-  }
-
-  /// Get a snapshot of all buffered data without clearing the buffer.
-  /// Used for periodic live transcription during ongoing recording.
-  Future<List<int>> getBufferedDataSnapshot() async {
-    await m.acquire();
-    final data = getAllData();
-    m.release();
-    return data;
-  }
-
-  void reset() {
-    _chunks.clear();
-    seqAdd = 0;
   }
 }

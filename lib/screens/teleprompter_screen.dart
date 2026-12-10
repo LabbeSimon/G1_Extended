@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +7,7 @@ import 'package:g1_extended/models/g1/teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
+import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/services/teleprompter_tracker.dart';
@@ -67,6 +67,7 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
 
   Timer? _timer;
   Timer? _drain;
+  Lc3LiveDecoder? _decoder;
   LiveTranscription? _session;
   StreamSubscription<String>? _transcript;
 
@@ -217,10 +218,14 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
 
     _transcript = _session!.text.listen(_onHeard);
 
+    // One decoder for the session: the codec carries on from one drain to
+    // the next, and a lost packet is concealed rather than skipped.
+    final decoder = Lc3LiveDecoder();
+    _decoder = decoder;
     _drain = Timer.periodic(_drainInterval, (_) async {
-      final encoded = await receiver.voiceCollector.getAllDataAndReset();
-      if (encoded.isEmpty) return;
-      final pcm = await LC3.decodeLC3(Uint8List.fromList(encoded));
+      final packets = await receiver.voiceCollector.takePackets();
+      if (packets.isEmpty) return;
+      final pcm = await decoder.decode(packets);
       if (pcm.isNotEmpty) await _session?.feed(pcm);
     });
   }
@@ -362,6 +367,8 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
     _timer = null;
     _drain?.cancel();
     _drain = null;
+    _decoder?.close();
+    _decoder = null;
 
     await _transcript?.cancel();
     _transcript = null;
@@ -369,11 +376,16 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
     final session = _session;
     _session = null;
     if (session != null) {
-      await session.close();
       final receiver = BluetoothReciever();
       receiver.voiceCollector.isRecording = false;
       receiver.voiceCollector.reset();
-      await _bluetooth.setMicrophone(false);
+      try {
+        await session.close();
+      } finally {
+        // Whatever the recogniser does on its way out, the microphone it
+        // was fed from is closed: left open, it stays open on the glasses.
+        await _bluetooth.setMicrophone(false);
+      }
     }
   }
 
@@ -422,7 +434,12 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Text(
-            _mode.description,
+            // Paging by taps invites tapping fast, and fast taps add up to
+            // counts the glasses act on alone (analysed in the firmware
+            // 1.6.6): five restart them, six unpair them.
+            _mode == ScrollMode.manual
+                ? '${_mode.description}. ${TouchpadTaps.rapidTapWarning}'
+                : _mode.description,
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),

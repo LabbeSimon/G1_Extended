@@ -10,10 +10,13 @@ import 'package:g1_extended/theme/app_theme.dart';
 
 /// Captures raw battery frames so the undocumented bytes can be identified.
 ///
-/// The case battery is not in the protocol document, and the document's own
-/// byte layout for this frame contradicts its sample data. The way to find it
-/// is to record frames in states you control and see which byte follows the
-/// case: put the glasses in, take them out, plug the case in, unplug it.
+/// The document's own byte layout for this frame contradicts its sample
+/// data. The way to settle a byte is to record frames in states you control
+/// and see which one follows the state: put the glasses in, take them out,
+/// plug the case in, unplug it. The case's own level is not among them:
+/// analysed in the firmware 1.6.6, it only arrives as `F5 0F`, while the
+/// glasses are in the case, and byte 3 of this frame is a value copied from
+/// the other temple.
 class BatteryCaptureScreen extends StatefulWidget {
   const BatteryCaptureScreen({super.key});
 
@@ -239,7 +242,7 @@ class _BatteryCaptureScreenState extends State<BatteryCaptureScreen> {
                       'least two, changing one thing between them.'
                   : 'States captured: ${states.join(', ')}.\n\nBytes below '
                       'are the ones that moved when the state changed. A byte '
-                      'that never moves cannot be the case battery.',
+                      'that never moves does not follow the state.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),

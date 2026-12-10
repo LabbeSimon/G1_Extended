@@ -1,0 +1,10 @@
+# /www/wwwroot/simonlabbe.fr/g1/.htaccess — installed as ".htaccess".
+# /g1/feedback           -> feedback.php (POST, the message)
+# /g1/feedback/challenge -> feedback.php (GET, the proof-of-work puzzle)
+# Everything else under /g1/ is untouched (index.php still redirects to /G1/).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /g1/
+  RewriteRule ^feedback/challenge/?$ feedback.php?action=challenge [L]
+  RewriteRule ^feedback/?$ feedback.php [L]
+</IfModule>

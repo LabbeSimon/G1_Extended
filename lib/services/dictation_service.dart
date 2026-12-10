@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/even_ai_screen.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/notes_library.dart';
 import 'package:g1_extended/services/voice_command_runner.dart';
@@ -103,6 +105,7 @@ class DictationService {
     bool showOnGlasses = true,
     bool saveAsNote = false,
     String? recordingId,
+    bool interactive = true,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
@@ -110,12 +113,12 @@ class DictationService {
       return;
     }
 
-    // The right temple dictates a note, and a note is content, not
-    // conversation: no command parsing, no assistant. Someone dictating
-    // "call the plumber tomorrow" into their shopping list wants those
-    // words kept, not a phone call placed.
+    // A quick note recorded on the glasses becomes a note, and a note is
+    // content, not conversation: no command parsing, no assistant. Someone
+    // dictating "call the plumber tomorrow" into their shopping list wants
+    // those words kept, not a phone call placed.
     if (saveAsNote) {
-      await _saveAsNote(trimmed, source, recordingId);
+      await _saveAsNote(trimmed, source, recordingId, interactive);
       return;
     }
 
@@ -153,7 +156,7 @@ class DictationService {
     );
 
     if (showOnGlasses) {
-      await _show(trimmed);
+      await _show(trimmed, clearAfter: interactive);
     }
 
     await _persist(entry);
@@ -164,6 +167,7 @@ class DictationService {
     String text,
     DictationSource source, [
     String? recordingId,
+    bool interactive = true,
   ]) async {
     final note = await NotesLibrary.singleton.create(
       title: 'Note',
@@ -179,7 +183,9 @@ class DictationService {
     final where = note.pinnedSlot != null
         ? 'Noted · slot ${note.pinnedSlot}'
         : 'Noted · on the phone';
-    await _show('$where\n$text');
+    // A note fetched in the background was not asked for at this moment:
+    // closing the lens after it could end whatever the wearer is doing.
+    await _show('$where\n$text', clearAfter: interactive);
 
     await _persist(Dictation(
       text: text,
@@ -219,8 +225,9 @@ class DictationService {
   /// seconds, and a display that stays blank looks like the touchpad did not
   /// register the press.
   Future<void> _askAssistant(String question, DictationSource source) =>
-      _askAndShow(question, source, () async {
-        final result = await AssistantService.singleton.ask(question);
+      _askAndShow(question, source, (progress) async {
+        final result = await AssistantService.singleton
+            .ask(question, onProgress: progress);
         return switch (result) {
           AssistantAnswer(:final text) => text,
           AssistantFailure(:final reason) => reason,
@@ -228,13 +235,77 @@ class DictationService {
       });
 
   Future<void> _askHouse(String question, DictationSource source) =>
-      _askAndShow(question, source, () async {
-        final result = await HomeAssistantService.singleton.converse(question);
+      _askAndShow(question, source, (progress) async {
+        // The same path the assistant takes: Claude when Home Assistant
+        // has it, and the thread kept for a follow-up.
+        final result = await AssistantService.singleton
+            .askHomeAssistant(question, onProgress: progress);
         return switch (result) {
-          HaOk(:final text) => text,
-          HaFailure(:final reason) => reason,
+          AssistantAnswer(:final text) => text,
+          AssistantFailure(:final reason) => reason,
         };
       });
+
+  /// Bumped by every capture the wearer starts. An answer that arrives for
+  /// an older one is kept in the history but not shown: it would land in
+  /// the middle of the newer question, and its close would cut that short.
+  int _session = 0;
+
+  /// A capture is starting. Whatever close was scheduled for the previous
+  /// answer must not land in the middle of this one — asking again while an
+  /// answer is still up is the normal way to chain questions.
+  void beginSession() {
+    _session++;
+    _displayToken++;
+  }
+
+  /// The capture ended with nothing to show: nothing heard, nothing
+  /// understood, a failure already logged. The AI screen the long press
+  /// opened is still up and would stay there; close it shortly.
+  void endSession() =>
+      _scheduleClose(++_displayToken, const Duration(seconds: 2));
+
+  /// A message for the lens, during a capture, that closes once read.
+  Future<void> showOnLens(String text) => _show(text);
+
+  /// Shows [text] on the lens and, unless told otherwise, closes it once
+  /// there has been time to read it.
+  ///
+  /// The glasses hold whatever was last sent until something ends it: left
+  /// alone, an answer or a confirmation stays on the lens for good. Clearing
+  /// the text was not enough either — the AI screen the long press opened
+  /// stayed up, empty, with its scroll bar. The official app ends the session
+  /// with status 0 (its exitAI) a few seconds after the answer; this does the
+  /// same, timed to how much there is to read.
+  Future<void> _show(String text, {bool clearAfter = true}) async {
+    final token = ++_displayToken;
+    try {
+      await BluetoothManager.singleton.sendPriorityText(text);
+    } catch (e) {
+      debugPrint('DictationService: could not display on glasses: $e');
+      return;
+    }
+    if (!clearAfter) return;
+    _scheduleClose(
+        token, Duration(seconds: (text.length / 8).clamp(8, 20).round()));
+  }
+
+  void _scheduleClose(int token, Duration after) {
+    Future.delayed(after, () async {
+      // A newer message, or a new question, took the lens meanwhile.
+      if (token != _displayToken) return;
+      try {
+        if (!await EvenAiScreen.singleton.close()) {
+          // No AI session to end, or a firmware that refused it: exit to
+          // the dashboard, as the official app does when its session hangs.
+          await BluetoothManager.singleton
+              .sendCommandToGlasses(ClearScreen.buildCommand());
+        }
+      } catch (e) {
+        debugPrint('DictationService: could not close the lens: $e');
+      }
+    });
+  }
 
   /// Shows the question on the lens, waits for [answer], shows the reply.
   ///
@@ -243,48 +314,27 @@ class DictationService {
   /// displayed like an answer on purpose — "The token was refused" on the
   /// lens is how someone finds out their setup is wrong, where a silent
   /// return leaves them tapping the temple again.
-  /// Shows [text] on the lens and, unless told otherwise, clears it once
-  /// there has been time to read it.
   ///
-  /// The glasses hold whatever was last sent until something replaces or
-  /// clears it: left alone, an answer or a confirmation stays on the lens
-  /// for good, which is what "the glasses don't clear it" looks like. The
-  /// official app faces the same thing and exits its AI screen a few seconds
-  /// after the answer; this mirrors that, scaled to how much there is to read.
-  Future<void> _show(String text, {bool clearAfter = true}) async {
-    final bluetooth = BluetoothManager.singleton;
-    final token = ++_displayToken;
-    try {
-      await bluetooth.sendPriorityText(text);
-    } catch (e) {
-      debugPrint('DictationService: could not display on glasses: $e');
-      return;
-    }
-    if (!clearAfter) return;
-
-    final seconds = (text.length / 8).clamp(8, 20).round();
-    Future.delayed(Duration(seconds: seconds), () async {
-      // A newer message took the lens in the meantime: leave it be.
-      if (token != _displayToken) return;
-      try {
-        await bluetooth.clearGlassesDisplay();
-      } catch (e) {
-        debugPrint('DictationService: could not clear the lens: $e');
-      }
-    });
-  }
-
+  /// The assistant may stop to ask the wearer a yes/no question; once they
+  /// have answered, [answer] reports a line saying what was heard, which
+  /// stays up — not closed — while the assistant carries on.
   Future<void> _askAndShow(
     String question,
     DictationSource source,
-    Future<String> Function() answer,
+    Future<String> Function(void Function(String lensText) progress) answer,
   ) async {
+    final session = _session;
+
     // The question stays up while the answer is fetched; the answer replaces
-    // it and is what gets cleared.
+    // it and is what gets closed.
     await _show('$question\n…', clearAfter: false);
 
-    final text = await answer();
-    await _show(text);
+    void progress(String lensText) {
+      if (session == _session) unawaited(_show(lensText, clearAfter: false));
+    }
+
+    final text = await answer(progress);
+    if (session == _session) await _show(text);
 
     await _persist(Dictation(
       text: '$question\n$text',

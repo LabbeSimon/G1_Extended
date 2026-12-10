@@ -1,8 +1,8 @@
 // ignore_for_file: non_constant_identifier_names
 
-import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 /// The glasses' language ids for their translation screen, as the official
 /// Even app 1.6.5 numbers them (docs/protocol/even-ai-transcribe-translate.md).
@@ -119,7 +119,7 @@ class Translate {
   /// `cmd seq count index newScreen posHi posLo` then the text. A new screen
   /// value of 0 redraws the whole area, so the position stays 0.
   static List<Uint8List> _textFrames(int command, int seq, String text) {
-    final bytes = utf8.encode(text);
+    final bytes = HashCommands.encode(text);
     final count = max(1, (bytes.length + _chunk - 1) ~/ _chunk);
     return [
       for (var i = 0; i < count; i++)

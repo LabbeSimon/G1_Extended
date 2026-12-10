@@ -1,0 +1,28 @@
+name: media_sessions
+description: >-
+  Reads and drives Android media sessions for G1 Extended: what a player is
+  playing, and play, pause, next, previous. Any player, no SDK, no key.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.4
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+# A plugin rather than a channel in MainActivity, on purpose: a channel set up
+# there exists only in the activity's engine, while the glasses — and so the
+# temple gestures that drive the player — are usually held by the background
+# service's engine. A plugin is registered on every engine Flutter creates.
+#
+# No Dart here: the app talks to the channel itself (lib/services/
+# media_sessions.dart), where its logic can be tested with the rest.
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: fr.simonlabbe.media_sessions
+        pluginClass: MediaSessionsPlugin

@@ -38,6 +38,7 @@ import 'package:g1_extended/services/vosk_model_manager.dart';
 import 'package:g1_extended/widgets/bento.dart';
 import 'package:g1_extended/widgets/pixel_art.dart';
 import 'package:g1_extended/widgets/permission_banner.dart';
+import 'package:g1_extended/widgets/feedback_invite_card.dart';
 import 'package:g1_extended/widgets/update_banner.dart';
 
 /// The home screen: a Bento grid over a hero tile that mirrors what the
@@ -452,8 +453,9 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _toggleSilentMode() async {
     if (!_bluetooth.isConnected) return;
     final next = !_silentMode;
-    await GlassesSettingsService.singleton.setSilentMode(next);
-    if (mounted) setState(() => _silentMode = next);
+    // What the glasses say they are in, which the 03 answer does not tell.
+    final now = await GlassesSettingsService.singleton.setSilentMode(next);
+    if (mounted) setState(() => _silentMode = now ?? next);
   }
 
   @override
@@ -472,6 +474,7 @@ class _HomeScreenState extends State<HomeScreen>
               const SizedBox(height: 12),
               PermissionBanner(key: _permissionBanner),
               const UpdateBanner(),
+              const FeedbackInviteCard(),
               _buildHero(),
               const SizedBox(height: AppMetrics.gutter),
               _buildDeviceRow(),
@@ -534,8 +537,8 @@ class _HomeScreenState extends State<HomeScreen>
       battery.leftBattery?.percentage,
       battery.rightBattery?.percentage,
     ].whereType<int>();
-    final batteryLabel =
-        levels.isEmpty ? '--' : '${levels.reduce((a, b) => a < b ? a : b)}%';
+    final lowest =
+        levels.isEmpty ? null : levels.reduce((a, b) => a < b ? a : b);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppMetrics.tileRadius),
@@ -549,7 +552,8 @@ class _HomeScreenState extends State<HomeScreen>
               LensPreview(
                 now: _now,
                 temperature: temperature,
-                batteryLabel: batteryLabel,
+                isDay: _weather?.isDay,
+                batteryPercent: lowest,
                 mode: _dashMode,
                 pane: _dashPane,
                 slots: _slots,
@@ -624,7 +628,6 @@ class _HomeScreenState extends State<HomeScreen>
                     const SizedBox(height: 8),
                     CaseBatteryReadout(
                       percentage: _caseBattery!.percentage,
-                      suspected: !_caseBattery!.isConfirmed,
                     ),
                   ],
                   const SizedBox(height: 16),

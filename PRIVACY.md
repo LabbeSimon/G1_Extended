@@ -1,12 +1,14 @@
 # Privacy Policy
 
-**G1 Extended** — last updated 22 August 2026.
+**G1 Extended** — last updated 9 December 2026.
 
 ## The short version
 
-This app has no account, no server and no analytics. It does not collect,
-store or transmit personal data. Nothing you say, read or display on your
-glasses ever leaves your phone.
+This app has no account and no analytics. It does not collect, store or
+transmit personal data on its own. Nothing you say, read or display on your
+glasses ever leaves your phone. The one thing that reaches a server run by
+the maintainer is a feedback message you write and send yourself (see
+[Feedback](#feedback)).
 
 ## What the app can access, and why
 
@@ -24,8 +26,10 @@ named, on your device, and none of it is uploaded anywhere.
 ## Every network request, and what triggers it
 
 The app contacts nothing on its own schedule except the update check below,
-and that one has a switch. Everything else happens only when you press the
-thing that needs it. None of these hosts is operated by us.
+which has a switch, and the retry of a feedback message you already pressed
+Send on. Everything else happens only when you press the thing that needs
+it. None of these hosts is operated by us, except `simonlabbe.fr` for
+feedback.
 
 **`api.open-meteo.com`** — the weather forecast, only if you enable the
 weather widget. The request contains your latitude and longitude **rounded to
@@ -64,8 +68,12 @@ assistant on, leave it on Claude, and paste an Anthropic API key. Off and
 blank by default; nothing is contacted until you add a key. There is no
 account or sign-in — only the key you obtained from Anthropic and pasted,
 kept in the Android keystore. When you ask the assistant something, the
-question and the brevity prompt are sent to Anthropic with your key, and the
-answer comes back to the lens. The audio never travels: speech is turned into
+question and the prompt (your text, the size of the lens and your dictation
+language) are sent to Anthropic with your key, along with the exchanges of
+the last five minutes so a follow-up question makes sense, and the answer
+comes back to the lens. When Claude needs a confirmation it asks you a yes/no
+question on the lens; only "yes", "no" or "no answer" is sent back, never how
+you answered. The audio never travels: speech is turned into
 text on the phone first. Anthropic sees the request under your own key and
 handles it under their terms, which this project does not control:
 <https://www.anthropic.com/legal/privacy>. Choose Home Assistant as the
@@ -87,6 +95,57 @@ on each card in "My cards" before and after installing, and each card can be
 disabled. These are fetched at the card's stated interval while the card is
 enabled — this is the one category that polls, it polls the address you
 approved, and extensions may not poll more often than every five minutes.
+
+**`simonlabbe.fr`** — feedback, only when you press Send on the Feedback
+screen (Settings > About > Feedback), and the retries of a message that
+could not go out. Detailed in [Feedback](#feedback) below.
+
+## Feedback
+
+The Feedback screen lets you send a feature request, an opinion or a bug
+report to the maintainer. Nothing is sent until you press Send, and the
+screen shows the exact body under "Exactly what is sent".
+
+**What is sent.** The type you picked, your message (2,000 characters at
+most), the rating if you gave one, the e-mail address if you typed one
+(only so you can be answered), the time it was written, and a random
+identifier so a retried message is not stored twice. Technical details are
+off by default; if you tick the box, three lines are added and shown to you
+first: the app version, the Android version, and the glasses firmware
+version if the app has read it. Never the phone model, never a serial
+number, never a Bluetooth address.
+
+**The puzzle.** Before each send, the phone fetches a challenge from the
+server and spends about a second finding a number that solves it, so that a
+robot cannot flood the inbox for free. The challenge is random bytes signed
+by the server; the answer is a counter. Neither contains or is derived from
+anything about you or your phone, and neither is stored with the message.
+
+**Where it goes.** An HTTPS request to `simonlabbe.fr/g1/feedback`, a server
+run by the maintainer. The message is written to a file outside the web
+root and e-mailed to the maintainer's inbox (`contact@simonlabbe.fr`). Your
+address, if given, is only the reply address of that e-mail.
+
+**How long it is kept.** Messages are stored in one file per month, and a
+month's file is deleted once it is more than 12 months old. The e-mail stays
+in the maintainer's inbox like any mail. To have a message deleted sooner,
+ask (see [Contact](#contact)) and give the date you sent it.
+
+**Your IP address.** Like any web server, this one sees it. It is not
+stored with the message. To limit abuse (a few messages per hour), a salted
+hash of it is kept for one hour, then deleted; the server's access log keeps
+the usual request line, without the body, as for any page of the site.
+
+**When it cannot go out.** The message is saved on the phone first and only
+deleted once the server confirms it. Offline or refused for now, it waits
+and is retried when you open the app, at most once an hour; you can also
+retry or delete it on the Feedback screen. If the server refuses a message
+outright, it stays on the phone, marked, for you to copy or delete. Nothing
+is dropped silently. Leaving the form keeps a draft on the phone only.
+
+**The invitation.** After a few days of use, the home screen asks once
+whether you have a minute for feedback. It is shown once, and never again,
+whatever you answer.
 
 ## Speed
 
@@ -171,18 +230,20 @@ you.
 ## Where your data lives
 
 On your phone, in the app's private storage: notes, checklists, reminders,
-dictation history, your settings, and a cached weather reading. Uninstalling
-the app deletes all of it. There is no backup to any server, because there is
-no server.
+dictation history, your settings, a cached weather reading, and any feedback
+draft or unsent feedback message. Uninstalling the app deletes all of it.
+There is no backup to any server. The only copy that ever leaves is a
+feedback message you sent.
 
 ## Children
 
-The app is not directed at children and collects nothing from anyone.
+The app is not directed at children and collects nothing on its own.
 
 ## Third parties
 
 There are no advertising networks, no analytics SDKs, no crash reporting and
-no tracking of any kind. No data is sold or shared, because none is collected.
+no tracking of any kind. No data is sold or shared. Feedback you send is read
+by the maintainer and shared with no one.
 
 ## Changes
 

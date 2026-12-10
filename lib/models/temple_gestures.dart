@@ -1,11 +1,34 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The four touchpad gestures this app can answer.
+import 'package:g1_extended/models/media_session.dart';
+
+/// The touchpad gestures this app can give a meaning to.
+///
+/// Only one, because it is the only free gesture the glasses send on their
+/// own. Analysed in the firmware 1.6.6:
+///
+/// - A single tap reaches the phone only on screens the phone put up (its
+///   text pages, the teleprompter, the head-angle calibration); on the
+///   dashboard it turns the page on one temple, on a notification it moves
+///   to the next one on the other, and on the idle lens it does nothing —
+///   none of them is sent. The taps on the app's own pages are answered by
+///   whatever owns the page (the music card, a question, the teleprompter),
+///   not configured here.
+/// - A plain double tap closes what is on the lens, the triple tap toggles
+///   silent mode, a hold opens Even AI on one temple and records a quick
+///   note on the other. The firmware does all of it itself.
+///
+/// This used to list taps and holds on each temple with actions to put on
+/// them. None of those could be honoured, so they are gone.
 enum TempleGesture {
-  leftTap('gesture_left_tap'),
-  leftHold('gesture_left_hold'),
-  rightTap('gesture_right_tap'),
-  rightHold('gesture_right_hold');
+  /// A double tap on the idle lens (F5 20): display off, nothing open,
+  /// silent mode off. Sent only when the glasses' double-tap shortcut is set
+  /// to navigate, translate, teleprompter or transcribe (`26 … 05`); set to
+  /// the dashboard the glasses open it themselves, set to none nothing
+  /// happens. The frame does not say which shortcut is set. Only the
+  /// touched temple sends it, and the touchpad then ignores touches for two
+  /// seconds.
+  doubleTapShortcut('gesture_double_tap_shortcut');
 
   const TempleGesture(this.storageKey);
   final String storageKey;
@@ -13,31 +36,24 @@ enum TempleGesture {
 
 /// What a gesture does.
 ///
-/// `firmware` means standing aside: the glasses already assign meanings to
-/// every one of these gestures — Even AI on the left hold, their own
-/// notification list on the left tap, quick note on the right hold — and
-/// two handlers on one gesture is a fight the firmware usually wins. That
-/// lesson cost a released bug, so it is the default anywhere the firmware
-/// has a use for the gesture.
+/// `firmware` means standing aside and letting the glasses do what they do
+/// with it. It is the default.
 enum GestureAction {
   /// Leave the gesture to the glasses.
   firmware('firmware'),
 
-  /// Hold to speak, release to finish; shown live on the lens.
-  dictate('dictate'),
+  /// Show what is playing, without touching the player.
+  mediaShow('media_show'),
 
-  /// Toggle a dictation that becomes a note in the library.
-  dictateNote('dictate_note'),
+  /// Play or pause the phone's player, and show it.
+  mediaPlayPause('media_play_pause'),
 
-  /// Show the most recent phone notification again; repeated use walks
-  /// back through the history.
-  recallNotification('recall'),
+  /// Skip to the next track.
+  mediaNext('media_next'),
 
-  /// Silence or wake the display.
-  toggleSilent('silent'),
-
-  /// Start or stop the speedometer.
-  toggleSpeedometer('speedometer');
+  /// Back to the previous track — or to the start of this one, as players
+  /// do a few seconds in.
+  mediaPrevious('media_previous');
 
   const GestureAction(this.wire);
 
@@ -51,59 +67,46 @@ enum GestureAction {
     }
     return fallback;
   }
+
+  /// What this action asks of the player, or null when it is not a media
+  /// action.
+  MediaCommand? get mediaCommand => switch (this) {
+        mediaShow => MediaCommand.show,
+        mediaPlayPause => MediaCommand.playPause,
+        mediaNext => MediaCommand.next,
+        mediaPrevious => MediaCommand.previous,
+        _ => null,
+      };
 }
 
 /// Which actions make sense on which gesture.
-///
-/// Holds are stateful — they begin something on press and end it on
-/// release — so only the two dictation actions, which are built as
-/// begin/end pairs, may sit on one. An instantaneous action on a hold
-/// would fire on press and leave the release meaning nothing, which reads
-/// as the gesture working half the time.
 abstract final class TempleGestureRules {
   static const Map<TempleGesture, List<GestureAction>> allowed = {
-    TempleGesture.leftTap: [
+    TempleGesture.doubleTapShortcut: [
       GestureAction.firmware,
-      GestureAction.recallNotification,
-      GestureAction.toggleSilent,
-      GestureAction.toggleSpeedometer,
-    ],
-    TempleGesture.rightTap: [
-      GestureAction.firmware,
-      GestureAction.recallNotification,
-      GestureAction.toggleSilent,
-      GestureAction.toggleSpeedometer,
-    ],
-    TempleGesture.leftHold: [
-      GestureAction.firmware,
-      GestureAction.dictate,
-      GestureAction.dictateNote,
-    ],
-    TempleGesture.rightHold: [
-      GestureAction.firmware,
-      GestureAction.dictate,
-      GestureAction.dictateNote,
+      GestureAction.mediaPlayPause,
+      GestureAction.mediaShow,
+      GestureAction.mediaNext,
+      GestureAction.mediaPrevious,
     ],
   };
 
-  /// What each gesture does out of the box — the behaviour the app has
-  /// shipped with, so updating changes nothing until someone chooses.
+  /// What each gesture does out of the box, so updating changes nothing
+  /// until someone chooses.
   static const Map<TempleGesture, GestureAction> defaults = {
-    TempleGesture.leftTap: GestureAction.firmware,
-    TempleGesture.leftHold: GestureAction.dictate,
-    TempleGesture.rightTap: GestureAction.firmware,
-    TempleGesture.rightHold: GestureAction.dictateNote,
+    TempleGesture.doubleTapShortcut: GestureAction.firmware,
   };
 
-  /// What the glasses themselves do with the gesture, for the settings
-  /// screen to say — choosing to override is informed or it is a trap.
+  /// When the glasses send the gesture, for the settings screen to say —
+  /// choosing an action for a gesture that never comes is a trap.
   static const Map<TempleGesture, String> firmwareMeaning = {
-    TempleGesture.leftTap:
-        'On the dashboard, opens the glasses\' own notification list; '
-        'inside it, moves to the next one.',
-    TempleGesture.leftHold: 'Starts Even AI.',
-    TempleGesture.rightTap: 'On the dashboard, turns the page.',
-    TempleGesture.rightHold: 'Starts the glasses\' own quick note recorder.',
+    TempleGesture.doubleTapShortcut:
+        'Sent only from the idle lens (display off, nothing open, silent '
+        'mode off), and only when the double-tap shortcut on the glasses is '
+        'set to navigate, translate, teleprompter or transcribe. Set to '
+        'the dashboard or to none, it never comes. A double tap on '
+        'anything shown still closes it. The touchpad ignores touches for '
+        'two seconds after.',
   };
 }
 
@@ -118,9 +121,6 @@ class TempleGestureConfig {
   TempleGestureConfig._internal();
   static final TempleGestureConfig singleton = TempleGestureConfig._internal();
   factory TempleGestureConfig() => singleton;
-
-  /// The pre-gesture setting this replaces.
-  static const String _legacyRecallKey = 'recall_on_left_tap';
 
   Future<GestureAction> actionFor(TempleGesture gesture) async {
     final prefs = await SharedPreferences.getInstance();
@@ -139,21 +139,11 @@ class TempleGestureConfig {
           : TempleGestureRules.defaults[gesture]!;
     }
 
-    // The old boolean, honoured so an update changes nobody's glasses.
-    if (gesture == TempleGesture.leftTap &&
-        (prefs.getBool(_legacyRecallKey) ?? false)) {
-      return GestureAction.recallNotification;
-    }
-
     return TempleGestureRules.defaults[gesture]!;
   }
 
   Future<void> setAction(TempleGesture gesture, GestureAction action) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(gesture.storageKey, action.wire);
-    // The boolean it replaces must not linger and contradict it.
-    if (gesture == TempleGesture.leftTap) {
-      await prefs.remove(_legacyRecallKey);
-    }
   }
 }

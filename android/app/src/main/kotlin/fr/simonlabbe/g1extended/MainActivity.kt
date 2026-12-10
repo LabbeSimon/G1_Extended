@@ -19,7 +19,10 @@ import io.flutter.plugins.GeneratedPluginRegistrant
  * Hosts the Flutter UI and exposes the few native capabilities Flutter cannot
  * reach on its own:
  *
- *  - LC3 audio decoding for the glasses microphone (native C++)
+ *  - LC3 audio decoding for the glasses microphone (native C++), as a
+ *    fallback only: Dart calls the same library through FFI (lc3_ffi.c),
+ *    which also works in the background service's engine, where this
+ *    channel does not exist
  *  - starting and stopping the background connection service
  *  - sending the app to the background instead of killing it
  *  - the battery optimisation exemption prompt

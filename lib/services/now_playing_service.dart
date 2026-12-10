@@ -4,7 +4,17 @@ import 'package:flutter/foundation.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/glass.dart';
+import 'package:g1_extended/models/g1/glasses_settings.dart';
+import 'package:g1_extended/models/g1/state_event.dart';
+import 'package:g1_extended/models/media_gestures.dart';
+import 'package:g1_extended/models/media_session.dart';
+import 'package:g1_extended/models/now_playing_card.dart';
+import 'package:g1_extended/models/temple_gestures.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/even_ai_screen.dart';
+import 'package:g1_extended/services/lens_text_width.dart';
+import 'package:g1_extended/services/media_sessions.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 
 /// What is playing, on the lens, when it changes — and only then.
@@ -19,6 +29,17 @@ import 'package:g1_extended/services/navigation_service.dart';
 /// when the *content* changes, never when the same content is merely
 /// restated. Title and artist together are the identity of a track; a
 /// position that moved is not a new track.
+///
+/// What goes on the lens is a card ([NowPlayingCard]) drawn on the phone's
+/// own text screen, the one dictation and the assistant use: title, artist,
+/// where in the track, playing or paused. Not the dashboard: its news pane
+/// has never been seen working on real glasses, and the note slots carry the
+/// notifications. The text screen is proven, takes a card at once, and — the
+/// deciding part — while it is up the glasses report taps instead of acting
+/// on them, which is what lets the card be driven from the temples (see
+/// [MediaGestureRules]). The player's state comes from its media session
+/// ([MediaSessions]); the notification remains the trigger, and the fallback
+/// when the session cannot be read.
 class NowPlayingService {
   NowPlayingService._internal();
   static final NowPlayingService singleton = NowPlayingService._internal();
@@ -50,6 +71,7 @@ class NowPlayingService {
   };
 
   static const String _enabledKey = 'now_playing_enabled';
+  static const String _cardTapsKey = 'now_playing_card_taps';
 
   /// Even a genuine track change is not worth interrupting the lens for more
   /// often than this — skipping through a playlist would otherwise redraw
@@ -58,12 +80,32 @@ class NowPlayingService {
 
   /// A track announcement is news, not a status board: it says its piece and
   /// gets out of the way rather than sitting on the lens for the length of
-  /// the song.
-  static const Duration _showFor = Duration(seconds: 6);
+  /// the song. Long enough to read four lines and reach for a temple.
+  static const Duration _showFor = Duration(seconds: 8);
+
+  /// How long a player takes to publish the next track after a skip. Read
+  /// sooner, the card shows the track that was just left.
+  static const Duration _skipSettle = Duration(milliseconds: 700);
+
+  /// A second shortcut this close to the first is not a new double tap:
+  /// only the touched temple sends F5 20, and the touchpad then ignores
+  /// touches for two seconds (analysed in the firmware 1.6.6). Kept as a
+  /// guard against a frame delivered twice — answered twice, a play/pause
+  /// would undo itself.
+  static const Duration _shortcutEcho = Duration(milliseconds: 700);
 
   String? _lastTrack;
   DateTime? _lastSent;
   Timer? _expiry;
+
+  /// [BluetoothManager.priorityTextVersion] when the card was drawn; null
+  /// when the card is not up.
+  int? _cardVersion;
+  DateTime? _lastShortcut;
+
+  /// The player last shown, so a command goes back to it when several have a
+  /// session and none is playing.
+  String? _lastPackage;
 
   /// True while a track is on the lens.
   bool get isShowing => _lastTrack != null;
@@ -81,6 +123,30 @@ class NowPlayingService {
     await prefs.setBool(_enabledKey, enabled);
     if (!enabled) await _clear();
   }
+
+  /// Whether taps on the card skip tracks. Off until chosen. The card is
+  /// sent with status 0x30 then 0x40, and on such a page the glasses report
+  /// a tap rather than act on it (analysed in the firmware 1.6.6, see
+  /// [MediaGestureRules]); not yet tried on a pair of glasses.
+  ///
+  /// Read fresh from disk: set in the interface isolate, used in whichever
+  /// one holds the glasses.
+  Future<bool> isCardTapsEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    return prefs.getBool(_cardTapsKey) ?? false;
+  }
+
+  Future<void> setCardTapsEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_cardTapsKey, enabled);
+  }
+
+  /// True while the card is the thing on the lens: drawn, not timed out,
+  /// and nothing has taken the text screen since.
+  bool get cardOnLens =>
+      _cardVersion != null &&
+      _cardVersion == BluetoothManager.singleton.priorityTextVersion;
 
   /// True when this notification describes a track rather than an alert.
   bool isNowPlaying(ServiceNotificationEvent notification) {
@@ -113,8 +179,103 @@ class NowPlayingService {
     final track = format(notification.title, notification.content);
     if (track == null) return true;
 
-    await _push(track);
+    await _push(track, notification);
     return true;
+  }
+
+  /// A touchpad event, offered before anything else answers it. True when
+  /// it drove the player, so the caller leaves it there.
+  ///
+  /// Returns at once for everything that is not the player's: a tap off the
+  /// card is decided without reading any setting.
+  Future<bool> handleGesture(GlassSide side, int event) async {
+    if (_takesTheLensAway(event)) {
+      _cardVersion = null;
+      return false;
+    }
+    if (!MediaGestureRules.mayConcern(event)) return false;
+
+    final onCard = cardOnLens;
+    final isShortcut = event == StateEvent.doubleTapShortcut.id;
+    if (!isShortcut && !onCard) return false;
+
+    final command = MediaGestureRules.commandFor(
+      event: event,
+      side: side,
+      cardOnLens: onCard,
+      cardTaps: onCard && await isCardTapsEnabled(),
+      shortcut: isShortcut
+          ? await TempleGestureConfig.singleton
+              .actionFor(TempleGesture.doubleTapShortcut)
+          : GestureAction.firmware,
+    );
+    if (command == null) return false;
+
+    if (isShortcut) {
+      final now = DateTime.now();
+      final last = _lastShortcut;
+      _lastShortcut = now;
+      if (last != null && now.difference(last) < _shortcutEcho) {
+        debugPrint('NowPlayingService: [$side] shortcut echo, ignored');
+        return true;
+      }
+    }
+
+    debugPrint('NowPlayingService: [$side] ${command.name}');
+    // Not awaited: the receiver should not sit on a skip's settle time
+    // while the next event waits behind it.
+    unawaited(perform(command));
+    return true;
+  }
+
+  /// Events after which the card is no longer what the wearer sees: the
+  /// firmware's own exit, the dashboard, a head lift.
+  static bool _takesTheLensAway(int event) =>
+      event == StateEvent.touchbarDoubleTap.id ||
+      event == StateEvent.dashboardOpened.id ||
+      event == StateEvent.headUp.id;
+
+  /// Drives the player and shows the outcome on the lens.
+  Future<void> perform(MediaCommand command) async {
+    final sessions = MediaSessions.singleton;
+    final before = await sessions.current(prefer: _lastPackage);
+
+    if (command == MediaCommand.show) {
+      if (before == null) {
+        await _showMessage('Nothing is playing');
+      } else {
+        await _showCard(before);
+      }
+      return;
+    }
+
+    if (!await sessions.send(command, before)) {
+      await _showMessage('No player to control');
+      return;
+    }
+
+    if (before == null) {
+      // Sent as a media key, to whichever player Android picks; without
+      // notification access there is no session to read back.
+      await _showMessage(switch (command) {
+        MediaCommand.playPause => 'Play / pause',
+        MediaCommand.next => 'Next track',
+        MediaCommand.previous => 'Previous track',
+        MediaCommand.show => 'Nothing is playing',
+      });
+      return;
+    }
+
+    if (command == MediaCommand.playPause) {
+      // Answered at once from what the player is about to be; asking it
+      // back this soon would show the state it is just leaving.
+      await _showCard(before.expectedAfter(command));
+      return;
+    }
+
+    await Future.delayed(_skipSettle);
+    final after = await sessions.current(prefer: before.package) ?? before;
+    await _showCard(after);
   }
 
   /// Builds the two lines shown on the lens.
@@ -131,17 +292,26 @@ class NowPlayingService {
     if (artist.isEmpty) return track;
     if (track.isEmpty) return artist;
 
-    // "Artist • Album" is more than a lens needs; the artist alone is the
-    // half that identifies the track to a listener.
-    final justArtist = artist.split(RegExp(r'\s[•·—|]\s')).first.trim();
-    final shown = justArtist.isEmpty ? artist : justArtist;
+    final shown = artistOf(artist);
 
     if (shown.toLowerCase() == track.toLowerCase()) return track;
 
     return '$track\n$shown';
   }
 
-  Future<void> _push(String track) async {
+  /// "Artist • Album" is more than a lens needs; the artist alone is the
+  /// half that identifies the track to a listener.
+  @visibleForTesting
+  static String artistOf(String content) {
+    final artist = content.trim();
+    final justArtist = artist.split(RegExp(r'\s[•·—|]\s')).first.trim();
+    return justArtist.isEmpty ? artist : justArtist;
+  }
+
+  Future<void> _push(
+    String track,
+    ServiceNotificationEvent notification,
+  ) async {
     // The rewrite storm lands here: same track, nothing to say.
     if (track == _lastTrack) return;
 
@@ -157,29 +327,105 @@ class NowPlayingService {
     _lastTrack = track;
     _lastSent = now;
 
-    try {
-      await BluetoothManager.singleton.sendPriorityText(track);
-    } catch (e) {
-      debugPrint('NowPlayingService: could not display the track: $e');
-      return;
-    }
-
-    _restartExpiry();
+    final package = notification.packageName ?? '';
+    final session = await MediaSessions.singleton.current(prefer: package);
+    await _showCard(
+      session != null && session.package == package
+          ? session
+          : _fromNotification(package, notification),
+      remember: false,
+    );
   }
 
-  void _restartExpiry() {
+  /// The card from the notification alone, when the session cannot be read
+  /// (no notification access yet, or the player has not published one).
+  static MediaSessionInfo _fromNotification(
+    String package,
+    ServiceNotificationEvent notification,
+  ) {
+    final content = notification.content?.trim() ?? '';
+    return MediaSessionInfo(
+      package: package,
+      title: notification.title?.trim(),
+      artist: content.isEmpty ? null : artistOf(content),
+    );
+  }
+
+  Future<void> _showCard(
+    MediaSessionInfo session, {
+    bool remember = true,
+  }) async {
+    // Directions win the lens, even over a card the wearer asked for: the
+    // command has gone through, the card can wait.
+    if (NavigationService.singleton.isNavigating) return;
+
+    final card = NowPlayingCard.build(
+      session,
+      width: LensTextWidth.current,
+      source: supportedApps[session.package],
+    );
+    if (card == null) return;
+
+    _lastPackage = session.package;
+    if (remember) {
+      // A card the wearer asked for already says which track this is; the
+      // notification the player posts next must not announce it again.
+      _lastTrack = format(session.title, session.artist) ?? _lastTrack;
+      _lastSent = DateTime.now();
+    }
+
+    await _display(card, isCard: true);
+  }
+
+  Future<void> _showMessage(String text) => _display(text, isCard: false);
+
+  Future<void> _display(String text, {required bool isCard}) async {
+    final bluetooth = BluetoothManager.singleton;
+    // The version is taken by the call itself, synchronously, before its
+    // first await: read now it is this text's, read after the await it may
+    // already belong to whatever replaced it.
+    final sending = bluetooth.sendPriorityText(text);
+    final version = bluetooth.priorityTextVersion;
+    _cardVersion = isCard ? version : null;
+
+    try {
+      await sending;
+    } catch (e) {
+      debugPrint('NowPlayingService: could not display: $e');
+      if (_cardVersion == version) _cardVersion = null;
+      return;
+    }
+    _scheduleClose(version);
+  }
+
+  /// Takes the card down once read, unless something else took the lens.
+  ///
+  /// The glasses keep whatever text was sent until told otherwise; left
+  /// alone, a track announcement stayed up for the length of the song.
+  void _scheduleClose(int version) {
     _expiry?.cancel();
-    _expiry = Timer(_showFor, () {
+    _expiry = Timer(_showFor, () async {
+      _expiry = null;
+      final bluetooth = BluetoothManager.singleton;
+      if (bluetooth.priorityTextVersion != version) return;
       // Only the display is transient. What is playing stays known, so the
       // next notification for the same track is still recognised as a
       // repeat rather than announced a second time.
-      _expiry = null;
+      _cardVersion = null;
+      try {
+        if (!await EvenAiScreen.singleton.close()) {
+          await bluetooth.sendCommandToGlasses(ClearScreen.buildCommand());
+        }
+      } catch (e) {
+        debugPrint('NowPlayingService: could not close the lens: $e');
+      }
     });
   }
 
   Future<void> _clear() async {
     _expiry?.cancel();
     _expiry = null;
+    _cardVersion = null;
     _lastTrack = null;
     _lastSent = null;
   }

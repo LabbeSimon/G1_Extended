@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:g1_extended/models/g1/calendar.dart';
-import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/dashboard.dart';
 import 'package:g1_extended/models/g1/dashboard_panel.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
@@ -26,6 +25,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:g1_extended/services/notification_apps.dart';
 
 import 'package:g1_extended/services/navigation_capture.dart';
+import 'package:g1_extended/services/yes_no_service.dart';
 
 class DebugPage extends StatefulWidget {
   const DebugPage({super.key});
@@ -58,6 +58,33 @@ class _DebugPageSate extends State<DebugPage> {
     }
     await Clipboard.setData(ClipboardData(text: capture.export()));
     _toast('${capture.length} notifications copied as JSON.');
+  }
+
+  bool _askingYesNo = false;
+
+  /// The question the assistant can ask, asked from here: the text field if
+  /// it holds something, a stock question otherwise. Every channel listens
+  /// at once — say it, tap a temple, nod up — and the snackbar says which
+  /// one answered.
+  Future<void> _askYesNo() async {
+    if (_askingYesNo) {
+      YesNoService.instance.cancel();
+      return;
+    }
+    if (!bluetoothManager.isConnected) {
+      _toast('Glasses are not connected');
+      return;
+    }
+    final typed = _textController.text.trim();
+    setState(() => _askingYesNo = true);
+    final result = await YesNoService.instance.ask(
+      typed.isEmpty ? 'Can you read this question?' : typed,
+    );
+    if (!mounted) return;
+    setState(() => _askingYesNo = false);
+    _toast(result == null
+        ? 'No answer (timeout, cancelled or disconnected)'
+        : 'Answer: ${result.answer.name}, by ${result.source.name}');
   }
 
   void _toast(String message) {
@@ -185,9 +212,17 @@ class _DebugPageSate extends State<DebugPage> {
       _showInfoSnackBar('Glasses are not connected');
       return;
     }
+    // With the id of the last notification: a bare 4C reuses whatever
+    // the previous command left in the glasses' buffer as the id.
+    final last = bluetoothManager.lastNotification;
+    if (last == null) {
+      _showInfoSnackBar('Aucune notification envoyée à effacer');
+      return;
+    }
     // Both temples, for the same reason 0x4B goes to both.
-    await bluetoothManager.sendCommandToGlasses([Commands.CLEAR_NOTIFICATION]);
-    _showInfoSnackBar('0x4C envoyé aux deux branches');
+    await bluetoothManager
+        .sendCommandToGlasses(ClearNotification.build(last.msgId));
+    _showInfoSnackBar('0x4C (id ${last.msgId}) envoyé aux deux branches');
   }
 
   /// Hands what the lens is showing to the share sheet, as a PNG.
@@ -336,7 +371,18 @@ class _DebugPageSate extends State<DebugPage> {
     }
     await Future.delayed(const Duration(milliseconds: 200));
     await bluetoothManager.setMicrophone(true);
+    try {
+      await _playTranslateDemo(tr);
+    } finally {
+      // Closed even when the demo fails half-way: left open, the microphone
+      // stays open on the glasses.
+      await bluetoothManager.setMicrophone(false);
+    }
+    await Future.delayed(const Duration(milliseconds: 500));
+    await bluetoothManager.rightGlass?.sendData([0x18]);
+  }
 
+  Future<void> _playTranslateDemo(Translate tr) async {
     final demoText = [
       "Hello and welcome to G1 Extended",
       "These glasses cured my autism!",
@@ -367,9 +413,6 @@ class _DebugPageSate extends State<DebugPage> {
       await Future.delayed(const Duration(seconds: 4));
     }
     await bluetoothManager.sendCommandToGlasses(tr.buildStopCommand());
-    await bluetoothManager.setMicrophone(false);
-    await Future.delayed(const Duration(milliseconds: 500));
-    await bluetoothManager.rightGlass?.sendData([0x18]);
   }
 
   @override
@@ -470,6 +513,8 @@ class _DebugPageSate extends State<DebugPage> {
           // The status byte is the open question on the text command: this
           // app sends 0x30, two other implementations compose 0x31, and the
           // plain-text mode is 0x71. Same sentence, three bytes, one lens.
+          // With 0x71 the taps on the page are no longer reported (analysed
+          // in the firmware 1.6.6).
           const Text(
             'Octet de statut, à comparer sur les lunettes',
             style: TextStyle(fontSize: 12),
@@ -490,7 +535,7 @@ class _DebugPageSate extends State<DebugPage> {
               OutlinedButton(
                 onPressed: () =>
                     _sendTextWithStatus(TextMessage.statusTextShow),
-                child: const Text('0x71'),
+                child: const Text('0x71 sans appuis'),
               ),
             ],
           ),
@@ -549,6 +594,11 @@ class _DebugPageSate extends State<DebugPage> {
                 ],
               );
             },
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: _askYesNo,
+            child: Text(_askingYesNo ? 'Cancel yes/no' : 'Ask yes/no'),
           ),
           const SizedBox(height: 20),
           // The dashboard's second pane, which nothing in this app has ever

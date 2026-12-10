@@ -1,8 +1,8 @@
-import 'dart:convert';
-
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/even_ai.dart';
 import 'package:flutter/foundation.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
+import 'package:g1_extended/models/g1/hash_commands.dart';
 
 // Define AIStatus and ScreenAction constants
 class AIStatus {
@@ -24,9 +24,18 @@ class TextMessage {
   /// [charsPerLine], and the three buttons in Settings → Debug.
   final int charactersPerLine;
 
-  TextMessage(this.text, {this.charactersPerLine = charsPerLine});
+  TextMessage(
+    this.text, {
+    this.charactersPerLine = charsPerLine,
+  });
 
-  /// The status byte this app has always sent: 0x30.
+  /// The status byte this app has always sent: 0x30, then 0x40 on the
+  /// last packet.
+  ///
+  /// Analysed in the firmware 1.6.6, statuses 0x30 to 0x60 leave the page in
+  /// a state where a single tap is reported to the phone (F5 01) and does
+  /// nothing else on the glasses. Everything that answers a tap on the
+  /// app's pages — a question, the music card — relies on that.
   static const int statusToday =
       AIStatus.DISPLAYING | ScreenAction.NEW_CONTENT;
 
@@ -42,6 +51,8 @@ class TextMessage {
   /// Plain text rather than an Even AI answer: 0x70 with the action bit.
   ///
   /// The one the SDK's own conformance vector uses for `send_text`.
+  /// Analysed in the firmware 1.6.6, a page sent with it no longer reports
+  /// taps: nothing that waits for a tap may use it.
   static const int statusTextShow = 0x71;
 
   List<int> _sendTextPacket({
@@ -51,7 +62,7 @@ class TextMessage {
     int screenStatus = ScreenAction.NEW_CONTENT | AIStatus.DISPLAYING,
     int seq = 0,
   }) {
-    List<int> textBytes = utf8.encode(textMessage);
+    List<int> textBytes = HashCommands.encode(textMessage);
 
     SendResultPacket result = SendResultPacket(
       command: Commands.SEND_RESULT,
@@ -105,29 +116,24 @@ class TextMessage {
     );
   }
 
-  List<String> _formatTextLines(String textMessage) {
-    final int maxLineLength = charactersPerLine;
-    List<String> words = textMessage.split(' ');
-    List<String> lines = [];
-    String currentLine = '';
+  /// Five lines to a page, and never fewer than one page.
+  ///
+  /// This read `((lines + 4) / 5).ceil()`, a rounding-up written twice: the
+  /// division was not an integer one, so two to five lines came out as two
+  /// pages, six to ten as three. The glasses were told of a page that never
+  /// came, and the streaming path asked for lines past the end of the text.
+  @visibleForTesting
+  static int pagesFor(int lineCount) =>
+      lineCount <= 0 ? 1 : (lineCount + 4) ~/ 5;
 
-    for (String word in words) {
-      if ((currentLine + word).length <= maxLineLength) {
-        currentLine += (currentLine.isEmpty ? '' : ' ') + word;
-      } else {
-        lines.add(currentLine);
-        currentLine = word;
-      }
-    }
-    if (currentLine.isNotEmpty) {
-      lines.add(currentLine);
-    }
-    return lines;
-  }
+  /// The text as lens lines. See [LensLayout.wrap] for why a line break in
+  /// the text is honoured rather than counted as part of a word.
+  List<String> _formatTextLines(String textMessage) =>
+      LensLayout.wrap(textMessage, charactersPerLine);
 
   List<List<int>> constructSendText() {
     List<String> lines = _formatTextLines(text);
-    int totalPages = ((lines.length + 4) / 5).ceil(); // 5 lines per page
+    int totalPages = pagesFor(lines.length);
 
     List<List<int>> packets = [];
 
@@ -188,7 +194,7 @@ class TextMessage {
   /// Used during streaming to avoid re-sending all pages on every update.
   List<int> constructStreamingText() {
     List<String> lines = _formatTextLines(text);
-    int totalPages = ((lines.length + 4) / 5).ceil();
+    int totalPages = pagesFor(lines.length);
 
     // Get the last page's lines
     int lastPageStart = (totalPages - 1) * 5;

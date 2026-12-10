@@ -6,10 +6,11 @@ import 'package:g1_extended/widgets/pixel_art.dart';
 
 /// What arrived while you were not looking.
 ///
-/// The lens shows a notification once and moves on; tapping the left temple
-/// walks back through the same list this screen shows. Here it can actually
-/// be read — and a tap sends any entry back to the lens, which is the same
-/// act as the temple tap, just aimed.
+/// The lens shows a notification once and moves on. Here it can actually
+/// be read, and a tap sends any entry back to the lens. Not from the
+/// temples: a tap on the dashboard or the idle lens never reaches the
+/// phone (analysed in the firmware 1.6.6), so a temple tap cannot recall
+/// one.
 class NotificationHistoryScreen extends StatefulWidget {
   const NotificationHistoryScreen({super.key});
 
@@ -129,8 +130,7 @@ class _Empty extends StatelessWidget {
               SizedBox(height: 16),
               Text(
                 'Nothing yet.\n\nNotifications are kept here for six hours. '
-                'Tap the left temple to call the latest back onto the lens; '
-                'tap again to walk further back.',
+                'Tap one to put it back on the lens.',
                 textAlign: TextAlign.center,
               ),
             ],

@@ -44,6 +44,24 @@ class SettingsBackup {
     'right',
     'leftName',
     'rightName',
+    // What was read off that pair, for the same reason: another install
+    // would show a serial number and firmware that are not its glasses'.
+    'glasses_advertised_serial_left',
+    'glasses_advertised_serial_right',
+    'glasses_serial_left',
+    'glasses_serial_right',
+    'glasses_firmware_left',
+    'glasses_firmware_right',
+    // Feedback is a message from this install, not a setting: restored
+    // elsewhere it would be sent a second time, and the invitation would
+    // count another phone's days of use.
+    'feedback_outbox_v1',
+    'feedback_outbox_last_flush',
+    'feedback_draft_v1',
+    'feedback_invite_first_open',
+    'feedback_invite_last_day',
+    'feedback_invite_days',
+    'feedback_invite_done',
   ];
 
   /// Hive boxes worth carrying: user content and user filters.
