@@ -1292,6 +1292,13 @@ class BluetoothManager {
     // A note slot is a channel this app already knows works; keep it fresh
     // in parallel with the 0x4B send below rather than waiting for the next
     // periodic sync, up to a minute away.
+    //
+    // Not during a trip. Analysed in the firmware 1.6.6, a notification
+    // (screen 4) takes the lens from the navigation screen, which is then
+    // closed; the notes are left alone as the official app leaves them.
+    // Both catch up at the first sync after the trip, and the history has
+    // the notification meanwhile.
+    if (NavigationService.singleton.isNavigating) return;
     unawaited(writeNoteSlots());
 
     if (!isConnected) return;
