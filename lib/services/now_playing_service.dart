@@ -238,6 +238,10 @@ class NowPlayingService {
     // does not need the next song announced over the turn they are taking.
     if (_lens.directionsUnderWay) return true;
 
+    // Glasses away: nothing to show, but still consumed. The track is not
+    // recorded, so the next one is announced once they are back.
+    if (!_lens.connected) return true;
+
     final track = format(notification.title, notification.content);
     if (track == null) return true;
 
@@ -469,6 +473,13 @@ class NowPlayingService {
   Future<void> _showMessage(String text) => _display(text, isCard: false);
 
   Future<void> _display(String text, {required bool isCard}) async {
+    // With the display switched off the glasses are in silent mode, which
+    // closes any text within a second (analysed in the firmware 1.6.6): a
+    // card would only flash.
+    if (!await _lens.displayEnabled()) {
+      debugPrint('NowPlayingService: display switched off, card not shown');
+      return;
+    }
     // The version is taken by the call itself, synchronously, before its
     // first await: read now it is this text's, read after the await it may
     // already belong to whatever replaced it.
@@ -542,6 +553,11 @@ abstract interface class NowPlayingLens {
   /// True while a trip owns the lens.
   bool get directionsUnderWay;
 
+  bool get connected;
+
+  /// The display switch of the settings, read fresh.
+  Future<bool> displayEnabled();
+
   /// Sends priority text; [textVersion] moves synchronously, before the
   /// first await.
   Future<void> show(String text);
@@ -560,6 +576,13 @@ class _GlassesLens implements NowPlayingLens {
   bool get directionsUnderWay =>
       NavigationService.singleton.isNavigating ||
       NativeNavigation.singleton.isOpen;
+
+  @override
+  bool get connected => BluetoothManager.singleton.isConnected;
+
+  @override
+  Future<bool> displayEnabled() =>
+      BluetoothManager.singleton.isGlassesDisplayEnabled();
 
   @override
   Future<void> show(String text) =>

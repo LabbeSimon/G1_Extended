@@ -21,6 +21,14 @@ class _Lens implements NowPlayingLens {
   bool get directionsUnderWay => directions;
 
   @override
+  bool connected = true;
+
+  bool display = true;
+
+  @override
+  Future<bool> displayEnabled() async => display;
+
+  @override
   Future<void> show(String text) async {
     version++;
     shown.add(text);
@@ -199,6 +207,34 @@ void main() {
         lens.version++; // something else took the lens
         unawaited(service.handle(_spotify('A', 'One', removed: true)));
         async.elapse(const Duration(seconds: 10));
+        expect(lens.closes, 0);
+      });
+    });
+
+    test('glasses away: consumed, not shown, announced once back', () {
+      fakeAsync((async) {
+        final lens = _Lens()..connected = false;
+        final service = NowPlayingService.test(lens);
+        bool? consumed;
+        service.handle(_spotify('A', 'One')).then((c) => consumed = c);
+        async.elapse(const Duration(seconds: 1));
+        expect(consumed, isTrue, reason: 'not an alert for the history');
+        expect(lens.shown, isEmpty);
+
+        lens.connected = true;
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 1));
+        expect(lens.shown, hasLength(1));
+      });
+    });
+
+    test('display switched off: no card to flash', () {
+      fakeAsync((async) {
+        final lens = _Lens()..display = false;
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 10));
+        expect(lens.shown, isEmpty);
         expect(lens.closes, 0);
       });
     });

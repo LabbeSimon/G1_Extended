@@ -1243,8 +1243,9 @@ class BluetoothManager {
     // A player's notification is rewritten as the position advances, so it
     // is not an alert either: left on the ordinary path, one song flashes
     // the lens over and over. NowPlayingService announces a track change
-    // and swallows the rest.
-    if (isConnected && await NowPlayingService.singleton.handle(notification)) {
+    // and swallows the rest — with the glasses away too, or every rewrite
+    // would go into the history and push the real notifications out.
+    if (await NowPlayingService.singleton.handle(notification)) {
       return;
     }
 
@@ -1663,6 +1664,9 @@ class BluetoothManager {
     // Stop background service on explicit user-initiated disconnect
     if (stopService) _stopBackgroundService();
   }
+
+  /// See [_isGlassesDisplayEnabled].
+  Future<bool> isGlassesDisplayEnabled() => _isGlassesDisplayEnabled();
 
   /// Whether the user wants content pushed to the glasses display at all.
   /// Stored locally; defaults to enabled.
