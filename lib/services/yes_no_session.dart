@@ -90,6 +90,10 @@ class YesNoSession implements YesNoSink {
   Future<void> get finished => _done.future;
 
   Future<YesNoResult?> run() async {
+    // Cancelled before it ran — a newer question came while this one was
+    // still being set up. Showing it now would put it over the newer one,
+    // and completing again would throw.
+    if (_finishing) return _done.future;
     if (!lens.isConnected) {
       _finishing = true;
       _done.complete(null);

@@ -625,6 +625,30 @@ void main() {
       });
     });
 
+    for (final connected in [true, false]) {
+      test('cancelled before it runs: nothing shown, completed once '
+          '(${connected ? 'connected' : 'glasses gone'})', () {
+        fakeAsync((async) {
+          final s = session(async, connected: connected);
+          var finished = 0;
+          s.finished.then((_) => finished++);
+          // A newer question cancels this one while it waits on the wake
+          // word's pause, before run().
+          s.cancel();
+          async.flushMicrotasks();
+          Object? result = 'pending';
+          s.run().then((r) => result = r);
+          async.elapse(const Duration(seconds: 20));
+          expect(result, isNull);
+          expect(finished, 1);
+          expect(lens.shown, 0);
+          expect(voice.started, isFalse);
+          // No timer left behind to fire on a later question.
+          expect(async.pendingTimers, isEmpty);
+        });
+      });
+    }
+
     test('answers after the end are ignored', () {
       fakeAsync((async) {
         final results = <YesNoResult?>[];
