@@ -176,6 +176,33 @@ void main() {
       });
     });
 
+    test('the player goes away: its card comes down at once', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 2));
+        unawaited(service.handle(_spotify('A', 'One', removed: true)));
+        async.flushMicrotasks();
+        expect(lens.closes, 1);
+        async.elapse(const Duration(seconds: 10));
+        expect(lens.closes, 1);
+      });
+    });
+
+    test('the player goes away after its card: nothing to close', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 2));
+        lens.version++; // something else took the lens
+        unawaited(service.handle(_spotify('A', 'One', removed: true)));
+        async.elapse(const Duration(seconds: 10));
+        expect(lens.closes, 0);
+      });
+    });
+
     test('zapping: the track settled on is announced at the end', () {
       fakeAsync((async) {
         final lens = _Lens();

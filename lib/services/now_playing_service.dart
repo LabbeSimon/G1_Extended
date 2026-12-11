@@ -222,7 +222,15 @@ class NowPlayingService {
     if (!await isEnabled()) return true;
 
     if (notification.hasRemoved == true) {
+      // The player went away with its card still up: the timed close is
+      // about to be called off, so the card comes down now, if it is still
+      // what this service left on the lens.
+      final drawn = _drawnVersion;
+      final onLens = drawn != null &&
+          drawn == _lens.textVersion &&
+          !_lens.directionsUnderWay;
       await _clear();
+      if (onLens) await _closeLens();
       return true;
     }
 
