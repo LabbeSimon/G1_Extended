@@ -127,9 +127,25 @@ class CaptionsSession {
   }
 
   /// The recogniser heard [text]; [isFinal] closes the sentence.
-  Future<void> heard(String text, {bool isFinal = false}) async {
+  ///
+  /// [revises]: [text] is a better hearing of a sentence already closed,
+  /// Home Assistant's after Vosk's. It takes that sentence's place in the
+  /// transcript if it is still there, and is dropped otherwise: a sentence
+  /// scrolled off the lens is not brought back.
+  Future<void> heard(String text, {bool isFinal = false, String? revises}) async {
     final trimmed = text.trim();
     if (_closed || trimmed.isEmpty) return;
+    if (revises != null) {
+      final at = _committed.lastIndexOf(revises.trim());
+      if (at < 0) return;
+      report.revisions++;
+      _committed = _tail(_committed.replaceRange(
+          at, at + revises.trim().length, trimmed));
+      report.transcriptLength = transcript.length;
+      _message = null;
+      await _show(_tail(transcript));
+      return;
+    }
     report.texts++;
     if (isFinal) report.sentences++;
     if (trimmed.length > report.longestText) {
@@ -317,6 +333,9 @@ class CaptionsReport {
   int translations = 0;
   int translationFailures = 0;
 
+  /// Sentences Home Assistant heard better than Vosk and replaced.
+  int revisions = 0;
+
   /// Frames written, by command (`0F`, `0D`), and those that failed.
   final Map<String, int> framesSent = {};
   int framesFailed = 0;
@@ -348,6 +367,7 @@ class CaptionsReport {
         'sentences': sentences,
         'longestTextChars': longestText,
         'transcriptChars': transcriptLength,
+        'revisions': revisions,
         'translations': translations,
         'translationFailures': translationFailures,
         'framesSent': framesSent,

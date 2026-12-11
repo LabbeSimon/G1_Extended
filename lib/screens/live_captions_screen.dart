@@ -144,7 +144,7 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     final to = _translate ? _to : from;
     try {
       _session = await SpeechRecognitionService.singleton
-          .startLiveTranscription(language: spoken);
+          .startLiveTranscription(language: spoken, refine: true);
     } on SpeechModelMissingException {
       _notify('The ${spoken.languageLabel} speech model is not on the '
           'device: download it below or in Settings > Voice.');
@@ -207,7 +207,8 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     captions.microphone(_bluetooth.microphone.state);
 
     _textSubscription = _session!.heard.listen((heard) {
-      captions.heard(heard.text, isFinal: heard.isFinal);
+      captions.heard(heard.text,
+          isFinal: heard.isFinal, revises: heard.revises);
       if (mounted) setState(() => _caption = captions.transcript);
     });
 

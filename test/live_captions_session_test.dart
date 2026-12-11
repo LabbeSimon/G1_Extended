@@ -73,6 +73,25 @@ void main() {
       expect(texts(0x0F).last, Translate.layout(s.transcript));
     });
 
+    test('Home Assistant\'s hearing of a sentence takes Vosk\'s place',
+        () async {
+      final s = session()..start(tick: false);
+      await s.heard('l\'état calcul du serveur', isFinal: true);
+      await s.heard('et puis');
+      await s.heard('l\'état actuel du serveur',
+          isFinal: true, revises: 'l\'état calcul du serveur');
+      await s.idle;
+
+      expect(s.transcript, 'l\'état actuel du serveur et puis');
+      expect(texts(0x0F).last, Translate.layout(s.transcript));
+      expect(s.report.revisions, 1);
+      expect(s.report.sentences, 1, reason: 'a revision is not a sentence');
+
+      // A sentence no longer in the transcript is not brought back.
+      await s.heard('autre chose', isFinal: true, revises: 'disparu');
+      expect(s.transcript, 'l\'état actuel du serveur et puis');
+    });
+
     test('partials pile up while a write waits: only the latest goes out',
         () async {
       final gate = Completer<void>();

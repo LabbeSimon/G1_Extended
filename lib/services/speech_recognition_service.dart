@@ -1,20 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:vosk_flutter/vosk_flutter.dart' as vosk;
 
 import 'package:g1_extended/models/speech_model.dart';
+import 'package:g1_extended/services/ha_speech_to_text.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
 
-/// On-device speech recognition. No account, no API key, no network call.
+/// Speech recognition: on the device by default, or by the user's own Home
+/// Assistant when chosen in Settings → Voice.
 ///
 /// Two paths, because the two microphones behave differently:
 ///
 ///  * [transcribeBytes] handles a finished PCM buffer — this is what the G1
 ///    microphone gives us after LC3 decoding. The platform recognisers only
-///    accept a live microphone, so this path goes through Vosk.
+///    accept a live microphone, so this path goes through Vosk, or through
+///    Home Assistant's speech-to-text (Whisper) with Vosk as the fallback.
 ///  * [listenOnPhone] handles the phone microphone in real time and uses the
 ///    platform recogniser, which is more accurate and needs no model download.
 class SpeechRecognitionService {
@@ -34,7 +38,48 @@ class SpeechRecognitionService {
   /// Expects 16-bit little-endian mono samples at [glassesSampleRate].
   /// Returns an empty string when nothing intelligible was recognised, and
   /// throws [SpeechModelMissingException] if the offline model is not present.
+  ///
+  /// With Home Assistant chosen, the audio goes to the user's own Home
+  /// Assistant first; any failure — no network, a refusal, no answer in
+  /// [HaSpeechToText.timeoutFor] — is logged as such and Vosk answers
+  /// instead, so a question is never lost to the network.
   Future<String> transcribeBytes(Uint8List pcm) async {
+    final watch = Stopwatch()..start();
+    final audioMillis = pcm.length * 1000 ~/ (glassesSampleRate * 2);
+    String? fallback;
+    if (await SpeechEngine.chosen() == SpeechEngine.homeAssistant) {
+      try {
+        final language = (await VoskModelManager.chosen()).language;
+        final text =
+            await HaSpeechToText.singleton.transcribe(pcm, language: language);
+        debugPrint('SpeechRecognitionService: Home Assistant, '
+            '${watch.elapsedMilliseconds} ms for $audioMillis ms -> "$text"');
+        unawaited(SpeechRunReport(
+          engine: SpeechEngine.homeAssistant,
+          at: DateTime.now(),
+          millis: watch.elapsedMilliseconds,
+          audioMillis: audioMillis,
+        ).save());
+        return text;
+      } on HaSttException catch (e) {
+        fallback = e.reason;
+        debugPrint('SpeechRecognitionService: Home Assistant speech-to-text '
+            'failed ($fallback) after ${watch.elapsedMilliseconds} ms, '
+            'falling back to Vosk');
+      }
+    }
+    final text = await _transcribeWithVosk(pcm);
+    unawaited(SpeechRunReport(
+      engine: SpeechEngine.vosk,
+      at: DateTime.now(),
+      millis: watch.elapsedMilliseconds,
+      audioMillis: audioMillis,
+      fallbackReason: fallback,
+    ).save());
+    return text;
+  }
+
+  Future<String> _transcribeWithVosk(Uint8List pcm) async {
     final manager = VoskModelManager.singleton;
     final model = await manager.load(allowDownload: false);
 
@@ -55,7 +100,7 @@ class SpeechRecognitionService {
       final text = (jsonDecode(raw) as Map<String, dynamic>)['text'] as String?;
       final result = text?.trim() ?? '';
       debugPrint(
-        'SpeechRecognitionService: ${pcm.length} bytes -> "$result"',
+        'SpeechRecognitionService: Vosk, ${pcm.length} bytes -> "$result"',
       );
       return result;
     } catch (e) {
@@ -75,8 +120,14 @@ class SpeechRecognitionService {
   /// [language] is the model listened with, the chosen one by default:
   /// live captions listen in the language being spoken, which a
   /// translation may make another one.
+  ///
+  /// [refine]: with Home Assistant chosen in Settings → Voice, each
+  /// sentence Vosk closes is sent to it as well, and its text arrives
+  /// after Vosk's on [LiveTranscription.heard] as a revision
+  /// ([HeardText.revises]). Vosk stays the live voice: Whisper needs the
+  /// whole sentence, and about a second, to answer.
   Future<LiveTranscription> startLiveTranscription(
-      {SpeechModel? language}) async {
+      {SpeechModel? language, bool refine = false}) async {
     final manager = VoskModelManager.singleton;
     final model = language == null
         ? await manager.load(allowDownload: false)
@@ -87,7 +138,13 @@ class SpeechRecognitionService {
       model: model,
       sampleRate: glassesSampleRate,
     );
-    return LiveTranscription._(recognizer);
+    SentenceRefiner? refiner;
+    if (refine && await SpeechEngine.chosen() == SpeechEngine.homeAssistant) {
+      final lang = (language ?? await VoskModelManager.chosen()).language;
+      refiner = (pcm) =>
+          HaSpeechToText.singleton.transcribe(pcm, language: lang);
+    }
+    return LiveTranscription._(recognizer, refiner: refiner);
   }
 
   /// Listens on the phone microphone and returns what was said.
@@ -247,9 +304,29 @@ class SpeechModelMissingException implements Exception {
 /// while speech is still flowing. Both are surfaced on [text] so the caller
 /// can display a caption that updates as the sentence is spoken.
 class LiveTranscription {
-  LiveTranscription._(this._recognizer);
+  LiveTranscription._(this._recognizer, {SentenceRefiner? refiner})
+      : _refiner = refiner;
 
   final vosk.Recognizer _recognizer;
+
+  /// A second, slower recogniser for each finished sentence; null for Vosk
+  /// alone.
+  final SentenceRefiner? _refiner;
+
+  /// The audio of the sentence under way, for [_refiner].
+  final BytesBuilder _sentence = BytesBuilder(copy: false);
+
+  /// Revisions go out in the order of their sentences.
+  Future<void> _refining = Future.value();
+
+  /// Once a revision failed: Vosk alone for the rest of the session, rather
+  /// than waiting on an unreachable server at every sentence.
+  bool _refinerFailed = false;
+
+  /// Longest sentence sent for revision; Vosk closes one at every pause, so
+  /// a longer one is someone talking without a breath, and stays Vosk's.
+  static const int _maxSentenceBytes =
+      SpeechRecognitionService.glassesSampleRate * 2 * 20;
   final StreamController<String> _controller =
       StreamController<String>.broadcast();
   final StreamController<HeardText> _heard =
@@ -269,6 +346,7 @@ class LiveTranscription {
     if (_closed || pcm.isEmpty) return;
 
     try {
+      if (_refiner != null && !_refinerFailed) _sentence.add(pcm);
       final endOfSentence = await _recognizer.acceptWaveformBytes(pcm);
       final raw = endOfSentence
           ? await _recognizer.getResult()
@@ -283,15 +361,41 @@ class LiveTranscription {
         _controller.add(trimmed);
         _heard.add(HeardText(trimmed, isFinal: endOfSentence));
       }
+      if (endOfSentence) {
+        final audio = _sentence.takeBytes();
+        if (trimmed.isNotEmpty) _refine(trimmed, audio);
+      }
     } catch (e) {
       debugPrint('LiveTranscription: chunk dropped: $e');
     }
+  }
+
+  /// Sends a sentence Vosk closed to [_refiner], and its text out as a
+  /// revision of Vosk's, unless it says the same or nothing.
+  void _refine(String heard, Uint8List audio) {
+    final refiner = _refiner;
+    if (refiner == null || _refinerFailed) return;
+    if (audio.isEmpty || audio.length > _maxSentenceBytes) return;
+    _refining = _refining.then((_) async {
+      if (_closed || _refinerFailed) return;
+      try {
+        final better = (await refiner(audio)).trim();
+        if (_closed || _heard.isClosed) return;
+        if (better.isEmpty || better == heard) return;
+        _heard.add(HeardText(better, isFinal: true, revises: heard));
+      } catch (e) {
+        _refinerFailed = true;
+        debugPrint('LiveTranscription: Home Assistant speech-to-text failed '
+            '($e), Vosk alone for the rest of the session');
+      }
+    });
   }
 
   /// Ends the session and releases the native recogniser.
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _sentence.clear();
     await _recognizer.dispose();
     await _controller.close();
     await _heard.close();
@@ -300,10 +404,17 @@ class LiveTranscription {
 
 /// One text from a [LiveTranscription].
 class HeardText {
-  const HeardText(this.text, {required this.isFinal});
+  const HeardText(this.text, {required this.isFinal, this.revises});
 
   final String text;
 
   /// The end of a sentence: Vosk heard a pause and will not revise it.
   final bool isFinal;
+
+  /// Set on a sentence Home Assistant heard better: the text Vosk gave for
+  /// it, which this one replaces.
+  final String? revises;
 }
+
+/// Transcribes a finished sentence, 16 kHz mono PCM16, a second time.
+typedef SentenceRefiner = Future<String> Function(Uint8List pcm);
