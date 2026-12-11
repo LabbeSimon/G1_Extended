@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:vosk_flutter/vosk_flutter.dart' as vosk;
 
+import 'package:g1_extended/models/speech_model.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
 
 /// On-device speech recognition. No account, no API key, no network call.
@@ -70,9 +71,16 @@ class SpeechRecognitionService {
   /// Feed it PCM chunks as they arrive from the glasses; it emits the text
   /// recognised so far, refining as more audio comes in. Close the session
   /// when done so the native recogniser is released.
-  Future<LiveTranscription> startLiveTranscription() async {
+  ///
+  /// [language] is the model listened with, the chosen one by default:
+  /// live captions listen in the language being spoken, which a
+  /// translation may make another one.
+  Future<LiveTranscription> startLiveTranscription(
+      {SpeechModel? language}) async {
     final manager = VoskModelManager.singleton;
-    final model = await manager.load(allowDownload: false);
+    final model = language == null
+        ? await manager.load(allowDownload: false)
+        : await manager.loadOf(language);
     if (model == null) throw SpeechModelMissingException();
 
     final recognizer = await manager.plugin.createRecognizer(
@@ -244,9 +252,15 @@ class LiveTranscription {
   final vosk.Recognizer _recognizer;
   final StreamController<String> _controller =
       StreamController<String>.broadcast();
+  final StreamController<HeardText> _heard =
+      StreamController<HeardText>.broadcast();
 
   /// Text recognised so far, updated as audio is fed in.
   Stream<String> get text => _controller.stream;
+
+  /// The same, saying which texts close a sentence: after one, the next
+  /// text starts the following sentence rather than revising this one.
+  Stream<HeardText> get heard => _heard.stream;
 
   bool _closed = false;
 
@@ -267,6 +281,7 @@ class LiveTranscription {
 
       if (trimmed.isNotEmpty && !_controller.isClosed) {
         _controller.add(trimmed);
+        _heard.add(HeardText(trimmed, isFinal: endOfSentence));
       }
     } catch (e) {
       debugPrint('LiveTranscription: chunk dropped: $e');
@@ -279,5 +294,16 @@ class LiveTranscription {
     _closed = true;
     await _recognizer.dispose();
     await _controller.close();
+    await _heard.close();
   }
+}
+
+/// One text from a [LiveTranscription].
+class HeardText {
+  const HeardText(this.text, {required this.isFinal});
+
+  final String text;
+
+  /// The end of a sentence: Vosk heard a pause and will not revise it.
+  final bool isFinal;
 }

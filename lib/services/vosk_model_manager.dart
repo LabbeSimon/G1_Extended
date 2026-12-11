@@ -124,9 +124,13 @@ class VoskModelManager {
   /// therefore happens under a staging name and is renamed into place only
   /// once finished, which makes the final directory's existence proof that
   /// it is whole.
-  Future<String?> installedModelPath() async {
+  Future<String?> installedModelPath() => installedPathOf(_selected);
+
+  /// [installedModelPath] for any model, chosen or not: live captions
+  /// listen in the language spoken, which may not be the one chosen.
+  Future<String?> installedPathOf(SpeechModel speech) async {
     final appDir = await getApplicationDocumentsDirectory();
-    final modelDir = Directory('${appDir.path}/vosk-models/$modelName');
+    final modelDir = Directory('${appDir.path}/vosk-models/${speech.id}');
     if (!await modelDir.exists()) return null;
 
     // A model missing its acoustic data is not a model.
@@ -165,9 +169,34 @@ class VoskModelManager {
   /// when speech is actually used, where a failure is recoverable.
   ///
   /// Returns true when a complete model is on disk afterwards.
-  Future<bool> ensureDownloaded() async {
-    if (await isModelInstalled()) return true;
-    return await _download() != null;
+  Future<bool> ensureDownloaded() => ensureDownloadedOf(_selected);
+
+  /// [ensureDownloaded] for any model, chosen or not.
+  Future<bool> ensureDownloadedOf(SpeechModel speech) async {
+    if (await installedPathOf(speech) != null) return true;
+    return await _download(speech) != null;
+  }
+
+  /// Whether [speech] is on disk, chosen or not.
+  Future<bool> isInstalled(SpeechModel speech) async =>
+      await installedPathOf(speech) != null;
+
+  /// Models other than the chosen one, loaded for live captions.
+  final Map<String, Model> _others = {};
+
+  /// Loads [speech] without choosing it: the chosen model when it is that
+  /// one, otherwise a second model kept beside it. Never downloads; null
+  /// when it is not on disk or does not load.
+  Future<Model?> loadOf(SpeechModel speech) async {
+    await loadSelection();
+    if (speech.id == _selected.id) return load(allowDownload: false);
+    final loaded = _others[speech.id];
+    if (loaded != null) return loaded;
+    final path = await installedPathOf(speech);
+    if (path == null) return null;
+    final model = await _open(path);
+    if (model != null) _others[speech.id] = model;
+    return model;
   }
 
   /// Loads the model, downloading it first if [allowDownload] is set.
@@ -186,10 +215,16 @@ class VoskModelManager {
 
     if (path == null) {
       if (!allowDownload) return null;
-      path = await _download();
+      path = await _download(_selected);
       if (path == null) return null;
     }
 
+    return _model = await _open(path);
+  }
+
+  /// Hands the model at [path] to the native loader, behind the marker
+  /// that notices a load the process did not come back from.
+  Future<Model?> _open(String path) async {
     final marker = File('$path/$_loadAttemptMarker');
 
     if (await marker.exists()) {
@@ -201,9 +236,9 @@ class VoskModelManager {
 
     try {
       await marker.create(recursive: true);
-      _model = await _vosk.createModel(path);
+      final model = await _vosk.createModel(path);
       debugPrint('VoskModelManager: model loaded from $path');
-      return _model;
+      return model;
     } catch (e) {
       debugPrint('VoskModelManager: failed to load model: $e');
       return null;
@@ -218,7 +253,9 @@ class VoskModelManager {
     await deleteModel();
   }
 
-  Future<String?> _download() async {
+  Future<String?> _download(SpeechModel speech) async {
+    final modelName = speech.id;
+    final modelUrl = speech.url;
     if (_isDownloading) return null;
     _isDownloading = true;
     _setProgress(0.0);
@@ -349,6 +386,7 @@ class VoskModelManager {
   /// Removes the downloaded model from disk and frees it from memory.
   Future<void> deleteModel() async {
     _model = null;
+    _others.remove(modelName);
     final appDir = await getApplicationDocumentsDirectory();
     final modelDir = Directory('${appDir.path}/vosk-models/$modelName');
     if (await modelDir.exists()) await modelDir.delete(recursive: true);
