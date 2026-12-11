@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/experimental_features.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
@@ -13,6 +14,7 @@ import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_capture.dart';
+import 'package:g1_extended/services/navigation_log.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/services/speedometer_service.dart';
 
@@ -40,6 +42,7 @@ class NavigationService {
         _othersStandAside = NowPlayingService.singleton.yieldToDirections,
         _speed = (() => SpeedometerService.singleton.label),
         _now = DateTime.now,
+        _log = NavigationLog.singleton,
         _leftHandTraffic = (() => _drivesOnTheLeft) {
     _listenToNative(GlassesEventLog.instance.changes
         .where((events) => events.isNotEmpty)
@@ -59,6 +62,7 @@ class NavigationService {
     String? Function()? speed,
     DateTime Function()? now,
     Stream<int>? wearerEvents,
+    NavigationLog? log,
   })  : _native = native,
         _showText = showText,
         _clearText = clearText,
@@ -68,6 +72,7 @@ class NavigationService {
         _othersStandAside = othersStandAside ?? (() async {}),
         _speed = speed ?? (() => null),
         _now = now ?? DateTime.now,
+        _log = log ?? NavigationLog.singleton,
         _leftHandTraffic = (() => false) {
     _listenToNative(wearerEvents ?? const Stream.empty());
   }
@@ -95,6 +100,10 @@ class NavigationService {
   final String? Function() _speed;
   final DateTime Function() _now;
   final bool Function() _leftHandTraffic;
+
+  /// Notifications read, and what became of them, for the diagnostic
+  /// report.
+  final NavigationLog _log;
 
   /// Apps whose ongoing notification is a turn instruction.
   static const Map<String, String> supportedApps = {
@@ -132,6 +141,11 @@ class NavigationService {
   /// retries, which must not be paid on every update.
   static const Duration nativeRetryAfter = Duration(minutes: 1);
 
+  /// After the screen opened but its maps could not be got across, text is
+  /// used for longer: trying again means up to [NativeNavigation.mapsDeadline]
+  /// of waiting animation on the lens.
+  static const Duration mapsRetryAfter = Duration(minutes: 5);
+
   /// A safety net only: a trip ends when the navigation app removes its
   /// notification. Maps can stay silent for over a minute on foot between
   /// two distance steps, so this is long.
@@ -155,6 +169,11 @@ class NavigationService {
   bool _arrivalSent = false;
   DateTime? _lastSent;
   DateTime? _nativeRefusedAt;
+  Duration _nativeRetryAfter = nativeRetryAfter;
+
+  /// The screen stayed on its waiting animation: the text says so above
+  /// the direction until the screen works again.
+  bool _mapsStuck = false;
 
   /// The send under way, if any. Whatever takes the lens down waits for
   /// it, or a screen opened or a text sent during the take-down would stay
@@ -240,6 +259,8 @@ class NavigationService {
     // keeper shows the trip again in the new one.
     await _takeDown();
     _nativeRefusedAt = null;
+    _nativeRetryAfter = nativeRetryAfter;
+    _mapsStuck = false;
   }
 
   static bool get _drivesOnTheLeft {
@@ -290,14 +311,31 @@ class NavigationService {
       );
     }
 
+    void log(String verdict, [NavigationRoute? route]) => _log.notification(
+          package: package,
+          title: notification.title,
+          content: notification.content,
+          ongoing: notification.onGoing == true,
+          verdict: verdict,
+          icon: route?.icon,
+          distance: route?.distance,
+          road: route?.road,
+          arrived: route?.arrived ?? false,
+        );
+
     if (notification.hasRemoved == true && _isTrip(notification)) {
+      log('trip removed');
       _tripRemoved();
       return true;
     }
-    if (!isNavigation(notification)) return false;
+    if (!isNavigation(notification)) {
+      if (supportedApps.containsKey(package)) log('not ongoing');
+      return false;
+    }
     if (notification.hasRemoved == true) return true;
     await _readSettings();
     if (!_enabled) {
+      log('directions off');
       if (_inTrip) await _endTrip();
       return true;
     }
@@ -307,12 +345,20 @@ class NavigationService {
       notification.content,
       leftHandTraffic: _leftHandTraffic(),
     );
-    if (route == null) return true;
+    if (route == null) {
+      log('empty');
+      return true;
+    }
 
     // Another ongoing notification from the same app — location sharing,
     // a GPS search — is not the trip, and must neither start one nor
     // replace its instruction.
-    if (!_isTrip(notification) && !route.isGuidance) return true;
+    if (!_isTrip(notification) && !route.isGuidance) {
+      log('not guidance, no trip', route);
+      return true;
+    }
+    if (!_inTrip) _log.state('trip', supportedApps[package]);
+    log(route.isGuidance ? 'guidance' : 'not guidance, kept', route);
 
     _tripId = notification.id;
     _tripPackage = package;
@@ -476,6 +522,7 @@ class NavigationService {
         _shownKey = key;
         _shownNative = true;
         _nativeTextVersion = version;
+        _mapsStuck = false;
         if (update.route.arrived && !_arrivalSent) {
           _arrivalSent = true;
           await _native.arrive(
@@ -483,7 +530,14 @@ class NavigationService {
         }
         return;
       }
+      // A screen that stayed on its waiting animation is tried again
+      // later than one refused outright, and the text says why it is text.
+      _mapsStuck = _native.lastFailure == NavigationFailure.maps;
+      _nativeRetryAfter = _mapsStuck ? mapsRetryAfter : nativeRetryAfter;
       debugPrint('NavigationService: no navigation screen, using text');
+      _log.state('text instead',
+          '${_native.lastFailure?.name ?? 'refused'}, native screen again in '
+          '${_nativeRetryAfter.inMinutes} min');
       _nativeRefusedAt = now;
     }
 
@@ -496,7 +550,8 @@ class NavigationService {
     if (_shownNative || _native.isOpen) await _native.close();
     _shownNative = false;
 
-    final line = speed == null ? update.text : '${update.text}  ·  $speed';
+    var line = speed == null ? update.text : '${update.text}  ·  $speed';
+    if (_mapsStuck) line = '${LensText.navigationAsText.text}\n$line';
     // Directions bypass the display preference, silent mode lifted above:
     // someone who turned the display off is not navigating with it.
     await _showText(line);
@@ -511,7 +566,7 @@ class NavigationService {
     // arrow, rather than swapping the screen for text and back.
     if (!update.route.isGuidance && !_shownNative) return false;
     final refused = _nativeRefusedAt;
-    return refused == null || now.difference(refused) >= nativeRetryAfter;
+    return refused == null || now.difference(refused) >= _nativeRetryAfter;
   }
 
   /// Takes down whatever this trip put on the lens, once the send under
@@ -550,6 +605,9 @@ class NavigationService {
     _quietFor = null;
     _arrivalSent = false;
     _nativeRefusedAt = null;
+    _nativeRetryAfter = nativeRetryAfter;
+    _mapsStuck = false;
+    if (wasInTrip) _log.state('trip over');
     if (wasInTrip || _native.isOpen || _sending != null) await _takeDown();
     if (_tripOnLens) {
       _tripOnLens = false;

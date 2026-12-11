@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_capture.dart';
+import 'package:g1_extended/services/navigation_log.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 
 /// Answers as the glasses do: 0 for open, route and arrival, 1 for exit,
@@ -18,6 +20,9 @@ import 'package:g1_extended/services/navigation_service.dart';
 class _Link implements TeleprompterLink {
   bool refuse = false;
   bool silentHeartbeat = false;
+
+  /// Every map's last packet answered 1: one packet went missing.
+  bool refuseMaps = false;
 
   /// How long each answer takes: a poor link.
   Duration lag = Duration.zero;
@@ -41,7 +46,9 @@ class _Link implements TeleprompterLink {
     final map = frame[4] == NavigationProtocol.smallMapSub ||
         frame[4] == NavigationProtocol.wideMapSub;
     if (frame[0] != NavigationProtocol.command) return null;
-    if (map) return [0x0A, 10, 0, frame[3], frame[4], 0, 0, 0, 0, 0];
+    if (map) {
+      return [0x0A, 10, 0, frame[3], frame[4], 0, 0, 0, 0, refuseMaps ? 1 : 0];
+    }
     sent.add((side, frame[4]));
     if (lag > Duration.zero) await Future.delayed(lag);
     if (frame[4] == NavigationProtocol.heartbeatSub) {
@@ -68,7 +75,8 @@ ServiceNotificationEvent _maps(int id, String? title, String? content,
 /// One trip's worth of stand-ins, on a clock the test moves.
 class _Rig {
   _Rig(FakeAsync async, {String? Function()? speed, DateTime Function()? now}) {
-    native = NativeNavigation(link: link, wearerEvents: events.stream);
+    native =
+        NativeNavigation(link: link, wearerEvents: events.stream, log: log);
     service = NavigationService.test(
       native: native,
       showText: (line) async {
@@ -89,8 +97,11 @@ class _Rig {
       now: now ?? () => _start.add(async.elapsed),
       speed: speed,
       wearerEvents: events.stream,
+      log: log,
     );
   }
+
+  final log = NavigationLog.inMemory();
 
   static final DateTime _start = DateTime(2026, 12, 9, 8);
   final link = _Link();
@@ -371,6 +382,66 @@ void main() {
         rig.end();
         async.flushMicrotasks();
         expect(rig.clears, 1);
+      });
+    });
+
+    // The glasses opened the screen but never got its maps whole: it stayed
+    // on "your route is being generated". It is closed, the directions go
+    // to text under a line saying why, and the screen is not tried again
+    // for five minutes.
+    test('maps that never get across: text with the reason, screen later',
+        () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.link.refuseMaps = true;
+        rig.post(_maps(1, '200 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(seconds: 30));
+        expect(rig.native.isOpen, isFalse);
+        expect(rig.link.count(NavigationProtocol.exitSub), 2);
+        expect(rig.texts, [
+          '${LensText.navigationAsText.text}\n200 m\nTournez à droite vers Rue X'
+        ]);
+        expect(rig.log.entries.map((e) => e['what']),
+            containsAll(['open', 'maps not taken', 'closed', 'text instead']));
+        final starts = rig.link.count(NavigationProtocol.startSub);
+
+        rig.post(_maps(1, '150 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(minutes: 2));
+        expect(rig.link.count(NavigationProtocol.startSub), starts,
+            reason: 'not tried again after a minute, as after a refusal');
+        expect(rig.texts.last, startsWith(LensText.navigationAsText.text));
+
+        rig.link.refuseMaps = false;
+        async.elapse(const Duration(minutes: 3, seconds: 5));
+        rig.post(_maps(1, '100 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(seconds: 5));
+        expect(rig.link.count(NavigationProtocol.startSub), starts + 2);
+        expect(rig.native.isOpen, isTrue);
+
+        rig.end();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('notifications go into the log, a new distance alone does not', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.post(_maps(2, 'Partage de position', 'Marie voit votre position'));
+        rig.post(_maps(1, '200 m', 'Tournez à droite vers Rue X'));
+        rig.post(_maps(1, '180 m', 'Tournez à droite vers Rue X'));
+        rig.post(_maps(1, '50 m', 'Tournez à gauche vers Rue Y'));
+        async.elapse(const Duration(seconds: 3));
+        final read = rig.log.entries
+            .where((e) => e['type'] == 'notification')
+            .map((e) => '${e['verdict']} ${e['distance']}')
+            .toList();
+        expect(read, [
+          'not guidance, no trip ',
+          'guidance 200 m',
+          'guidance 50 m',
+        ]);
+        rig.end();
+        async.flushMicrotasks();
       });
     });
 

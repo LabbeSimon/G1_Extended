@@ -151,6 +151,9 @@ enum LensText {
   nextTrack(LensZone.screen),
   previousTrack(LensZone.screen),
 
+  // Directions.
+  navigationAsText(LensZone.line),
+
   // Notes and the notification history.
   templeHint(LensZone.note),
   clocks(LensZone.label),
@@ -367,6 +370,7 @@ const Map<LensText, String> _english = {
   LensText.playPause: 'Play / pause',
   LensText.nextTrack: 'Next track',
   LensText.previousTrack: 'Previous track',
+  LensText.navigationAsText: 'Map screen stuck: text directions',
   LensText.templeHint:
       'Hold a temple and speak:\none side asks Even AI,\nthe other saves a note',
   LensText.clocks: 'Clocks',
@@ -505,6 +509,7 @@ const Map<LensText, String> _french = {
   LensText.playPause: 'Lecture / pause',
   LensText.nextTrack: 'Titre suivant',
   LensText.previousTrack: 'Titre précédent',
+  LensText.navigationAsText: 'Écran GPS bloqué : guidage en texte',
   LensText.templeHint: 'Maintenez une branche et parlez :\n'
       'l\'une interroge Even AI,\nl\'autre garde une note',
   LensText.clocks: 'Horloges',
