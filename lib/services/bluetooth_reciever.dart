@@ -65,6 +65,23 @@ class BluetoothReciever {
 
   static int _noteKey(VoiceNote note) => note.crc ?? -note.index;
 
+  /// The LC3 decoder and the speech recogniser every capture goes through,
+  /// the left temple's and the right's alike. Replaced in tests.
+  @visibleForTesting
+  Future<Uint8List> Function(Uint8List encoded) decodeAudio = LC3.decodeLC3;
+  @visibleForTesting
+  Future<String> Function(Uint8List pcm) transcribeAudio =
+      (pcm) => SpeechRecognitionService.singleton.transcribeBytes(pcm);
+
+  /// Starts expecting recording [index] as if the list had just offered
+  /// it, for a test with no right temple to send the fetch to.
+  @visibleForTesting
+  void expectVoiceNoteForTest(int index, {int? crc}) {
+    _noteDownload = VoiceNoteDownload(index);
+    _noteDownloadCrc = crc;
+    _noteDownloadStarted = DateTime.now();
+  }
+
   bool get _noteDownloadInFlight {
     final started = _noteDownloadStarted;
     return _noteDownload != null &&
@@ -355,7 +372,7 @@ class BluetoothReciever {
         break;
       case Commands.QUICK_NOTE_ADD:
         debugPrint('[$side] 0x1E QUICK_NOTE_ADD, ${data.length} bytes');
-        handleQuickNoteAudioData(side, data);
+        unawaited(handleQuickNoteAudioData(side, data));
         break;
 
       default:
@@ -508,6 +525,7 @@ class BluetoothReciever {
       return;
     }
 
+    // The left temple's hold is a question: it goes to the assistant.
     final kept = await _decodeKept(side: side, raw: raw, encoded: audio);
     await _transcribeKept(
       side: side,
@@ -570,9 +588,9 @@ class BluetoothReciever {
       case 23:
       case 24:
         // A hold (0x17) and its release (0x18), never a tap. They come from
-        // the temple that runs Even AI, whichever side that is; a hold on
-        // the other one is the firmware's quick note, fetched through 0x21
-        // below. See TouchpadHold.
+        // the temple that runs Even AI, the left one: a question for the
+        // assistant. A hold on the right is the firmware's quick note, a
+        // dictated note, fetched through 0x21 below. See TouchpadHold.
         switch (TouchpadHold.step(event: subcmd, capturing: _isCapturing)) {
           case HoldStep.begin:
             await _beginDictation(side);
@@ -635,10 +653,10 @@ class BluetoothReciever {
   /// A 0x21 from the firmware: its flash holds recorded voice notes.
   ///
   /// The firmware records a quicknote on its own when the right touchbar is
-  /// held; this used to be discarded entirely, so those recordings piled up
-  /// in the glasses unheard. Now the newest is fetched, as Fahrplan does —
-  /// the announcement is a list, not a touchpad event, so acting on it
-  /// cannot double-toggle the dictation flow.
+  /// held: the right temple's dictation. Each one is fetched, kept,
+  /// transcribed and filed as a note and in the dictation history, never
+  /// sent to the assistant — the announcement is a list, not a touchpad
+  /// event, so acting on it cannot double-toggle the left temple's capture.
   void handleQuickNoteCommand(GlassSide side, List<int> data) {
     // A recording in flash and the live `F1` stream exclude each other
     // (analysed in firmware 1.6.6), so this is never the speech a running
@@ -701,7 +719,7 @@ class BluetoothReciever {
   /// `1E len len ? 02 total(LE16) index(LE16) id payload`. The transfer is
   /// done once as many packets as `total` have been counted, not when a
   /// particular index shows up — the firmware does not flag the last one.
-  void handleQuickNoteAudioData(GlassSide side, List<int> data) async {
+  Future<void> handleQuickNoteAudioData(GlassSide side, List<int> data) async {
     if (data.length > 4 && data[4] == NoteSubCommands.REQUEST_AUDIO_INFO) {
       handleQuickNoteCommand(side, data); // The answer to a list request.
       return;
@@ -807,6 +825,7 @@ class BluetoothReciever {
       await bt.rightGlass?.sendData(note.buildDeleteCommand(_noteSyncId++));
     }
 
+    // The right temple's hold is a dictated note: never a question.
     final kept = await _decodeKept(side: side, raw: raw, encoded: encoded);
     await _transcribeKept(
       side: side,
@@ -853,7 +872,7 @@ class BluetoothReciever {
 
     Uint8List pcm = Uint8List(0);
     try {
-      pcm = await LC3.decodeLC3(encoded);
+      pcm = await decodeAudio(encoded);
     } catch (e) {
       debugPrint('[$side] LC3 decoding failed: $e');
     }
@@ -913,8 +932,7 @@ class BluetoothReciever {
     }
 
     try {
-      final transcript =
-          await SpeechRecognitionService.singleton.transcribeBytes(pcm);
+      final transcript = await transcribeAudio(pcm);
       debugPrint('[$side] Transcribed: "$transcript"');
 
       if (transcript.trim().isEmpty) {

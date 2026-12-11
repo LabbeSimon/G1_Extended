@@ -68,8 +68,8 @@ enum LensText {
   recordingNotDecoded(LensZone.screen),
   noSpeechModel(LensZone.page),
   transcriptionFailed(LensZone.screen),
-  notedInSlot(LensZone.line),
-  notedOnPhone(LensZone.line),
+  noteSaved(LensZone.line),
+  noAssistant(LensZone.page),
 
   // Voice commands.
   noted(LensZone.line),
@@ -287,8 +287,9 @@ const Map<LensText, String> _english = {
   LensText.noSpeechModel:
       'Recording saved.\nNo speech model — Settings > Voice.',
   LensText.transcriptionFailed: 'Transcription failed. The recording is kept.',
-  LensText.notedInSlot: 'Noted · slot {slot}',
-  LensText.notedOnPhone: 'Noted · on the phone',
+  LensText.noteSaved: 'Note saved',
+  LensText.noAssistant: 'No assistant set up: Settings > Assistant.\n'
+      'Your question is kept in Dictation.',
   LensText.noted: 'Noted',
   LensText.nothingToReplyTo: 'Nothing recent to reply to',
   LensText.replyRefused: 'The app refused the reply',
@@ -419,8 +420,9 @@ const Map<LensText, String> _french = {
       'Enregistrement gardé.\nAucun modèle vocal : Settings > Voice.',
   LensText.transcriptionFailed:
       'Échec de la transcription. L\'enregistrement est gardé.',
-  LensText.notedInSlot: 'Noté · emplacement {slot}',
-  LensText.notedOnPhone: 'Noté · sur le téléphone',
+  LensText.noteSaved: 'Note enregistrée',
+  LensText.noAssistant: 'Aucun assistant configuré : Settings > Assistant.\n'
+      'Votre question est gardée dans Dictation.',
   LensText.noted: 'Noté',
   LensText.nothingToReplyTo: 'Aucun message récent auquel répondre',
   LensText.replyRefused: 'L\'appli a refusé la réponse',
