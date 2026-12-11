@@ -712,17 +712,20 @@ class _HomeScreenState extends State<HomeScreen>
   /// from the home screen, the app had no AI at all. The line under the
   /// title is the instruction, or what is still missing.
   Widget _buildAssistantTile() {
-    final isClaude = _assistantProvider == AssistantProvider.claude;
     final subtitle = !_assistantSetUp
-        ? (isClaude
-            ? 'Not set up · paste a Claude key'
-            : 'Not set up · connect Home Assistant')
+        ? switch (_assistantProvider) {
+            AssistantProvider.claude => 'Not set up · paste a Claude key',
+            AssistantProvider.onDevice =>
+              'Not set up · on-device AI is not available on this phone',
+            AssistantProvider.homeAssistant =>
+              'Not set up · connect Home Assistant',
+          }
         : !_assistantOn
             ? 'Off · tap to turn it on'
             : _assistantNeedsModel
                 ? 'Needs the speech model · tap to set it up'
-                : '${isClaude ? 'Claude' : 'Home Assistant'} · hold the '
-                    'left temple and ask';
+                : '${AssistantService.providerName(_assistantProvider)} · '
+                    'hold the left temple and ask';
 
     return SizedBox(
       height: 84,

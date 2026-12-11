@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -7,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/l10n/lens_strings.dart';
+import 'package:g1_extended/services/aicore.dart';
 import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
@@ -34,6 +36,11 @@ enum AssistantProvider {
   /// Claude, through the Anthropic API with a key the user pastes in.
   claude,
 
+  /// Gemini Nano on the phone itself, through Android's AICore: no key, no
+  /// network, nothing leaves the phone. Claude may stand in when it cannot
+  /// answer, if the user allows it.
+  onDevice,
+
   /// The user's own Home Assistant, through its conversation agent: the
   /// built-in one, or any model added to it — Claude, Ollama — which shows
   /// up there as a `conversation.*` entity.
@@ -43,10 +50,11 @@ enum AssistantProvider {
 /// Sends a question to an assistant and brings back an answer short enough to
 /// read on a lens.
 ///
-/// Two providers, both the user's choice and both off until they turn one on:
-/// Claude with a key the user pasted, or their own Home Assistant. A model
-/// the user hosts goes through the second — added to Home Assistant, it is
-/// one more agent there — so no question need leave their network.
+/// Three providers, all the user's choice and all off until they turn one
+/// on: Claude with a key the user pasted, Gemini Nano on the phone through
+/// AICore, or their own Home Assistant. A model the user hosts goes through
+/// the last — added to Home Assistant, it is one more agent there — so no
+/// question need leave their network; with AICore, none leaves the phone.
 ///
 /// This is not the account-bound assistant that was carved out of the fork:
 /// there is no sign-in and no bundled credential. Claude here means an API key
@@ -62,6 +70,7 @@ class AssistantService {
   static const _modelKey = 'assistant_model';
   static const _promptKey = 'assistant_prompt';
   static const _apiKeyKey = 'assistant_api_key';
+  static const _claudeFallbackKey = 'assistant_aicore_fallback';
 
   /// Claude's endpoint and the version header it requires. The host is fixed
   /// here, not typed by the user: it is the one address this app adds to the
@@ -151,17 +160,49 @@ class AssistantService {
     final prefs = await SharedPreferences.getInstance();
     // 'openai' was the self-hosted provider, now reached through Home
     // Assistant; whoever had it set falls back to Claude, off until a key.
-    return prefs.getString(_providerKey) == 'ha'
-        ? AssistantProvider.homeAssistant
-        : AssistantProvider.claude;
+    return switch (prefs.getString(_providerKey)) {
+      'ha' => AssistantProvider.homeAssistant,
+      'aicore' => AssistantProvider.onDevice,
+      _ => AssistantProvider.claude,
+    };
   }
 
   Future<void> setProvider(AssistantProvider value) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _providerKey,
-      value == AssistantProvider.homeAssistant ? 'ha' : 'claude',
-    );
+    await prefs.setString(_providerKey, switch (value) {
+      AssistantProvider.claude => 'claude',
+      AssistantProvider.onDevice => 'aicore',
+      AssistantProvider.homeAssistant => 'ha',
+    });
+  }
+
+  /// What the provider is called on the app's screens.
+  static String providerName(AssistantProvider value) => switch (value) {
+        AssistantProvider.claude => 'Claude',
+        AssistantProvider.onDevice => 'On-device AI',
+        AssistantProvider.homeAssistant => 'Home Assistant',
+      };
+
+  /// Whether Claude answers when AICore cannot — the app in the
+  /// background, the model missing, AICore busy. Off by default: whoever
+  /// chose the on-device model chose to keep their questions on the phone.
+  Future<bool> claudeFallback() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_claudeFallbackKey) ?? false;
+  }
+
+  Future<void> setClaudeFallback(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_claudeFallbackKey, value);
+  }
+
+  /// Whether Claude can stand in for AICore: allowed, and a key pasted.
+  Future<bool> canFallBackToClaude() async =>
+      await claudeFallback() && await _hasClaudeKey();
+
+  Future<bool> _hasClaudeKey() async {
+    final key = await apiKey();
+    return key != null && key.isNotEmpty;
   }
 
   /// Home Assistant's own agent, which only understands its intents.
@@ -229,6 +270,10 @@ class AssistantService {
   final List<({DateTime at, List<Map<String, dynamic>> messages})>
       _claudeExchanges = [];
 
+  /// The on-device model's earlier exchanges, kept the same way.
+  final List<({DateTime at, List<AiCoreMessage> messages})>
+      _onDeviceExchanges = [];
+
   /// The clock; replaced in tests.
   @visibleForTesting
   DateTime Function() now = DateTime.now;
@@ -252,6 +297,8 @@ class AssistantService {
     final now = this.now();
     _claudeExchanges.removeWhere(
         (exchange) => now.difference(exchange.at) >= followUpWindow);
+    _onDeviceExchanges.removeWhere(
+        (exchange) => now.difference(exchange.at) >= followUpWindow);
     final house = _lastHouseExchange;
     if (house == null || now.difference(house) >= followUpWindow) {
       _houseConversation = null;
@@ -264,6 +311,7 @@ class AssistantService {
     _houseConversation = null;
     _lastHouseExchange = null;
     _claudeExchanges.clear();
+    _onDeviceExchanges.clear();
   }
 
   /// Drops the looked-up agent, so the next question looks again.
@@ -342,12 +390,20 @@ class AssistantService {
       await isEnabled() && await hasCredentials();
 
   /// True when the chosen provider has what it needs — a key for Claude, a
-  /// connected Home Assistant for the other — switched on or not.
+  /// phone AICore supports (or Claude to stand in) for the on-device model,
+  /// a connected Home Assistant for the last — switched on or not.
+  ///
+  /// A model not downloaded yet counts: a question then gets the lens to
+  /// say so, which is clearer than being shown back as dictation.
   Future<bool> hasCredentials() async {
     switch (await provider()) {
       case AssistantProvider.claude:
-        final key = await apiKey();
-        return key != null && key.isNotEmpty;
+        return _hasClaudeKey();
+      case AssistantProvider.onDevice:
+        if (await AiCore.instance.status() != AiCoreStatus.unavailable) {
+          return true;
+        }
+        return canFallBackToClaude();
       case AssistantProvider.homeAssistant:
         return HomeAssistantService.singleton.isConfigured();
     }
@@ -406,6 +462,8 @@ class AssistantService {
     return switch (await provider()) {
       AssistantProvider.claude =>
         _askClaude(trimmed, onProgress, isCurrent),
+      AssistantProvider.onDevice =>
+        _askOnDeviceOrClaude(trimmed, onProgress, isCurrent),
       AssistantProvider.homeAssistant => askHomeAssistant(trimmed,
           onProgress: onProgress, isCurrent: isCurrent),
     };
@@ -658,6 +716,224 @@ class AssistantService {
     });
   }
 
+  /// The longest answer asked of the on-device model, in characters. A
+  /// small model keeps to a limit better when it is plain and low; the
+  /// lens limit applies instead when it is the lower one.
+  static const int onDeviceAnswerLimit = 160;
+
+  /// Room for that answer, in tokens: enough not to cut a sentence off.
+  static const int onDeviceMaxTokens = 128;
+
+  /// Low: short factual answers, and an ASK line in the expected form.
+  static const double onDeviceTemperature = 0.2;
+
+  /// What opens the on-device model's line when it wants a yes or a no.
+  static const String askMarker = 'ASK:';
+
+  /// The system instruction for the on-device model: the user's part, the
+  /// lens and the language, and how to ask — the same rules as Claude's,
+  /// cut down for a small model. Google advises under 150 words; this stays
+  /// well below.
+  ///
+  /// Without a tool to call, a question to the wearer is a line of its own,
+  /// `ASK: <question>`, which [OnDeviceReply.parse] reads. Once [mayAsk] is
+  /// false, the model is told to answer.
+  @visibleForTesting
+  static String onDeviceSystemPrompt({
+    required String base,
+    required String language,
+    int width = LensLayout.textWidth,
+    int lines = LensLayout.linesPerScreen,
+    bool mayAsk = true,
+  }) {
+    final name = _languageNames[language] ?? language;
+    final chars = LensLayout.charsAbout(width);
+    final limit =
+        math.min(onDeviceAnswerLimit, (chars * lines * 0.8).round());
+    return [
+      base.trim(),
+      'Your reply is shown on smart glasses. Answer in $name, in under '
+          '$limit characters, plain text.',
+      if (mayAsk)
+        'If you need a yes or no from the wearer before you can answer, '
+            'reply with this line only: $askMarker <one short question in '
+            '$name, under ${chars * 2} characters>. Never "A or B?". Ask '
+            'only when the answer changes what you say.'
+      else
+        'Do not ask anything more: answer now.',
+    ].where((part) => part.isNotEmpty).join('\n');
+  }
+
+  /// Asks the on-device model and, when it cannot answer, Claude if the
+  /// user allows it; otherwise says on the lens why nothing answered.
+  ///
+  /// Claude takes over only before the wearer was asked anything: past
+  /// that, starting again elsewhere would put the same question to them
+  /// twice.
+  Future<AssistantResult> _askOnDeviceOrClaude(
+    String question,
+    void Function(String lensText)? onProgress,
+    bool Function()? isCurrent,
+  ) async {
+    final outcome = await _askOnDevice(question, onProgress, isCurrent);
+    final problem = outcome.problem;
+    if (problem == null) return outcome.result!;
+    if (problem != AiCoreProblem.cancelled &&
+        outcome.asked == 0 &&
+        isCurrent?.call() != false &&
+        await canFallBackToClaude()) {
+      debugPrint('AssistantService: AICore could not answer '
+          '(${problem.name}), asking Claude');
+      return _askClaude(question, onProgress, isCurrent);
+    }
+    return AssistantFailure(problem.lensText);
+  }
+
+  /// Asks Gemini Nano through AICore, letting it put yes/no questions to
+  /// the wearer — at most [WearerQuestions.maxPerRequest], one at a time —
+  /// before it answers.
+  ///
+  /// Ends with a result for the lens, or with why AICore gave none and how
+  /// many questions the wearer had been asked by then.
+  Future<_OnDeviceOutcome> _askOnDevice(
+    String question,
+    void Function(String lensText)? onProgress,
+    bool Function()? isCurrent,
+  ) async {
+    _expireThread();
+    var asked = 0;
+
+    // Said plainly before anything is tried: "download the model" is
+    // something the wearer can do, "could not answer" is not.
+    switch (await AiCore.instance.status()) {
+      case AiCoreStatus.available:
+        break;
+      case AiCoreStatus.downloadable:
+        return const _OnDeviceOutcome.failed(AiCoreProblem.notDownloaded, 0);
+      case AiCoreStatus.downloading:
+        return const _OnDeviceOutcome.failed(AiCoreProblem.downloading, 0);
+      case AiCoreStatus.unavailable:
+        return const _OnDeviceOutcome.failed(AiCoreProblem.unavailable, 0);
+    }
+
+    final base = await prompt();
+    final language = (await VoskModelManager.chosen()).language;
+    final width = LensTextWidth.current;
+    final exchange = <AiCoreMessage>[(fromModel: false, text: question)];
+
+    // Each round either asks the wearer one question or ends; the last one
+    // is told not to ask, and asking anyway ends it too.
+    for (var round = 0; round <= WearerQuestions.maxPerRequest; round++) {
+      final mayAsk = asked < WearerQuestions.maxPerRequest;
+      final String raw;
+      try {
+        raw = await AiCore.instance.generate(
+          system: onDeviceSystemPrompt(
+            base: base,
+            language: language,
+            width: width,
+            mayAsk: mayAsk,
+          ),
+          messages: [
+            for (final past in _onDeviceExchanges) ...past.messages,
+            ...exchange,
+          ],
+          temperature: onDeviceTemperature,
+          maxOutputTokens: onDeviceMaxTokens,
+          timeout: timeout,
+        );
+      } on AiCoreException catch (e) {
+        debugPrint('AssistantService: AICore failed: $e');
+        return _OnDeviceOutcome.failed(e.problem, asked);
+      }
+
+      switch (OnDeviceReply.parse(raw)) {
+        case OnDeviceQuestion(question: final asking):
+          if (!mayAsk) {
+            return _OnDeviceOutcome.failed(AiCoreProblem.keptAsking, asked);
+          }
+          // Nobody is waiting on this request any more: its question is
+          // not shown, and it ends here, kept out of the thread.
+          if (isCurrent?.call() == false) {
+            return _OnDeviceOutcome.done(
+                AssistantFailure(YesNoRefusal.superseded.explanation));
+          }
+          final heard =
+              await _putOnDeviceQuestion(asking, width, onProgress);
+          asked++;
+          exchange
+            ..add((fromModel: true, text: '$askMarker $asking'))
+            ..add((fromModel: false, text: heard.reply));
+          // No answer means nothing is done, whatever the model would make
+          // of it: settled here rather than left to a small model.
+          if (heard.unanswered) {
+            const text = 'No answer, nothing was confirmed.';
+            _keepOnDevice(exchange, text);
+            return const _OnDeviceOutcome.done(AssistantAnswer(text));
+          }
+        case OnDeviceAnswer(:final text):
+          final answer = shorten(text);
+          if (answer.isEmpty) {
+            return _OnDeviceOutcome.failed(AiCoreProblem.empty, asked);
+          }
+          _keepOnDevice(exchange, answer);
+          return _OnDeviceOutcome.done(AssistantAnswer(answer));
+      }
+    }
+    return _OnDeviceOutcome.failed(AiCoreProblem.keptAsking, asked);
+  }
+
+  /// Ends [exchange] with [answer] as shown, and keeps it for a follow-up.
+  void _keepOnDevice(List<AiCoreMessage> exchange, String answer) {
+    exchange.add((fromModel: true, text: answer));
+    _onDeviceExchanges.add((at: now(), messages: exchange));
+    if (_onDeviceExchanges.length > claudeExchangesKept) {
+      _onDeviceExchanges.removeRange(
+          0, _onDeviceExchanges.length - claudeExchangesKept);
+    }
+  }
+
+  /// Puts the on-device model's question to the wearer, under the same
+  /// rules as Claude's: closed, whole on the lens, never asked in silent
+  /// mode. Returns the turn that goes back to the model, and whether the
+  /// wearer was asked and gave no answer.
+  Future<({String reply, bool unanswered})> _putOnDeviceQuestion(
+    String question,
+    int width,
+    void Function(String lensText)? onProgress,
+  ) async {
+    const notAsked = 'Not asked, nothing was confirmed';
+    if (!WearerQuestions.looksClosed(question)) {
+      return (
+        reply: '$notAsked: only a question answered by yes or no can be '
+            'asked. Answer now.',
+        unanswered: false,
+      );
+    }
+    final shown = WearerQuestions.forLens(question, width: width);
+    if (shown == null) {
+      return (
+        reply: '$notAsked: ${YesNoRefusal.tooLong.explanation}',
+        unanswered: false,
+      );
+    }
+    YesNoResult? result;
+    try {
+      result = await askWearer(shown);
+    } on YesNoNotAsked catch (e) {
+      return (reply: '$notAsked: ${e.reason.explanation}', unanswered: false);
+    } catch (e) {
+      // Whatever went wrong on the glasses, "no answer" is what the wearer
+      // experienced.
+      debugPrint('AssistantService: the yes/no question failed: $e');
+    }
+    onProgress?.call(WearerQuestions.progressText(shown, result));
+    return (
+      reply: 'The wearer answered: ${WearerQuestions.resultText(result)}',
+      unanswered: result == null,
+    );
+  }
+
   /// Asks Home Assistant's conversation agent — the one chosen, or the
   /// model it runs — inside the current thread, so questions chain.
   ///
@@ -750,4 +1026,68 @@ class AssistantService {
 class _ClaudeReply {
   final Map<String, dynamic> body;
   const _ClaudeReply(this.body);
+}
+
+/// How a request to the on-device model ended: a result for the lens, or
+/// the reason AICore gave none — and, either way, how many questions the
+/// wearer had been asked.
+class _OnDeviceOutcome {
+  final AssistantResult? result;
+  final AiCoreProblem? problem;
+  final int asked;
+
+  const _OnDeviceOutcome.done(AssistantResult this.result)
+      : problem = null,
+        asked = 0;
+  const _OnDeviceOutcome.failed(AiCoreProblem this.problem, this.asked)
+      : result = null;
+}
+
+/// What the on-device model replied: a question for the wearer, or its
+/// answer.
+sealed class OnDeviceReply {
+  const OnDeviceReply();
+
+  /// The `ASK:` line, wherever it is, makes the reply a question: the
+  /// model was told to write nothing else, and a small one sometimes leads
+  /// up to it anyway. Markdown and quotes around the question are dropped,
+  /// a missing question mark added. An `ASK:` with nothing after it is
+  /// removed and the rest read as the answer, as is an "Answer:" label
+  /// copied from the format.
+  static OnDeviceReply parse(String raw) {
+    var rest = raw;
+    final match = _ask.firstMatch(raw);
+    if (match != null) {
+      var question = match
+          .group(1)!
+          .replaceAll(RegExp(r'[*_`"«»“”]'), '')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (question.isNotEmpty) {
+        if (!question.endsWith('?')) question = '$question?';
+        return OnDeviceQuestion(question);
+      }
+      rest = raw.replaceRange(match.start, match.end, '');
+    }
+    return OnDeviceAnswer(rest.trim().replaceFirst(_answerLabel, '').trim());
+  }
+
+  /// `ASK:` in capitals, at the start of a line or after a space or some
+  /// markdown, and the rest of that line — never the next one.
+  static final RegExp _ask =
+      RegExp(r'(?:^|[\s*_>`#-])ASK[ \t]*[:：][ \t]*(.*)$', multiLine: true);
+
+  static final RegExp _answerLabel = RegExp(
+      r'^[*_]*(?:answer|réponse|reponse)[*_ \t]*[:：][*_ \t]*',
+      caseSensitive: false);
+}
+
+class OnDeviceQuestion extends OnDeviceReply {
+  final String question;
+  const OnDeviceQuestion(this.question);
+}
+
+class OnDeviceAnswer extends OnDeviceReply {
+  final String text;
+  const OnDeviceAnswer(this.text);
 }
