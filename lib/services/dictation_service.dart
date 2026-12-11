@@ -225,9 +225,9 @@ class DictationService {
   /// seconds, and a display that stays blank looks like the touchpad did not
   /// register the press.
   Future<void> _askAssistant(String question, DictationSource source) =>
-      _askAndShow(question, source, (progress) async {
+      _askAndShow(question, source, (progress, isCurrent) async {
         final result = await AssistantService.singleton
-            .ask(question, onProgress: progress);
+            .ask(question, onProgress: progress, isCurrent: isCurrent);
         return switch (result) {
           AssistantAnswer(:final text) => text,
           AssistantFailure(:final reason) => reason,
@@ -235,11 +235,13 @@ class DictationService {
       });
 
   Future<void> _askHouse(String question, DictationSource source) =>
-      _askAndShow(question, source, (progress) async {
+      _askAndShow(question, source, (progress, isCurrent) async {
         // The same path the assistant takes: Claude when Home Assistant
         // has it, and the thread kept for a follow-up.
-        final result = await AssistantService.singleton
-            .askHomeAssistant(question, onProgress: progress);
+        final result = await AssistantService.singleton.askHomeAssistant(
+            question,
+            onProgress: progress,
+            isCurrent: isCurrent);
         return switch (result) {
           AssistantAnswer(:final text) => text,
           AssistantFailure(:final reason) => reason,
@@ -321,7 +323,10 @@ class DictationService {
   Future<void> _askAndShow(
     String question,
     DictationSource source,
-    Future<String> Function(void Function(String lensText) progress) answer,
+    Future<String> Function(
+      void Function(String lensText) progress,
+      bool Function() isCurrent,
+    ) answer,
   ) async {
     final session = _session;
 
@@ -333,7 +338,7 @@ class DictationService {
       if (session == _session) unawaited(_show(lensText, clearAfter: false));
     }
 
-    final text = await answer(progress);
+    final text = await answer(progress, () => session == _session);
     if (session == _session) await _show(text);
 
     await _persist(Dictation(

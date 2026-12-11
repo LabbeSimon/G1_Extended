@@ -391,9 +391,14 @@ class AssistantService {
   /// [onProgress] receives a line for the lens whenever the wearer has
   /// answered one of the assistant's own questions and the final answer is
   /// still on its way.
+  ///
+  /// [isCurrent] says whether the wearer is still waiting on this request.
+  /// Once they have asked something else, the assistant's questions for it
+  /// are not put to them.
   Future<AssistantResult> ask(
     String question, {
     void Function(String lensText)? onProgress,
+    bool Function()? isCurrent,
   }) async {
     final trimmed = question.trim();
     if (trimmed.isEmpty) return const AssistantFailure('Nothing was heard');
@@ -401,9 +406,10 @@ class AssistantService {
     await LensTextWidth.load();
 
     return switch (await provider()) {
-      AssistantProvider.claude => _askClaude(trimmed, onProgress),
-      AssistantProvider.homeAssistant =>
-        askHomeAssistant(trimmed, onProgress: onProgress),
+      AssistantProvider.claude =>
+        _askClaude(trimmed, onProgress, isCurrent),
+      AssistantProvider.homeAssistant => askHomeAssistant(trimmed,
+          onProgress: onProgress, isCurrent: isCurrent),
     };
   }
 
@@ -446,6 +452,7 @@ class AssistantService {
   Future<AssistantResult> _askClaude(
     String question,
     void Function(String lensText)? onProgress,
+    bool Function()? isCurrent,
   ) async {
     _expireThread();
     final key = await apiKey();
@@ -487,6 +494,11 @@ class AssistantService {
       if (body['stop_reason'] == 'tool_use' && calls.isNotEmpty) {
         // Told not to ask and asking anyway: the wearer has had enough.
         if (asked >= WearerQuestions.maxPerRequest) break;
+        // Nobody is waiting on this request any more: its question is not
+        // shown, and it ends here, kept out of the thread.
+        if (isCurrent?.call() == false) {
+          return AssistantFailure(YesNoRefusal.superseded.explanation);
+        }
         exchange.add({'role': 'assistant', 'content': body['content']});
         final results = <Map<String, dynamic>>[];
         for (final call in calls) {
@@ -660,6 +672,7 @@ class AssistantService {
   Future<AssistantResult> askHomeAssistant(
     String question, {
     void Function(String lensText)? onProgress,
+    bool Function()? isCurrent,
   }) async {
     _expireThread();
     final house = HomeAssistantService.singleton;
@@ -688,6 +701,9 @@ class AssistantService {
           // A question the wearer never read: the thread is let go, so a
           // "oui" dictated later cannot confirm it either.
           if (shown == null) return _notAsked(YesNoRefusal.tooLong);
+          if (isCurrent?.call() == false) {
+            return _notAsked(YesNoRefusal.superseded);
+          }
           YesNoResult? answer;
           try {
             answer = await askWearer(shown);

@@ -181,6 +181,22 @@ void main() {
       expect(bodies[1]['conversation_id'], isNull);
     });
 
+    test('a request the wearer moved on from confirms nothing', () async {
+      var asked = 0;
+      assistant.askWearer = (_) async {
+        asked++;
+        return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
+      };
+      final bodies =
+          house([_house('Je ferme le garage ?', waiting: true)]);
+      final outcome =
+          await assistant.ask('Ferme tout', isCurrent: () => false);
+      expect(asked, 0);
+      expect(bodies, hasLength(1));
+      expect((outcome as AssistantAnswer).text,
+          YesNoRefusal.superseded.explanation);
+    });
+
     test('an older Home Assistant is judged on the wording', () {
       expect(
           AssistantService.wantsYesNo(

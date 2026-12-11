@@ -41,7 +41,13 @@ enum YesNoRefusal {
   /// for nothing to interrupt them, and a question read aloud would.
   silentMode(
       'The glasses are in silent mode: the question was not shown, nothing '
-      'was confirmed.');
+      'was confirmed.'),
+
+  /// The wearer asked something else since: a question for the older
+  /// request would land over the newer one and take its answers.
+  superseded(
+      'A newer question replaced this one: nothing was shown or '
+      'confirmed.');
 
   const YesNoRefusal(this.explanation);
 

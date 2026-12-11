@@ -176,6 +176,22 @@ void main() {
       expect(last, ['Question 8', 'Question 12']);
     });
 
+    test('a request the wearer moved on from asks them nothing', () async {
+      var asked = 0;
+      assistant.askWearer = (_) async {
+        asked++;
+        return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
+      };
+      late AssistantResult outcome;
+      final requests = await talk([_asks('On éteint ?')], () async {
+        outcome = await assistant.ask('Éteins', isCurrent: () => false);
+      });
+      expect(asked, 0);
+      expect(requests, hasLength(1));
+      expect((outcome as AssistantFailure).reason,
+          YesNoRefusal.superseded.explanation);
+    });
+
     test('stops asking after three questions and makes it answer', () async {
       var asked = 0;
       assistant.askWearer = (_) async {
