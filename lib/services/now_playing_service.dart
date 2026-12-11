@@ -50,9 +50,12 @@ class NowPlayingService {
   /// A service drawing on a stand-in lens, with no media session to read,
   /// for tests.
   @visibleForTesting
-  NowPlayingService.test(NowPlayingLens lens, {DateTime Function()? now})
-      : _lens = lens,
-        _session = ((_) async => null),
+  NowPlayingService.test(
+    NowPlayingLens lens, {
+    DateTime Function()? now,
+    Future<MediaSessionInfo?> Function(String prefer)? session,
+  })  : _lens = lens,
+        _session = session ?? ((_) async => null),
         _now = now ?? DateTime.now;
 
   static final NowPlayingService singleton = NowPlayingService._internal();
@@ -211,10 +214,22 @@ class NowPlayingService {
     return notification.onGoing == true;
   }
 
+  /// Many players let their notification be swiped away once paused, and
+  /// it stops being ongoing: still the player's, as long as the player has
+  /// a media session. A recommendation from an app with none is an alert.
+  Future<bool> _pausedPlayer(ServiceNotificationEvent notification) async {
+    final package = notification.packageName ?? '';
+    if (!supportedApps.containsKey(package)) return false;
+    final session = await _session(package);
+    return session != null && session.package == package;
+  }
+
   /// Handles a player notification. Returns true when it consumed it, so the
   /// caller does not also send it down the ordinary notification path.
   Future<bool> handle(ServiceNotificationEvent notification) async {
-    if (!isNowPlaying(notification)) return false;
+    if (!isNowPlaying(notification) && !await _pausedPlayer(notification)) {
+      return false;
+    }
 
     // Consumed either way once it is recognised as a player: an ordinary
     // banner for every position update is precisely what this exists to

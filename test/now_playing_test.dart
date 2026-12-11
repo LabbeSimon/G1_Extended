@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/media_session.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 
 /// The glasses' text screen, as the service sees it.
@@ -236,6 +237,34 @@ void main() {
         async.elapse(const Duration(seconds: 10));
         expect(lens.shown, isEmpty);
         expect(lens.closes, 0);
+      });
+    });
+
+    test('a paused player whose notification is no longer ongoing', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        var playing = true;
+        final service = NowPlayingService.test(lens,
+            session: (_) async => playing
+                ? const MediaSessionInfo(
+                    package: 'com.spotify.music', title: 'A', artist: 'One')
+                : null);
+        final paused = ServiceNotificationEvent(
+          id: 7,
+          packageName: 'com.spotify.music',
+          title: 'A',
+          content: 'One',
+          onGoing: false,
+        );
+        bool? consumed;
+        service.handle(paused).then((c) => consumed = c);
+        async.flushMicrotasks();
+        expect(consumed, isTrue, reason: 'still the player, not an alert');
+
+        playing = false; // no session: a recommendation
+        service.handle(paused).then((c) => consumed = c);
+        async.flushMicrotasks();
+        expect(consumed, isFalse);
       });
     });
 
