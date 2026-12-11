@@ -706,6 +706,24 @@ void main() {
       });
     });
 
+    test('the answer waits for a channel still starting to be stopped', () {
+      fakeAsync((async) {
+        Object? result = 'pending';
+        session(async, voiceStartDelay: const Duration(seconds: 2))
+            .run()
+            .then((r) => result = r);
+        async.flushMicrotasks();
+        temple.say(YesNoAnswer.yes);
+        async.flushMicrotasks();
+        // The voice is still opening its microphone: the next question
+        // must not start under it.
+        expect(result, 'pending');
+        async.elapse(const Duration(seconds: 2));
+        expect(result, const YesNoResult(YesNoAnswer.yes, YesNoSource.temple));
+        expect(voice.stops, greaterThanOrEqualTo(2));
+      });
+    });
+
     test('the question is put back when the head comes down, not too often',
         () {
       fakeAsync((async) {

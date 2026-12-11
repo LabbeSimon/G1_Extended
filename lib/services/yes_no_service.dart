@@ -242,7 +242,10 @@ class _VoiceChannel implements YesNoChannel {
     _active = true;
     _sink = sink;
 
-    if (await _glassesUsable()) {
+    final glassesUsable = await _glassesUsable();
+    // Stopped meanwhile: nothing is opened for a question already over.
+    if (!_active) return false;
+    if (glassesUsable) {
       final glasses = _GlassesVoice(sink, onSilent: _fallBackToPhone);
       _glasses = glasses;
       if (await glasses.start()) return true;

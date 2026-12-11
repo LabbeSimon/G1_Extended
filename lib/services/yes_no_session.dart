@@ -84,6 +84,10 @@ class YesNoSession implements YesNoSink {
   StreamSubscription<Object?>? _redrawSubscription;
   DateTime? _lastRedraw;
 
+  /// The channels' starts, each ending with the channel stopped again if
+  /// the question finished while it ran.
+  final List<Future<void>> _starts = [];
+
   bool get isFinished => _finishing;
 
   /// Completes once the question is over and everything is let go.
@@ -122,7 +126,7 @@ class YesNoSession implements YesNoSink {
     // Started after the question is up: an answer to a question not yet on
     // the lens is an answer to something else.
     for (final channel in channels) {
-      unawaited(_start(channel));
+      _starts.add(_start(channel));
     }
     return _done.future;
   }
@@ -198,6 +202,12 @@ class YesNoSession implements YesNoSink {
     // handed back once nothing is left listening, so whatever the caller
     // shows next does not land on a question still being cleared.
     await Future.wait(channels.map(_stopQuietly));
+    // A start still running — a model loading, the microphone opening —
+    // carries on after that stop, opens what it opens, and is only then
+    // stopped by [_start]. Handing the answer back before that let the
+    // next question begin under it: its late stop then closed the new
+    // question's microphone and emptied its audio.
+    await Future.wait(_starts);
 
     // One temple dropping ends the question, but the other may still show
     // it: it is cleared wherever it can be.
