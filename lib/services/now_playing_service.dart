@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/services/experimental_features.dart';
 import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
@@ -159,7 +160,8 @@ class NowPlayingService {
     } catch (e) {
       debugPrint('NowPlayingService: could not reload the settings: $e');
     }
-    return prefs.getBool(_enabledKey) ?? true;
+    return (prefs.getBool(_enabledKey) ?? true) &&
+        (prefs.getBool(ExperimentalFeatures.key) ?? false);
   }
 
   Future<void> setEnabled(bool enabled) async {

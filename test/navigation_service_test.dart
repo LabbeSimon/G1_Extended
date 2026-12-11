@@ -178,7 +178,7 @@ void main() {
   group('A trip', () {
     setUp(() {
       TestWidgetsFlutterBinding.ensureInitialized();
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({'experimental_features': true});
     });
 
     const start = NavigationProtocol.startSub;
@@ -382,7 +382,7 @@ void main() {
         expect(rig.native.isOpen, isTrue);
 
         // Written by the other isolate.
-        SharedPreferences.setMockInitialValues({'navigation_enabled': false});
+        SharedPreferences.setMockInitialValues({'experimental_features': true, 'navigation_enabled': false});
         rig.post(_maps(1, '190 m', 'Rue X'));
         async.elapse(const Duration(seconds: 1));
         expect(rig.service.isNavigating, isTrue, reason: 'not read again yet');
@@ -403,7 +403,7 @@ void main() {
         expect(rig.native.isOpen, isTrue);
 
         // Written by the other isolate, read at the next reload.
-        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        SharedPreferences.setMockInitialValues({'experimental_features': true, 'navigation_native': false});
         async.elapse(NavigationService.settingsFreshFor);
         rig.post(_maps(1, '150 m', 'Tournez à droite vers Rue X'));
         async.elapse(const Duration(seconds: 1));
@@ -483,7 +483,7 @@ void main() {
 
     test('a trip that ends while its text is on its way clears it after', () {
       fakeAsync((async) {
-        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        SharedPreferences.setMockInitialValues({'experimental_features': true, 'navigation_native': false});
         final rig = _Rig(async);
         rig.textTakes = const Duration(milliseconds: 600);
         rig.post(_maps(1, '200 m', 'Rue X'));
@@ -529,7 +529,7 @@ void main() {
     test('text dismissed by a double tap: quiet until the next manoeuvre',
         () {
       fakeAsync((async) {
-        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        SharedPreferences.setMockInitialValues({'experimental_features': true, 'navigation_native': false});
         final rig = _Rig(async);
         rig.post(_maps(1, '200 m', 'Tournez à droite vers Rue X'));
         async.elapse(const Duration(seconds: 1));
@@ -551,7 +551,7 @@ void main() {
 
     test('text is drawn again once the glasses are back', () {
       fakeAsync((async) {
-        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        SharedPreferences.setMockInitialValues({'experimental_features': true, 'navigation_native': false});
         final rig = _Rig(async);
         rig.post(_maps(1, '200 m', 'Rue X'));
         async.elapse(const Duration(seconds: 1));

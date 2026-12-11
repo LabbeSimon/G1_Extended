@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:g1_extended/services/experimental_features.dart';
 import 'package:g1_extended/services/settings_backup.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -25,6 +26,7 @@ class _AboutScreenState extends State<AboutScreen> {
   String _version = '…';
   bool _autoCheck = true;
   bool _beta = false;
+  bool _experimental = false;
   bool _checking = false;
   bool _developer = false;
 
@@ -39,12 +41,14 @@ class _AboutScreenState extends State<AboutScreen> {
     final enabled = await UpdateService.singleton.isEnabled();
     final beta = await UpdateService.singleton.isBeta();
     final developer = await DeveloperMode.singleton.isEnabled();
+    final experimental = await ExperimentalFeatures.isEnabled();
     if (!mounted) return;
     setState(() {
       _version = '${info.version} (${info.buildNumber})';
       _autoCheck = enabled;
       _beta = beta;
       _developer = developer;
+      _experimental = experimental;
     });
   }
 
@@ -181,6 +185,19 @@ class _AboutScreenState extends State<AboutScreen> {
           ),
           const Divider(),
 
+          SwitchListTile(
+            value: _experimental,
+            title: const Text('Experimental features'),
+            subtitle: const Text(
+              'Navigation, the music card and live captions. They pass '
+              'their tests but are still being finished on real glasses.',
+            ),
+            onChanged: (value) async {
+              await ExperimentalFeatures.setEnabled(value);
+              if (!mounted) return;
+              setState(() => _experimental = value);
+            },
+          ),
           SwitchListTile(
             value: _beta,
             title: const Text('Beta channel'),

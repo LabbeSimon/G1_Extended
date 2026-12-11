@@ -107,7 +107,7 @@ void main() {
   group('On the lens', () {
     setUp(() {
       TestWidgetsFlutterBinding.ensureInitialized();
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({'experimental_features': true});
     });
 
     const showFor = Duration(seconds: 8);
@@ -173,12 +173,12 @@ void main() {
         expect(lens.shown, hasLength(1));
 
         // Written by the interface isolate.
-        SharedPreferences.setMockInitialValues({'now_playing_enabled': false});
+        SharedPreferences.setMockInitialValues({'experimental_features': true, 'now_playing_enabled': false});
         unawaited(service.handle(_spotify('Bonobo', 'Kerala')));
         async.elapse(const Duration(seconds: 10));
         expect(lens.shown, hasLength(1));
 
-        SharedPreferences.setMockInitialValues({'now_playing_enabled': true});
+        SharedPreferences.setMockInitialValues({'experimental_features': true, 'now_playing_enabled': true});
         unawaited(service.handle(_spotify('Bonobo', 'Kerala')));
         async.elapse(const Duration(seconds: 1));
         expect(lens.shown, hasLength(2), reason: 'and back on');

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/services/experimental_features.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
@@ -205,13 +206,15 @@ class NavigationService {
     } catch (e) {
       debugPrint('NavigationService: could not reload the settings: $e');
     }
-    _enabled = prefs.getBool(_enabledKey) ?? true;
+    _enabled = (prefs.getBool(_enabledKey) ?? true) &&
+        (prefs.getBool(ExperimentalFeatures.key) ?? false);
     _nativeOn = prefs.getBool(_nativeKey) ?? true;
   }
 
   Future<bool> isEnabled() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_enabledKey) ?? true;
+    return (prefs.getBool(_enabledKey) ?? true) &&
+        await ExperimentalFeatures.isEnabled();
   }
 
   Future<void> setEnabled(bool enabled) async {
