@@ -62,6 +62,10 @@ class SettingsBackup {
     'feedback_invite_last_day',
     'feedback_invite_days',
     'feedback_invite_done',
+    // Live captions: a session of this install and its diagnostic summary.
+    'live_captions_open',
+    'live_captions_alive_at',
+    'live_captions_last_session',
   ];
 
   /// Hive boxes worth carrying: user content and user filters.

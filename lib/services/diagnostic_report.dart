@@ -11,6 +11,7 @@ import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/services/battery_frame_log.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/link_log.dart';
+import 'package:g1_extended/services/live_captions_session.dart';
 
 /// Builds a diagnostic report as a JSON file the user owns.
 ///
@@ -87,6 +88,10 @@ class DiagnosticReport {
       // Every link drop with how long the link lived: settles whether the
       // glasses hang up thirty seconds after each connection.
       'links': links.summary(),
+      // The last live-captions session: whether the microphone opened
+      // (its first packet), how many packets came, how much text was heard
+      // (lengths only, never the words) and which frames went to the lens.
+      'liveCaptions': await CaptionsReportStore.load(),
       'batteryFrames': {
         'recording': log.enabled,
         'capturedStates': log.capturedStates(),
