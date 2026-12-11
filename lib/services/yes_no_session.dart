@@ -247,10 +247,30 @@ class YesNoSession implements YesNoSink {
 /// receiver alone, a left release reads as a tap and may recall a
 /// notification nobody asked for.
 class YesNoTempleRouter {
+  YesNoTempleRouter({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
+
   YesNoSink? _sink;
 
-  /// The temples whose hold began during a question; true is the right one.
-  final Set<bool> _swallowedHolds = {};
+  /// The temples whose hold began during a question, and when; true is the
+  /// right one.
+  ///
+  /// Forgotten when that temple starts a new hold outside a question, and
+  /// after [holdLimit]: a release can be lost — the question cleared during
+  /// the hold, and off the Even AI screen the firmware sends no F5 18 —
+  /// and kept forever, it swallowed the release of the next dictation,
+  /// which then ran until its own watchdog.
+  final Map<bool, DateTime> _swallowedHolds = {};
+
+  /// Analysed in the firmware 1.6.6, a hold reports its release after 32 s
+  /// at the latest.
+  static const Duration holdLimit = Duration(seconds: 35);
+
+  bool _swallowed(bool right) {
+    final since = _swallowedHolds.remove(right);
+    return since != null && _now().difference(since) <= holdLimit;
+  }
 
   bool get isListening => _sink != null;
 
@@ -271,13 +291,18 @@ class YesNoTempleRouter {
   /// Whether the event was taken. Called by the receiver for every touchpad
   /// event, before it acts on any of them.
   bool handle({required bool right, required int subcommand}) {
-    if (subcommand == YesNoTemple.holdEnd && _swallowedHolds.remove(right)) {
+    if (subcommand == YesNoTemple.holdEnd && _swallowed(right)) {
       if (_sink != null) onHoldReleased?.call();
       return true;
     }
 
     final sink = _sink;
-    if (sink == null) return false;
+    if (sink == null) {
+      // A new hold, with no question up: whatever release was owed from an
+      // earlier one is not coming.
+      if (subcommand == YesNoTemple.holdStart) _swallowedHolds.remove(right);
+      return false;
+    }
 
     switch (YesNoTemple.interpret(right: right, subcommand: subcommand)) {
       case TempleOutcome.yes:
@@ -291,7 +316,7 @@ class YesNoTempleRouter {
         return true;
       case TempleOutcome.swallow:
         if (subcommand == YesNoTemple.holdStart) {
-          _swallowedHolds.add(right);
+          _swallowedHolds[right] = _now();
           return true;
         }
         // The release of a hold that began before the question: the

@@ -297,6 +297,30 @@ void main() {
       expect(sink.answers, hasLength(1));
     });
 
+    test('a release that never came does not swallow the next dictation',
+        () async {
+      final router = YesNoTempleRouter();
+      final channel = TempleChannel(router);
+      await channel.start(_RecordingSink());
+      expect(router.handle(right: false, subcommand: 0x17), isTrue);
+      await channel.stop();
+      // No F5 18 came. The next hold, outside any question, is a dictation:
+      // its start and its release both reach the receiver.
+      expect(router.handle(right: false, subcommand: 0x17), isFalse);
+      expect(router.handle(right: false, subcommand: 0x18), isFalse);
+    });
+
+    test('a swallowed hold is forgotten after the firmware\'s 32 s', () async {
+      var clock = DateTime(2026, 12, 9, 12);
+      final router = YesNoTempleRouter(now: () => clock);
+      final channel = TempleChannel(router);
+      await channel.start(_RecordingSink());
+      router.handle(right: false, subcommand: 0x17);
+      await channel.stop();
+      clock = clock.add(const Duration(seconds: 40));
+      expect(router.handle(right: false, subcommand: 0x18), isFalse);
+    });
+
     test('a hold begun before the question is released to its dictation',
         () async {
       final router = YesNoTempleRouter();
