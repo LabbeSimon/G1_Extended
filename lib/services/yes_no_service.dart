@@ -93,7 +93,11 @@ class YesNoService {
     bool head = true,
   }) async {
     final width = await LensTextWidth.load();
-    final text = GlassesText.prepare(question);
+    if (!GlassesText.canDisplay(question)) {
+      debugPrint('YesNo: question in a script the lens lacks, not asked');
+      throw const YesNoNotAsked(YesNoRefusal.notDisplayable);
+    }
+    final text = question;
     if (!YesNoPrompt.fitsWhole(text, width: width)) {
       debugPrint('YesNo: question too long for the lens, not asked');
       throw const YesNoNotAsked(YesNoRefusal.tooLong);

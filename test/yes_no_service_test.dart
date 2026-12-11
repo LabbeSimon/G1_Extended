@@ -37,6 +37,13 @@ void main() {
     expect(checked, isFalse);
   });
 
+  test('a question the lens cannot draw is not replaced, it is refused',
+      () async {
+    service.silentMode = () async => false;
+    await expectLater(service.ask('Позвонить Ивану?'),
+        refused(YesNoRefusal.notDisplayable));
+  });
+
   test('the width chosen elsewhere is read before the question is laid out',
       () async {
     service.silentMode = () async => true;

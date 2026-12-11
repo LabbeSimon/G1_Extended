@@ -34,6 +34,13 @@ enum YesNoRefusal {
       'The question does not fit on the glasses: nothing was shown or '
       'confirmed.'),
 
+  /// The question is in a script the lens cannot draw (Cyrillic, Arabic…).
+  /// Shown, it would have been replaced by "The glasses cannot show…", and
+  /// a yes to that sentence went back as the answer to the real question.
+  notDisplayable(
+      'The glasses cannot show this question\'s script: nothing was shown '
+      'or confirmed.'),
+
   /// Silent mode is on. Analysed in the firmware 1.6.6, the glasses then
   /// close whatever is shown within a second (F5 00) and stop reading the
   /// head: a question would vanish before it could be read. Nor is it
