@@ -180,12 +180,18 @@ class YesNoSession implements YesNoSink {
     final last = _lastRedraw;
     if (last != null && now.difference(last) < redrawSpacing) return;
     _lastRedraw = now;
-    try {
-      await lens.show(prompt);
-    } catch (e) {
+    final redraw = lens.show(prompt).catchError((Object e) {
       debugPrint('YesNoSession: could not redraw the question: $e');
-    }
+    });
+    _redrawing = redraw;
+    await redraw;
+    if (identical(_redrawing, redraw)) _redrawing = null;
   }
+
+  /// A redraw still being sent. Its packets go out over half a second or
+  /// more; clearing the lens in the middle let the last one put the
+  /// question back after it was gone.
+  Future<void>? _redrawing;
 
   Future<void> _finish(YesNoResult? result) async {
     if (_finishing) return;
@@ -211,6 +217,7 @@ class YesNoSession implements YesNoSink {
 
     // One temple dropping ends the question, but the other may still show
     // it: it is cleared wherever it can be.
+    await _redrawing;
     if (lens.anyTempleConnected) {
       try {
         await lens.clear();

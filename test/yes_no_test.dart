@@ -724,6 +724,21 @@ void main() {
       });
     });
 
+    test('a redraw in flight is finished before the lens is cleared', () {
+      fakeAsync((async) {
+        final downs = StreamController<Object?>.broadcast();
+        session(async, redraw: downs.stream).run();
+        async.flushMicrotasks();
+        lens.showTakes = const Duration(milliseconds: 600);
+        downs.add(null);
+        async.elapse(const Duration(milliseconds: 100));
+        temple.say(YesNoAnswer.yes);
+        async.elapse(const Duration(seconds: 1));
+        expect(lens.log, ['show', 'shown', 'show', 'shown', 'clear']);
+        downs.close();
+      });
+    });
+
     test('the question is put back when the head comes down, not too often',
         () {
       fakeAsync((async) {
@@ -761,6 +776,8 @@ class _RecordingSink implements YesNoSink {
 
 class _FakeLens implements YesNoLens {
   bool connected = true;
+  Duration showTakes = Duration.zero;
+  final log = <String>[];
   bool oneTempleLeft = false;
   int shown = 0;
   int cleared = 0;
@@ -782,10 +799,18 @@ class _FakeLens implements YesNoLens {
   Stream<bool> get connection => _connection.stream;
 
   @override
-  Future<void> show(String text) async => shown++;
+  Future<void> show(String text) async {
+    shown++;
+    log.add('show');
+    if (showTakes > Duration.zero) await Future<void>.delayed(showTakes);
+    log.add('shown');
+  }
 
   @override
-  Future<void> clear() async => cleared++;
+  Future<void> clear() async {
+    cleared++;
+    log.add('clear');
+  }
 }
 
 class _FakeChannel implements YesNoChannel {
