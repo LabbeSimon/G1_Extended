@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vosk_flutter/vosk_flutter.dart' as vosk;
 
 import 'package:g1_extended/models/g1/glasses_settings.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/models/yes_no.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
@@ -38,9 +40,11 @@ export 'package:g1_extended/models/yes_no.dart'
 ///    offline model.
 ///  * temples — a single tap: right is yes, left is no. The question goes
 ///    up as a text page (status 0x30 then 0x40), the one kind of screen on
-///    which the glasses report a tap (analysed in the firmware 1.6.6). A
-///    double tap closes the question, as the firmware closes everything on
-///    it — and so do silent mode and taking the glasses off.
+///    which the glasses report a tap (analysed in the firmware 1.6.6). An
+///    F5 00 ends the question unanswered: the glasses closed it, by a
+///    double tap or for a reason of their own (taken off, overheating…).
+///    In silent mode no question is shown at all: the glasses would close
+///    it within a second.
 ///  * head — a nod is a yes. The head's pitch is polled with `#p` for the
 ///    length of the question ([PitchNodSource]); glasses that do not answer
 ///    it fall back to the head crossing the display angle
@@ -88,6 +92,10 @@ class YesNoService {
     if (!YesNoPrompt.fitsWhole(text, width: width)) {
       debugPrint('YesNo: question too long for the lens, not asked');
       throw const YesNoNotAsked(YesNoRefusal.tooLong);
+    }
+    if (await silentMode()) {
+      debugPrint('YesNo: the glasses are in silent mode, not asked');
+      throw const YesNoNotAsked(YesNoRefusal.silentMode);
     }
 
     // The newest question is the one on the lens; the older one ends
@@ -140,6 +148,25 @@ class YesNoService {
       }
       // Not while a newer question is up: it paused the wake word too.
       if (_session == null) await WakeWordService.singleton.resume();
+    }
+  }
+
+  /// Whether silent mode is on, as far as the app knows.
+  @visibleForTesting
+  Future<bool> Function() silentMode = _silentMode;
+
+  /// What the glasses last said (F5 04 / 05, the `2B` read, the app's own
+  /// `03`); failing that, the display setting, which sends `03 0C` when it
+  /// is off.
+  static Future<bool> _silentMode() async {
+    final known = GlassesState.instance.silent;
+    if (known != null) return known;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return !(prefs.getBool('glasses_display_enabled') ?? true);
+    } catch (e) {
+      debugPrint('YesNo: could not read the display setting: $e');
+      return false;
     }
   }
 

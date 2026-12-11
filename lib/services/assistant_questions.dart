@@ -35,7 +35,9 @@ abstract final class WearerQuestions {
         'and waits about fifteen seconds for them to answer yes or no, by '
         'voice, head or temple tap. Use it only when you need a confirmation '
         'or a choice before you can answer. Returns "yes", "no" or '
-        '"$noAnswer".',
+        '"$noAnswer"; an error when the question could not be shown (too '
+        'long, or the glasses in silent mode), in which case nothing was '
+        'confirmed.',
     'input_schema': {
       'type': 'object',
       'properties': {

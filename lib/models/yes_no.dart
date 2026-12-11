@@ -32,7 +32,16 @@ enum YesNoRefusal {
   /// The question does not fit on the lens whole, beside how to answer it.
   tooLong(
       'The question does not fit on the glasses: nothing was shown or '
-      'confirmed.');
+      'confirmed.'),
+
+  /// Silent mode is on. Analysed in the firmware 1.6.6, the glasses then
+  /// close whatever is shown within a second (F5 00) and stop reading the
+  /// head: a question would vanish before it could be read. Nor is it
+  /// spoken through the phone instead: silent mode is the wearer asking
+  /// for nothing to interrupt them, and a question read aloud would.
+  silentMode(
+      'The glasses are in silent mode: the question was not shown, nothing '
+      'was confirmed.');
 
   const YesNoRefusal(this.explanation);
 
@@ -245,9 +254,13 @@ enum TempleOutcome {
   /// Single tap on the left temple.
   no,
 
-  /// Double tap: the firmware closes whatever is on the lens, so the
-  /// question is gone and the honest answer is none.
-  dismiss,
+  /// F5 00: the glasses closed whatever was on the lens. A double tap, but
+  /// not only — analysed in the firmware 1.6.6, also silent mode (once a
+  /// second), the glasses taken off or put away, overheating, a low
+  /// battery, the end of their Even AI screen. Whatever the cause, the
+  /// question is gone and the honest answer is none: never a "no", and
+  /// never read as the wearer's decision.
+  closed,
 
   /// A hold, kept away from the dictation it would otherwise start.
   swallow,
@@ -272,7 +285,9 @@ enum TempleOutcome {
 /// promise a gesture that never comes. They are only swallowed, in case a
 /// hold that began just before the question reports its release during it.
 abstract final class YesNoTemple {
-  static const int doubleTap = 0x00;
+  /// F5 00, which is a closed screen rather than a double tap: see
+  /// [TempleOutcome.closed].
+  static const int screenClosed = 0x00;
   static const int singleTap = 0x01;
   static const int holdStart = 0x17;
   static const int holdEnd = 0x18;
@@ -283,7 +298,7 @@ abstract final class YesNoTemple {
   }) =>
       switch (subcommand) {
         singleTap => right ? TempleOutcome.yes : TempleOutcome.no,
-        doubleTap => TempleOutcome.dismiss,
+        screenClosed => TempleOutcome.closed,
         holdStart || holdEnd => TempleOutcome.swallow,
         _ => TempleOutcome.pass,
       };

@@ -207,13 +207,13 @@ void main() {
   });
 
   group('Temples during a question', () {
-    test('right tap yes, left tap no, double tap closes', () {
+    test('right tap yes, left tap no, F5 00 is a closed screen', () {
       expect(YesNoTemple.interpret(right: true, subcommand: 0x01),
           TempleOutcome.yes);
       expect(YesNoTemple.interpret(right: false, subcommand: 0x01),
           TempleOutcome.no);
       expect(YesNoTemple.interpret(right: true, subcommand: 0x00),
-          TempleOutcome.dismiss);
+          TempleOutcome.closed);
     });
 
     test('holds are swallowed, never an answer', () {
@@ -584,12 +584,12 @@ void main() {
       });
     });
 
-    test('a double tap on the temples ends it with null', () {
+    test('a closed screen (F5 00) ends it with null, whatever closed it', () {
       fakeAsync((async) {
         Object? result = 'pending';
         session(async).run().then((r) => result = r);
         async.flushMicrotasks();
-        temple.sink!.dismiss();
+        temple.sink!.closed();
         async.flushMicrotasks();
         expect(result, isNull);
       });
@@ -670,7 +670,7 @@ class _RecordingSink implements YesNoSink {
       answers.add((answer, source));
 
   @override
-  void dismiss() => dismissed++;
+  void closed() => dismissed++;
 }
 
 class _FakeLens implements YesNoLens {

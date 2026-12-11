@@ -9,8 +9,9 @@ import 'package:g1_extended/services/head_gestures.dart';
 abstract class YesNoSink {
   void answer(YesNoAnswer answer, YesNoSource source);
 
-  /// The wearer closed the question without answering it.
-  void dismiss();
+  /// The glasses closed the question (F5 00) before it was answered — the
+  /// wearer's double tap or one of the firmware's own reasons.
+  void closed();
 }
 
 /// One way of answering: the voice, the head, the temples.
@@ -139,7 +140,10 @@ class YesNoSession implements YesNoSink {
   }
 
   @override
-  void dismiss() => unawaited(_finish(null));
+  void closed() {
+    debugPrint('YesNoSession: the glasses closed the question (F5 00)');
+    unawaited(_finish(null));
+  }
 
   Future<void> _start(YesNoChannel channel) async {
     bool started;
@@ -255,8 +259,8 @@ class YesNoTempleRouter {
       case TempleOutcome.no:
         sink.answer(YesNoAnswer.no, YesNoSource.temple);
         return true;
-      case TempleOutcome.dismiss:
-        sink.dismiss();
+      case TempleOutcome.closed:
+        sink.closed();
         return true;
       case TempleOutcome.swallow:
         if (subcommand == YesNoTemple.holdStart) {
