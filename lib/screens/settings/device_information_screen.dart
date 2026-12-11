@@ -138,7 +138,11 @@ class _DeviceInformationScreenState extends State<DeviceInformationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final serial = _advertised.left ?? _advertised.right;
+    final shown = GlassesAdvertisement.shown(
+      left: _advertised.left,
+      right: _advertised.right,
+    );
+    final serial = shown.serial;
     final paired = _left.id != null || _right.id != null;
 
     final rows = <_Row>[
@@ -155,7 +159,7 @@ class _DeviceInformationScreenState extends State<DeviceInformationScreen> {
         missing: 'Read when connected',
       ),
       _Row(
-        'Serial number',
+        shown.label,
         serial,
         missing: 'Seen at the next scan',
         technical: true,
