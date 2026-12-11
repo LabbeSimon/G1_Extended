@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:mutex/mutex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/feedback.dart';
@@ -104,8 +105,12 @@ class FeedbackOutbox {
   /// only when the user ticks the box.
   static const String userAgent = 'G1Extended-feedback';
 
-  static const String _key = 'feedback_outbox_v1';
   static const String _lastFlushKey = 'feedback_outbox_last_flush';
+
+  /// Where the waiting messages are kept: a file of their own, out of
+  /// Android's automatic backup (see [OutboxFile]).
+  @visibleForTesting
+  static OutboxStorage storage = OutboxFile();
 
   static const int capacity = 20;
   static const Duration retryInterval = Duration(hours: 1);
@@ -128,8 +133,7 @@ class FeedbackOutbox {
   final ValueNotifier<int> waiting = ValueNotifier<int>(0);
 
   Future<List<OutboxEntry>> entries() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
+    final raw = await storage.read();
     if (raw == null) return [];
     try {
       final list = jsonDecode(raw) as List;
@@ -142,13 +146,7 @@ class FeedbackOutbox {
   }
 
   Future<void> _save(List<OutboxEntry> list) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (list.isEmpty) {
-      await prefs.remove(_key);
-    } else {
-      await prefs.setString(
-          _key, jsonEncode([for (final e in list) e.toJson()]));
-    }
+    await storage.write(jsonEncode([for (final e in list) e.toJson()]));
     waiting.value = list.length;
   }
 
@@ -319,6 +317,74 @@ class FeedbackOutbox {
     const refused = {400, 413, 415, 422};
     if (refused.contains(status)) return FeedbackSendResult.rejected;
     return FeedbackSendResult.queued;
+  }
+}
+
+/// Where the outbox keeps its messages, as one JSON document.
+abstract class OutboxStorage {
+  /// The document, or null when nothing was ever stored.
+  Future<String?> read();
+
+  Future<void> write(String content);
+}
+
+/// The outbox as a file of its own, `files/feedback/outbox.json`, which
+/// Android's automatic backup leaves out (backup_rules.xml and
+/// data_extraction_rules.xml); the preferences still travel.
+///
+/// As a preference, it went into every daily backup with the settings: a
+/// message sent since, restored on a new phone more than 30 days later,
+/// once the server had forgotten its id, went out a second time.
+class OutboxFile implements OutboxStorage {
+  OutboxFile({Future<Directory> Function()? directory})
+      : _directory = directory ?? _defaultDirectory;
+
+  final Future<Directory> Function() _directory;
+
+  static Future<Directory> _defaultDirectory() async =>
+      Directory('${(await getApplicationSupportDirectory()).path}/feedback');
+
+  /// Where earlier versions kept the outbox.
+  static const String legacyKey = 'feedback_outbox_v1';
+
+  Future<void>? _moved;
+
+  Future<File> _file() async {
+    final file = File('${(await _directory()).path}/outbox.json');
+    // Once, and every concurrent reader waits for the same move.
+    await (_moved ??= _moveFromPreferences(file));
+    return file;
+  }
+
+  /// Moves an outbox an earlier version kept as a preference into the file.
+  static Future<void> _moveFromPreferences(File file) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final legacy = prefs.getString(legacyKey);
+      if (legacy == null) return;
+      if (!await file.exists()) await _writeFile(file, legacy);
+      await prefs.remove(legacyKey);
+    } catch (e) {
+      debugPrint('FeedbackOutbox: could not move the old outbox: $e');
+    }
+  }
+
+  @override
+  Future<String?> read() async {
+    final file = await _file();
+    if (!await file.exists()) return null;
+    return file.readAsString();
+  }
+
+  @override
+  Future<void> write(String content) async => _writeFile(await _file(), content);
+
+  /// Written aside, then renamed: a reader never sees half a file.
+  static Future<void> _writeFile(File file, String content) async {
+    await file.parent.create(recursive: true);
+    final aside = File('${file.path}.tmp');
+    await aside.writeAsString(content, flush: true);
+    await aside.rename(file.path);
   }
 }
 

@@ -36,6 +36,9 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('outbox-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    FeedbackOutbox.storage = OutboxFile(directory: () async => dir);
     requests = [];
     postStatuses = [200];
     challengeStatus = 200;
@@ -111,7 +114,7 @@ void main() {
 
     test('rate limited or server down: queued for later', () async {
       for (final status in [429, 500, 502, 503]) {
-        SharedPreferences.setMockInitialValues({});
+        await FeedbackOutbox.storage.write('[]');
         postStatuses = [status];
         expect(await outbox.submit(payload(uuid(status))),
             FeedbackSendResult.queued,
@@ -281,6 +284,23 @@ void main() {
       await outbox.remove(uuid(1));
       final left = await outbox.entries();
       expect(left.single.payload.id, uuid(2));
+    });
+
+    test('an outbox kept as a preference moves to its own file', () async {
+      offline = true;
+      await outbox.submit(payload(uuid(1), 'from before'));
+      final kept = await FeedbackOutbox.storage.read();
+
+      // As an earlier version left it: in the preferences, no file yet.
+      final dir = Directory.systemTemp.createTempSync('outbox-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      FeedbackOutbox.storage = OutboxFile(directory: () async => dir);
+      SharedPreferences.setMockInitialValues({'feedback_outbox_v1': kept!});
+
+      expect((await outbox.entries()).single.payload.message, 'from before');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('feedback_outbox_v1'), isNull);
+      expect(File('${dir.path}/outbox.json').existsSync(), isTrue);
     });
 
     test('an unreadable outbox is not fatal', () async {

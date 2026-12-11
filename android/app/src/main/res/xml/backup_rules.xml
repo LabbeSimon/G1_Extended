@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Automatic backup up to Android 11. Everything is kept but the feedback
+     outbox (files/feedback/): a message restored on another phone would be
+     sent a second time. Same rules as data_extraction_rules.xml. -->
+<full-backup-content>
+    <exclude domain="file" path="feedback/" />
+</full-backup-content>

@@ -17,6 +17,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FeedbackOutbox.storage = _MemoryStorage();
     PackageInfo.setMockInitialValues(
       appName: 'G1 Extended',
       packageName: 'fr.test',
@@ -125,4 +126,14 @@ void main() {
     expect(find.text('2001/2000'), findsOneWidget);
     expect(find.textContaining('Keep it under'), findsOneWidget);
   });
+}
+
+class _MemoryStorage implements OutboxStorage {
+  String? _content;
+
+  @override
+  Future<String?> read() async => _content;
+
+  @override
+  Future<void> write(String content) async => _content = content;
 }
