@@ -298,8 +298,9 @@ class DictationService {
       if (token != _displayToken) return;
       try {
         if (!await EvenAiScreen.singleton.close()) {
-          // No AI session to end, or a firmware that refused it: exit to
-          // the dashboard, as the official app does when its session hangs.
+          // The lens still shows the AI screen or the text: no session to
+          // end (a text sent outside one, which status 0 does not close),
+          // or one that would not end. `18` closes either.
           await BluetoothManager.singleton
               .sendCommandToGlasses(ClearScreen.buildCommand());
         }

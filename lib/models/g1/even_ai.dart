@@ -57,9 +57,39 @@ abstract final class EvenAiProtocol {
       Uint8List.fromList([command, 0x06, 0x00, seq % 255, _status, 0x00]);
 
   /// The official app's check on the reply: same command, sub 0x01, 0xC9.
+  ///
+  /// Analysed in the firmware 1.6.6, both temples answer `54 07 00 seq 01
+  /// C9 status` whatever the status and whether a session was open or not:
+  /// this says the frame arrived, not that anything closed.
   static bool acceptsStatus(List<int> reply) =>
       reply.length > 5 &&
       reply[0] == command &&
       reply[4] == _status &&
       reply[5] == 0xC9;
+
+  static const int heartbeatCommand = 0x55;
+  static const int _heartbeat = 0x05;
+
+  /// `55 06 00 seq 05 seq`, the official app's AI heartbeat.
+  static Uint8List heartbeat({required int seq}) {
+    final s = seq % 255;
+    return Uint8List.fromList([heartbeatCommand, 0x06, 0x00, s, _heartbeat, s]);
+  }
+
+  static bool answersHeartbeat(List<int> reply) =>
+      reply.length > 5 &&
+      reply[0] == heartbeatCommand &&
+      reply[4] == _heartbeat;
+
+  /// Whether the temple that sent [reply] to [heartbeat] has an AI session
+  /// open. Analysed in the firmware 1.6.6, byte 5 is C9 only while one is
+  /// open on that temple, CA otherwise; null when [reply] is not an answer.
+  static bool? sessionOpen(List<int>? reply) {
+    if (reply == null || !answersHeartbeat(reply)) return null;
+    return switch (reply[5]) {
+      0xC9 => true,
+      0xCA => false,
+      _ => null,
+    };
+  }
 }
