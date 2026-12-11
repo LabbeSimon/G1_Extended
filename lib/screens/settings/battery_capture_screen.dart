@@ -47,6 +47,8 @@ class _BatteryCaptureScreenState extends State<BatteryCaptureScreen> {
     if (!mounted) return;
 
     final frames = (report['batteryFrames'] as Map)['frames'] as List;
+    final directions =
+        ((report['navigation'] as Map?)?['entries'] as List?)?.length ?? 0;
 
     final proceed = await showDialog<bool>(
       context: context,
@@ -63,22 +65,26 @@ class _BatteryCaptureScreenState extends State<BatteryCaptureScreen> {
             const Text('• whether the glasses are connected, and their names'),
             const Text('• battery percentages'),
             Text('• ${frames.length} captured battery frame(s)'),
+            Text('• $directions line(s) of the directions log: what the '
+                'navigation app posted and what the glasses answered'),
             const SizedBox(height: 8),
             if (_redacted)
               const Text(
                 'Left out: the Bluetooth names of your glasses, your exact '
-                'OS build, the package name.',
+                'OS build, the package name, the texts and roads of the '
+                'directions.',
                 style: TextStyle(fontSize: 12),
               )
             else
               const Text(
                 'Included: the Bluetooth names of your glasses, which carry '
-                'their serial number, and your exact OS build.',
+                'their serial number, your exact OS build, and the texts '
+                'and roads of the last directions.',
                 style: TextStyle(fontSize: 12),
               ),
             const SizedBox(height: 12),
             const Text(
-              'No location, no contacts, no audio. It is written to a file '
+              'No GPS position, no contacts, no audio. It is written to a file '
               'and goes only where you send it.',
               style: TextStyle(fontSize: 12),
             ),

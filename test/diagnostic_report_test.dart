@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:g1_extended/services/diagnostic_report.dart';
+import 'package:g1_extended/services/navigation_log.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -73,5 +74,29 @@ void main() {
     expect((report['report'] as Map)['redacted'], isFalse);
     expect((report['app'] as Map).containsKey('package'), isTrue);
     expect((report['platform'] as Map).containsKey('osVersion'), isTrue);
+  });
+
+  test('the directions log goes in, without its roads when redacted',
+      () async {
+    NavigationLog.singleton.notification(
+      package: 'com.google.android.apps.maps',
+      title: '200 m',
+      content: 'Rue X',
+      ongoing: true,
+      verdict: 'guidance',
+      icon: 2,
+      distance: '200 m',
+      road: 'Rue X',
+    );
+    await DiagnosticReport.singleton.setRedacted(true);
+    final redacted = await DiagnosticReport.singleton.build();
+    final entries = (redacted['navigation'] as Map)['entries'] as List;
+    expect(entries.last, containsPair('verdict', 'guidance'));
+    expect((entries.last as Map).containsKey('road'), isFalse);
+
+    await DiagnosticReport.singleton.setRedacted(false);
+    final full = await DiagnosticReport.singleton.build();
+    expect(((full['navigation'] as Map)['entries'] as List).last,
+        containsPair('road', 'Rue X'));
   });
 }

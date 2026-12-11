@@ -12,6 +12,7 @@ import 'package:g1_extended/services/battery_frame_log.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/link_log.dart';
 import 'package:g1_extended/services/live_captions_session.dart';
+import 'package:g1_extended/services/navigation_log.dart';
 
 /// Builds a diagnostic report as a JSON file the user owns.
 ///
@@ -92,6 +93,13 @@ class DiagnosticReport {
       // (its first packet), how many packets came, how much text was heard
       // (lengths only, never the words) and which frames went to the lens.
       'liveCaptions': await CaptionsReportStore.load(),
+      // The directions: what the navigation app posted, the frames sent for
+      // the glasses' navigation screen and their answers, and the screen's
+      // state. Settles whether a screen left on "your route is being
+      // generated" lacked a map, was closed, or never got a direction.
+      // Redacted, without the notification texts and roads: where the
+      // wearer was going is nobody's business.
+      'navigation': await NavigationLog.singleton.report(redacted: redacted),
       'batteryFrames': {
         'recording': log.enabled,
         'capturedStates': log.capturedStates(),

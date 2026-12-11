@@ -218,18 +218,22 @@ Settings > About ten times, so nobody meets it by accident.
 
 By default the report leaves out anything that would tie it to you or to your
 hardware: your phone's manufacturer and model, its exact OS build, its screen
-size, the app's package name, and the Bluetooth names of your glasses — which
-carry their serial number. What remains is the app version, the operating
-system family, whether the glasses are connected, battery percentages, and any
-raw protocol frames you chose to record. That is enough to decode a protocol
-problem and not enough to identify a person.
+size, the app's package name, the Bluetooth names of your glasses — which
+carry their serial number — and the texts and road names of your last
+directions. What remains is the app version, the operating system family,
+whether the glasses are connected, battery percentages, any raw protocol
+frames you chose to record, and the directions log: for the last navigation
+notifications, how they were read (arrow, distance to the turn), and what was
+sent to the glasses' navigation screen and what it answered. That is enough
+to decode a protocol problem and not enough to identify a person.
 
 You can switch that off if you are debugging your own device and want the
 details. The app lists exactly what the file contains before writing it, saves
 it as JSON you own, and hands it to your system share sheet. Where it goes is
 entirely your decision.
 
-No location, no contacts, no audio, ever. Recording protocol frames is off by
+No GPS position, no contacts, no audio, ever: the road names of the
+directions are only in a report you chose not to redact. Recording protocol frames is off by
 default and only records while you leave it on.
 
 ### The action journal
