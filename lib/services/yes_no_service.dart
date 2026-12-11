@@ -84,9 +84,13 @@ class YesNoService {
 
   /// Throws [YesNoNotAsked], before anything is shown, when the question
   /// cannot be put to the wearer as it is — see [YesNoRefusal].
+  ///
+  /// With [head] false the head is not watched, and the lens does not offer
+  /// it: for a confirmation that acts on something, only a word or a tap.
   Future<YesNoResult?> ask(
     String question, {
     Duration timeout = const Duration(seconds: 15),
+    bool head = true,
   }) async {
     final width = await LensTextWidth.load();
     final text = GlassesText.prepare(question);
@@ -111,7 +115,7 @@ class YesNoService {
     final bt = BluetoothManager.singleton;
     if (!bt.isConnected) return null;
 
-    final heads = List.of(_headSources);
+    final heads = head ? List.of(_headSources) : <HeadGestureSource>[];
     final seen = {for (final head in heads) ...head.gestures};
     final prompt = YesNoPrompt.layout(
       text,

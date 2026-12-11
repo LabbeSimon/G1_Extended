@@ -239,8 +239,8 @@ class AssistantService {
   /// How a question is put to the wearer. The yes/no service by default;
   /// replaced in tests, which have no glasses to ask.
   @visibleForTesting
-  WearerQuestion askWearer =
-      (question) => YesNoService.instance.ask(question);
+  WearerQuestion askWearer = (question, {head = true}) =>
+      YesNoService.instance.ask(question, head: head);
 
   /// Forgets what has gone quiet, so an unrelated question later in the
   /// day starts afresh.
@@ -706,7 +706,10 @@ class AssistantService {
           }
           YesNoResult? answer;
           try {
-            answer = await askWearer(shown);
+            // Not by the head: its yes is inferred from a movement, and a
+            // glance down and back up can make one. Good enough to tell
+            // Claude which city was meant, not to open a lock.
+            answer = await askWearer(shown, head: false);
           } on YesNoNotAsked catch (e) {
             return _notAsked(e.reason);
           } catch (e) {

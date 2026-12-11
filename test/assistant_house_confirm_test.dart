@@ -64,7 +64,7 @@ void main() {
       test('the wearer\'s ${answer.name} goes back as "$word"', () async {
         final asked = <String>[];
         final progress = <String>[];
-        assistant.askWearer = (question) async {
+        assistant.askWearer = (question, {head = true}) async {
           asked.add(question);
           return YesNoResult(answer, YesNoSource.head);
         };
@@ -89,7 +89,7 @@ void main() {
     }
 
     test('no answer: nothing is sent, the thread stays open', () async {
-      assistant.askWearer = (_) async => null;
+      assistant.askWearer = (_, {head = true}) async => null;
       final bodies = house([
         _house('Faut-il aussi fermer les volets ?', waiting: true),
       ]);
@@ -107,7 +107,7 @@ void main() {
     test('an open question is shown, not put to the yes/no service',
         () async {
       var asked = 0;
-      assistant.askWearer = (_) async {
+      assistant.askWearer = (_, {head = true}) async {
         asked++;
         return null;
       };
@@ -119,7 +119,7 @@ void main() {
 
     test('an agent that expects no reply is not questioned', () async {
       var asked = 0;
-      assistant.askWearer = (_) async {
+      assistant.askWearer = (_, {head = true}) async {
         asked++;
         return null;
       };
@@ -132,7 +132,7 @@ void main() {
         () async {
       const question = 'Voulez-vous toutes les éteindre ?';
       final asked = <String>[];
-      assistant.askWearer = (shown) async {
+      assistant.askWearer = (shown, {head = true}) async {
         asked.add(shown);
         return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
       };
@@ -159,7 +159,7 @@ void main() {
     test('a question that does not fit alone is never asked nor confirmed',
         () async {
       var asked = 0;
-      assistant.askWearer = (_) async {
+      assistant.askWearer = (_, {head = true}) async {
         asked++;
         return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
       };
@@ -181,9 +181,21 @@ void main() {
       expect(bodies[1]['conversation_id'], isNull);
     });
 
+    test('a confirmation for the house is not taken from the head',
+        () async {
+      final heads = <bool>[];
+      assistant.askWearer = (_, {head = true}) async {
+        heads.add(head);
+        return null;
+      };
+      house([_house('Je ferme le garage ?', waiting: true)]);
+      await assistant.ask('Ferme tout');
+      expect(heads, [false]);
+    });
+
     test('a request the wearer moved on from confirms nothing', () async {
       var asked = 0;
-      assistant.askWearer = (_) async {
+      assistant.askWearer = (_, {head = true}) async {
         asked++;
         return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
       };
@@ -208,7 +220,7 @@ void main() {
     test('an agent that keeps asking is answered three times at most',
         () async {
       var asked = 0;
-      assistant.askWearer = (_) async {
+      assistant.askWearer = (_, {head = true}) async {
         asked++;
         return const YesNoResult(YesNoAnswer.yes, YesNoSource.voice);
       };

@@ -108,7 +108,7 @@ void main() {
       test('answered "$expected"', () async {
         final asked = <String>[];
         final progress = <String>[];
-        assistant.askWearer = (question) async {
+        assistant.askWearer = (question, {head = true}) async {
           asked.add(question);
           return result;
         };
@@ -139,7 +139,7 @@ void main() {
     }
 
     test('the whole exchange goes along with the next question', () async {
-      assistant.askWearer = (_) async =>
+      assistant.askWearer = (_, {head = true}) async =>
           const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
       final requests = await talk(
         [_asks('Paris, en France ?'), _says('Il y fait 12 °C.'),
@@ -178,7 +178,7 @@ void main() {
 
     test('a request the wearer moved on from asks them nothing', () async {
       var asked = 0;
-      assistant.askWearer = (_) async {
+      assistant.askWearer = (_, {head = true}) async {
         asked++;
         return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
       };
@@ -194,7 +194,7 @@ void main() {
 
     test('stops asking after three questions and makes it answer', () async {
       var asked = 0;
-      assistant.askWearer = (_) async {
+      assistant.askWearer = (_, {head = true}) async {
         asked++;
         return const YesNoResult(YesNoAnswer.no, YesNoSource.voice);
       };
@@ -212,7 +212,7 @@ void main() {
 
     test('a model that will not stop asking fails cleanly, thread untouched',
         () async {
-      assistant.askWearer = (_) async => null;
+      assistant.askWearer = (_, {head = true}) async => null;
       late AssistantResult outcome;
       await talk([_asks('Encore ?')],
           () async => outcome = await assistant.ask('Boucle'));
@@ -225,7 +225,7 @@ void main() {
     });
 
     test('a failing yes/no channel reads as no answer', () async {
-      assistant.askWearer = (_) async => throw StateError('glasses gone');
+      assistant.askWearer = (_, {head = true}) async => throw StateError('glasses gone');
       final requests = await talk(
           [_asks('On y va ?'), _says('Rien n\'a été fait.')],
           () async => assistant.ask('Lance le minuteur'));
@@ -254,7 +254,7 @@ void main() {
     test('a question too long for the lens is never cut, nor asked',
         () async {
       final asked = <String>[];
-      assistant.askWearer = (question) async {
+      assistant.askWearer = (question, {head = true}) async {
         asked.add(question);
         return const YesNoResult(YesNoAnswer.yes, YesNoSource.temple);
       };
@@ -271,7 +271,7 @@ void main() {
 
     test('a question that fits is shown whole', () async {
       final asked = <String>[];
-      assistant.askWearer = (question) async {
+      assistant.askWearer = (question, {head = true}) async {
         asked.add(question);
         return null;
       };
@@ -287,7 +287,7 @@ void main() {
     test('a question the glasses refuse to show is an error for Claude',
         () async {
       assistant.askWearer =
-          (_) async => throw const YesNoNotAsked(YesNoRefusal.tooLong);
+          (_, {head = true}) async => throw const YesNoNotAsked(YesNoRefusal.tooLong);
       final requests = await talk(
           [_asks('On y va ?'), _says('Rien n\'a été fait.')],
           () async => assistant.ask('Lance le minuteur'));

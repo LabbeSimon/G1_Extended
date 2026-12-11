@@ -1,8 +1,12 @@
 import 'package:g1_extended/models/yes_no.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
-/// Puts a closed question to the wearer; null when no answer came.
-typedef WearerQuestion = Future<YesNoResult?> Function(String question);
+/// Puts a closed question to the wearer; null when no answer came. With
+/// [head] false, a nod does not answer it.
+typedef WearerQuestion = Future<YesNoResult?> Function(
+  String question, {
+  bool head,
+});
 
 /// The one thing the assistant may do besides answering: ask the wearer a
 /// question they can settle with a yes or a no.
