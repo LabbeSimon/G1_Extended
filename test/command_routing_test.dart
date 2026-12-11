@@ -106,7 +106,7 @@ void main() {
       expect(route(const HeadUpAngle(30).buildSetCommand()),
           TempleRoute.rightOnly);
       expect(route(HeadUpAngle.buildGetCommand()), TempleRoute.rightOnly);
-      expect(route(ZeroCalibration.buildBegin()), TempleRoute.rightOnly);
+      expect(route(ZeroCalibration.buildOpen(1)), TempleRoute.rightOnly);
       expect(route(ZeroCalibration.buildDashboardLock()),
           TempleRoute.rightOnly);
     });

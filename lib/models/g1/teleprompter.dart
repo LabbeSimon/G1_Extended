@@ -156,7 +156,7 @@ abstract final class TeleprompterProtocol {
     final packets = window.length < 4
         ? [join(window)]
         : [join(window.take(3)), join(window.skip(3).take(2))];
-    if (packets.every((p) => utf8.encode(p).length <= maxPacketText)) {
+    if (packets.every((p) => HashCommands.encode(p).length <= maxPacketText)) {
       return packets;
     }
     return [for (final line in window.take(visibleLines)) '$line\n'];
