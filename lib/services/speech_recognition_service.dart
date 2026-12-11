@@ -91,39 +91,36 @@ class SpeechRecognitionService {
   }) async {
     if (!await _ensurePlatformReady()) return null;
 
-    final completer = Completer<String?>();
-    var recognised = '';
-
-    await _platformSpeech.listen(
-      onResult: (result) {
-        recognised = result.recognizedWords;
-        if (result.finalResult && !completer.isCompleted) {
-          completer.complete(recognised.isEmpty ? null : recognised);
-        }
-      },
-      listenOptions: stt.SpeechListenOptions(
-        listenFor: timeout,
-        pauseFor: const Duration(seconds: 3),
-        localeId: localeId,
-        cancelOnError: true,
-      ),
-    );
-
-    // Guard against the platform never delivering a final result.
-    Timer(timeout + const Duration(seconds: 5), () async {
-      if (!completer.isCompleted) {
-        await _platformSpeech.stop();
-        completer.complete(recognised.isEmpty ? null : recognised);
-      }
-    });
-
-    return completer.future;
+    final session = _phone.begin(guard: timeout + const Duration(seconds: 5));
+    try {
+      await _platformSpeech.listen(
+        onResult: (result) => session.heard(
+          result.recognizedWords,
+          isFinal: result.finalResult,
+        ),
+        listenOptions: stt.SpeechListenOptions(
+          listenFor: timeout,
+          pauseFor: const Duration(seconds: 3),
+          localeId: localeId,
+          cancelOnError: true,
+        ),
+      );
+    } catch (e) {
+      session.end();
+      rethrow;
+    }
+    return session.result;
   }
 
-  /// Stops an in-flight [listenOnPhone] session.
-  Future<void> stopListening() async {
-    if (_platformReady) await _platformSpeech.stop();
-  }
+  /// Stops an in-flight [listenOnPhone] session, which then completes with
+  /// what it heard so far.
+  Future<void> stopListening() => _phone.stop();
+
+  late final PhoneListening _phone = PhoneListening(
+    stopPlatform: () async {
+      if (_platformReady) await _platformSpeech.stop();
+    },
+  );
 
   /// Locales the platform recogniser can handle, for the settings screen.
   Future<List<stt.LocaleName>> availableLocales() async {
@@ -134,10 +131,96 @@ class SpeechRecognitionService {
   Future<bool> _ensurePlatformReady() async {
     if (_platformReady) return true;
     _platformReady = await _platformSpeech.initialize(
-      onError: (e) => debugPrint('SpeechRecognitionService: platform error $e'),
-      onStatus: (s) => debugPrint('SpeechRecognitionService: platform $s'),
+      onError: (e) {
+        debugPrint('SpeechRecognitionService: platform error $e');
+        // error_no_match, error_speech_timeout…: the listen is over, and
+        // with cancelOnError no final result will follow.
+        _phone.current?.end();
+      },
+      onStatus: (s) {
+        debugPrint('SpeechRecognitionService: platform $s');
+        if (s == stt.SpeechToText.doneStatus) _phone.current?.end();
+      },
     );
     return _platformReady;
+  }
+}
+
+/// The listens on the phone microphone, one at a time.
+///
+/// The platform recogniser is one for the whole app: a new listen replaces
+/// the one before. Each listen still had its own fifteen-second guard that
+/// stopped the platform, and a guard outliving its listen — a question
+/// answered by a tap, then a second question — stopped the next one in the
+/// middle and left it deaf. Now each listen ends on its own (a final
+/// result, an error, the platform done, its guard, [stop]), and a guard
+/// only stops the platform while its listen is still the current one.
+@visibleForTesting
+class PhoneListening {
+  PhoneListening({required Future<void> Function() stopPlatform})
+      : _stopPlatform = stopPlatform;
+
+  final Future<void> Function() _stopPlatform;
+
+  PhoneListen? _current;
+
+  /// The listen in progress, if any.
+  PhoneListen? get current => _current;
+
+  /// Starts a listen, ending the one before it with what it heard.
+  PhoneListen begin({required Duration guard}) {
+    _current?.end();
+    final listen = PhoneListen._(this);
+    _current = listen;
+    listen._guard = Timer(guard, () async {
+      if (listen.isOver) return;
+      if (identical(_current, listen)) await _stopPlatform();
+      listen.end();
+    });
+    return listen;
+  }
+
+  /// Stops the listen in progress, if any.
+  Future<void> stop() async {
+    final listen = _current;
+    if (listen == null) return;
+    await _stopPlatform();
+    listen.end();
+  }
+
+  void _over(PhoneListen listen) {
+    if (identical(_current, listen)) _current = null;
+  }
+}
+
+/// One listen on the phone microphone.
+@visibleForTesting
+class PhoneListen {
+  PhoneListen._(this._owner);
+
+  final PhoneListening _owner;
+  final Completer<String?> _done = Completer<String?>();
+  Timer? _guard;
+  var _heard = '';
+
+  /// What was said, or null for nothing.
+  Future<String?> get result => _done.future;
+
+  bool get isOver => _done.isCompleted;
+
+  /// A result from the recogniser; a final one ends the listen.
+  void heard(String words, {required bool isFinal}) {
+    if (isOver) return;
+    _heard = words;
+    if (isFinal) end();
+  }
+
+  /// Ends the listen with what it heard so far.
+  void end() {
+    if (isOver) return;
+    _guard?.cancel();
+    _owner._over(this);
+    _done.complete(_heard.isEmpty ? null : _heard);
   }
 }
 
