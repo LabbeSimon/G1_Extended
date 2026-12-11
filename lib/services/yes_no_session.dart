@@ -30,7 +30,11 @@ abstract class YesNoChannel {
 
 /// The glasses, as far as a question needs them.
 abstract class YesNoLens {
+  /// Both temples connected.
   bool get isConnected;
+
+  /// At least one temple still connected: the question may still be on it.
+  bool get anyTempleConnected;
 
   /// False when the glasses drop.
   Stream<bool> get connection;
@@ -38,7 +42,7 @@ abstract class YesNoLens {
   /// [text] holds its own line breaks and fits one screen.
   Future<void> show(String text);
 
-  /// Takes the question off the lens.
+  /// Takes the question off the lens, on every temple still connected.
   Future<void> clear();
 }
 
@@ -94,7 +98,7 @@ class YesNoSession implements YesNoSink {
 
     _timeout = Timer(timeout, () => _finish(null));
     _connection = lens.connection.listen((connected) {
-      if (!connected) _finish(null, lensReachable: false);
+      if (!connected) _finish(null);
     });
 
     try {
@@ -175,7 +179,7 @@ class YesNoSession implements YesNoSink {
     }
   }
 
-  Future<void> _finish(YesNoResult? result, {bool lensReachable = true}) async {
+  Future<void> _finish(YesNoResult? result) async {
     if (_finishing) return;
     _finishing = true;
 
@@ -191,7 +195,9 @@ class YesNoSession implements YesNoSink {
     // shows next does not land on a question still being cleared.
     await Future.wait(channels.map(_stopQuietly));
 
-    if (lensReachable && lens.isConnected) {
+    // One temple dropping ends the question, but the other may still show
+    // it: it is cleared wherever it can be.
+    if (lens.anyTempleConnected) {
       try {
         await lens.clear();
       } catch (e) {

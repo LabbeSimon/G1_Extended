@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vosk_flutter/vosk_flutter.dart' as vosk;
 
+import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
@@ -193,6 +194,10 @@ class _GlassesLens implements YesNoLens {
   bool get isConnected => _bt.isConnected;
 
   @override
+  bool get anyTempleConnected =>
+      _bt.leftGlass?.isConnected == true || _bt.rightGlass?.isConnected == true;
+
+  @override
   Stream<bool> get connection => _bt.connectionStatusStream;
 
   @override
@@ -203,7 +208,17 @@ class _GlassesLens implements YesNoLens {
   /// went up inside an Even AI session or on an idle lens.
   @override
   Future<void> clear() async {
-    await _bt.sendCommandToGlasses(ClearScreen.buildCommand());
+    if (_bt.isConnected) {
+      await _bt.sendCommandToGlasses(ClearScreen.buildCommand());
+      return;
+    }
+    // One temple gone: the other still shows the question.
+    for (final side in GlassSide.values) {
+      final glass = side == GlassSide.left ? _bt.leftGlass : _bt.rightGlass;
+      if (glass?.isConnected == true) {
+        await _bt.sendTo(side, ClearScreen.buildCommand());
+      }
+    }
   }
 }
 
@@ -436,7 +451,7 @@ class _GlassesVoice {
     _draining = drained;
     await drained;
     _draining = null;
-    if (!_stopped && _bt.isConnected) {
+    if (!_stopped && _bt.rightGlass?.isConnected == true) {
       try {
         await _bt.setMicrophone(true);
       } catch (e) {

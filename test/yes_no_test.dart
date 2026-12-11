@@ -571,6 +571,19 @@ void main() {
       });
     });
 
+    test('one temple lost: it ends, and the other one is cleared', () {
+      fakeAsync((async) {
+        Object? result = 'pending';
+        session(async).run().then((r) => result = r);
+        async.flushMicrotasks();
+        lens.drop(oneTempleLeft: true);
+        async.flushMicrotasks();
+        expect(result, isNull);
+        expect(lens.cleared, 1);
+        expect(voice.stopped, isTrue);
+      });
+    });
+
     test('cancel ends it with null', () {
       fakeAsync((async) {
         Object? result = 'pending';
@@ -675,17 +688,22 @@ class _RecordingSink implements YesNoSink {
 
 class _FakeLens implements YesNoLens {
   bool connected = true;
+  bool oneTempleLeft = false;
   int shown = 0;
   int cleared = 0;
   final _connection = StreamController<bool>.broadcast();
 
-  void drop() {
+  void drop({bool oneTempleLeft = false}) {
     connected = false;
+    this.oneTempleLeft = oneTempleLeft;
     _connection.add(false);
   }
 
   @override
   bool get isConnected => connected;
+
+  @override
+  bool get anyTempleConnected => connected || oneTempleLeft;
 
   @override
   Stream<bool> get connection => _connection.stream;
