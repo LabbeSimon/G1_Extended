@@ -355,6 +355,26 @@ class BluetoothManager {
     return true;
   }
 
+  /// [_rememberAdvertisement] for a temple that must still be the saved
+  /// one when its advertisement comes in.
+  ///
+  /// The serial scan runs for seconds. Unpairing in the meantime makes the
+  /// temples drop the link and advertise again, right into that scan: kept
+  /// without this check, the serial of glasses just forgotten was written
+  /// back after [forgetGlasses] had cleared it.
+  @visibleForTesting
+  Future<bool> rememberSavedTempleAdvertisement(
+    String remoteId,
+    AdvertisementData advertisement,
+  ) async {
+    final saved = [
+      await _getLastG1UsedUid(GlassSide.left),
+      await _getLastG1UsedUid(GlassSide.right),
+    ];
+    if (!saved.contains(remoteId)) return false;
+    return _rememberAdvertisement(advertisement);
+  }
+
   /// Listens a few seconds for the saved temples' advertisements, for the
   /// serial they broadcast, when none is cached yet — glasses paired before
   /// the serial was kept, or reconnected from storage ever since.
@@ -378,7 +398,8 @@ class BluetoothManager {
     final subscription = FlutterBluePlus.onScanResults.listen((results) async {
       for (final result in results) {
         if (!ids.contains(result.device.remoteId.str)) continue;
-        if (await _rememberAdvertisement(result.advertisementData) &&
+        if (await rememberSavedTempleAdvertisement(
+                result.device.remoteId.str, result.advertisementData) &&
             !found.isCompleted) {
           found.complete();
         }
