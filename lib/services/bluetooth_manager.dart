@@ -1083,6 +1083,7 @@ class BluetoothManager {
     Duration delay = const Duration(seconds: 5),
     int? cancelVersion,
     bool hold = false,
+    bool still = false,
   }) async {
     // The display has no glyphs for Cyrillic, Arabic and several other
     // scripts. Sending them anyway draws blank boxes, which reads as a broken
@@ -1091,6 +1092,7 @@ class BluetoothManager {
       GlassesText.prepare(text),
       width: LensTextWidth.current,
       hold: hold,
+      still: still,
     );
     final pages = textMsg.constructPages();
 
@@ -1116,12 +1118,15 @@ class BluetoothManager {
   /// after it arrives (status 0x40, analysed in firmware 1.6.6). [hold]
   /// keeps it up instead (status 0x30, never closed by the glasses): for a
   /// question waiting for its answer, a teleprompter page, a direction.
-  /// Whoever holds a text clears it (0x18) when done.
+  /// Whoever holds a text clears it (0x18) when done. [still] keeps it up
+  /// too, without the ring beside it (status 0x50, see [TextStatus.still]):
+  /// for a card that stays for minutes and is refreshed in place.
   Future<void> sendPriorityText(
     String text, {
     Duration delay = const Duration(seconds: 5),
     bool streaming = false,
     bool hold = false,
+    bool still = false,
   }) async {
     _priorityTextVersion++;
     final version = _priorityTextVersion;
@@ -1145,6 +1150,7 @@ class BluetoothManager {
         delay: delay,
         cancelVersion: version,
         hold: hold,
+        still: still,
       );
     }
   }

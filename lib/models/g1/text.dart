@@ -19,6 +19,16 @@ abstract final class TextStatus {
   /// Shown, then closed by the glasses about eight seconds later.
   static const int complete = 0x40;
 
+  /// Kept up like [showing], but still: no animated Even AI ring beside it
+  /// and no animation when it is redrawn. Analysed in firmware 1.6.6, it
+  /// moves a text already up (state above 6) to the "manual" state 9, which
+  /// nothing closes but the wearer, `18` or another screen; on a closed
+  /// screen it opens nothing, so it always follows [TextMessage.opener] or
+  /// another text. Taps are reported as with [showing]. Verified in
+  /// emulation of the 1.6.6: drawn on both lenses, kept, redrawn in place,
+  /// no ring.
+  static const int still = 0x50;
+
   /// Plain text: a 576-pixel box with no scroll bar, never closed by the
   /// glasses either. Taps are no longer reported: nothing that waits for a
   /// tap may use it.
@@ -36,11 +46,24 @@ class TextMessage {
   /// glasses close it eight seconds later. Whoever holds it clears it.
   final bool hold;
 
+  /// Leaves it up too, with [TextStatus.still] rather than
+  /// [TextStatus.showing]: no ring, nothing animated, for a text that stays
+  /// a long time and is refreshed in place. Whoever holds it clears it.
+  final bool still;
+
   TextMessage(
     this.text, {
     this.width = LensLayout.textWidth,
     this.hold = false,
+    this.still = false,
   });
+
+  /// The status of the last page.
+  int get _lastStatus => still
+      ? TextStatus.still
+      : hold
+          ? TextStatus.showing
+          : TextStatus.complete;
 
   /// Kept for the Debug screen's comparison: the three behaviours a status
   /// byte can have.
@@ -263,8 +286,8 @@ class TextMessage {
   ///
   /// Every page but the last is sent with [TextStatus.showing], which the
   /// glasses keep up; the last with [TextStatus.complete], which they close
-  /// by themselves about eight seconds later, unless [hold] asks for it to
-  /// stay. A page used to be sent once more at the end for that, and a lone
+  /// by themselves about eight seconds later, unless [hold] or [still] asks
+  /// for it to stay. A page used to be sent once more at the end for that, and a lone
   /// first line ahead of the first page; neither changed what was shown.
   List<List<List<int>>> constructPages() {
     final pages = _paginate(_formatTextLines(text));
@@ -272,8 +295,8 @@ class TextMessage {
       for (var index = 0; index < pages.length; index++)
         message(
           _page(pages[index]),
-          status: index == pages.length - 1 && !hold
-              ? TextStatus.complete
+          status: index == pages.length - 1
+              ? _lastStatus
               : TextStatus.showing,
           page: index + 1,
           pages: pages.length,
