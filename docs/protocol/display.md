@@ -11,12 +11,13 @@ None of it has been checked on a pair of glasses yet unless a line says so.
 | Limit | Value | What happens past it |
 |---|---|---|
 | One BLE write | 256 bytes | dropped, no answer |
-| Text of one `0x4E` message (all its packets) | 479 bytes of UTF-8 | memory overwritten, then the firmware aborts on the next redraw |
+| Text of one `0x4E` message (all its packets) | 479 bytes of UTF-8 (analysed); verified in emulation: 481 pass, 482 crash; the firmware of 2024-11-14 crashes from 402 | memory overwritten, then the firmware aborts on the next redraw |
 | Text of one translation area (`0x0D` / `0x0F`, all packets) | 479 bytes | same, the area has no bound |
 | One `0x15` image packet | 201 bytes (opcode excluded: seq + address + data ≤ 200) | abort |
 | Image | 1-bit BMP, ≤ 256 KiB, ≤ 640 × 200 | larger dimensions overflow |
 
-This app sends at most 448 bytes per `0x4E` message or translation area,
+This app sends at most 400 bytes per `0x4E` message or translation area
+(under the 402 that crash the firmware of 2024-11-14, verified in emulation),
 191 bytes of text per packet (200-byte writes), and never cuts a packet inside
 a UTF-8 character: the firmware's decoder has no validation, and a cut
 sequence becomes another, drawable character (`…C3` reads as `À`, `…E2 82` as
@@ -87,7 +88,7 @@ Ordinary prose fits 49 to 54 characters in 472 pixels; forty "W" or "m",
 So this app breaks every line itself, **at the word**, measured in pixels
 with the firmware's widths (`LensFont`, `LensLayout`), and never sends a line
 the firmware would break again. Five lines to a page, fewer if five would
-carry more than 448 bytes.
+carry more than 400 bytes.
 
 ## 4. Characters
 

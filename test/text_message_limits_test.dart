@@ -19,9 +19,10 @@ List<List<int>> messagesOf(List<List<int>> packets) {
   return messages;
 }
 
-/// Past 479 bytes of text in one 0x4E message the glasses overwrite their
-/// own memory and crash (analysed in firmware 1.6.6). Whatever is asked of
-/// the sender, no message may come near it.
+/// Past a few hundred bytes of text in one 0x4E message the glasses
+/// overwrite their own memory and crash: from 402 bytes on the firmware of
+/// 2024-11-14, from 482 on the 1.6.6 (verified in emulation of both).
+/// Whatever is asked of the sender, no message may come near it.
 void main() {
   final samples = <String, String>{
     'latin prose': 'Le soleil se lève sur la ville endormie. ' * 40,
@@ -89,9 +90,25 @@ void main() {
     }
   });
 
-  test('the margin stays under what the firmware survives', () {
-    expect(TextMessage.firmwareMaxBytes, 479);
-    expect(TextMessage.maxMessageBytes, lessThan(TextMessage.firmwareMaxBytes));
+  test('the cap stays under what every checked firmware survives', () {
+    // The smallest message that crashed each firmware, verified in
+    // emulation with the frames this app builds.
+    const crashesFrom = {'2024-11-14': 402, '1.6.6': 482};
+    for (final entry in crashesFrom.entries) {
+      expect(TextMessage.firmwareMaxBytes, lessThan(entry.value),
+          reason: entry.key);
+      expect(TextMessage.maxMessageBytes, lessThan(entry.value),
+          reason: entry.key);
+    }
+    expect(TextMessage.maxMessageBytes,
+        lessThanOrEqualTo(TextMessage.firmwareMaxBytes));
+  });
+
+  test('a message asked to carry more goes out at the cap, not past it', () {
+    final packets =
+        TextMessage.message('abcdefghij' * 60, status: TextStatus.showing);
+    final text = messagesOf(packets).single;
+    expect(text.length, TextMessage.maxMessageBytes);
   });
 
   test('a cut never falls inside a character', () {

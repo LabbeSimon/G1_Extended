@@ -66,17 +66,22 @@ class TextMessage {
       packet.length < headerLength || packet[3] >= packet[2] - 1;
 
   /// The most UTF-8 text one 0x4E message may carry before the glasses
-  /// crash.
+  /// crash, on every firmware checked.
   ///
   /// Analysed in firmware 1.6.6: every packet of a message is appended to a
-  /// 480-byte buffer with no bound on the total, so byte 480 overwrites the
-  /// stored length and the heap after it, and the next redraw aborts. The
+  /// buffer with no bound on the total, so past its end the stored length
+  /// and the heap after it are overwritten, and the next redraw aborts. The
   /// limit holds for the whole message, however many packets carry it.
-  static const int firmwareMaxBytes = 479;
+  ///
+  /// Verified in emulation, the same frames on two firmwares: the one of
+  /// 2024-11-14 crashes from 402 bytes, the 1.6.6 from 482. The lower one
+  /// holds here: the version a pair runs is not always known before the
+  /// first text, and the older firmware is still around.
+  static const int firmwareMaxBytes = 401;
 
   /// What this app sends at most: [firmwareMaxBytes] with a margin, so no
   /// rounding anywhere can bring a message to the edge.
-  static const int maxMessageBytes = 448;
+  static const int maxMessageBytes = 400;
 
   /// [text] as UTF-8, `#` commands neutralized (see [HashCommands]), cut
   /// to [limit] bytes between two characters.
