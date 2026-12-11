@@ -102,6 +102,14 @@ still an independent project, not made or endorsed by Even Realities.
   the assistant chosen in Settings (Claude, the on-device model or Home
   Assistant), even when it sounds like a note. With no assistant set up, the
   lens says so and the question is kept in the Dictation history
+- Reply to a message by voice: "réponds à Marc que j'arrive dans
+  10 minutes", or a long press on the left temple within 20 seconds of a
+  message arriving to answer that one. SMS, WhatsApp, Signal: any app whose
+  notification can be answered from the shade. The lens shows the recipient
+  and the exact text ("À Marc : « J'arrive dans 10 min. » Envoyer ?") and the
+  reply leaves only on a spoken or tapped yes; no, or no answer, and nothing
+  is sent. When the request does not say which conversation, the lens asks
+  about the recipient first
 - Long press on the **right** temple: a dictated note. The glasses record it
   themselves into their flash; the app downloads it, keeps the audio, frees
   the glasses' copy only once the download matches its CRC, transcribes it

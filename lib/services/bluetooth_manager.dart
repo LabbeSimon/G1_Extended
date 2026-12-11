@@ -33,12 +33,12 @@ import 'package:g1_extended/models/g1/notification.dart';
 import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/models/g1/text_screen.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
+import 'package:g1_extended/services/message_replies.dart';
 import 'package:g1_extended/services/home_note_service.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/services/notification_history.dart';
-import 'package:g1_extended/services/voice_command_runner.dart';
 import 'package:g1_extended/services/notifications_listener.dart';
 import 'package:g1_extended/services/stops_manager.dart';
 import 'package:g1_extended/services/temple_router.dart';
@@ -1270,8 +1270,9 @@ class BluetoothManager {
       'Received notification: ${notification.toString()} from ${notification.packageName}',
     );
 
-    // Keep hold of anything answerable, so "reply ..." has a target.
-    VoiceCommandRunner.singleton.remember(notification);
+    // Keep hold of anything answerable, so "reply ..." has a target: the
+    // reply action is read now, while the notification is still there.
+    unawaited(MessageReplies.singleton.remember(notification));
 
     // Turn-by-turn directions take a different path: they are rewritten
     // several times a second and must not be treated as ordinary alerts.

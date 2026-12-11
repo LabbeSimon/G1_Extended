@@ -12,6 +12,7 @@ import 'package:g1_extended/services/aicore.dart';
 import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
+import 'package:g1_extended/services/message_replies.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
 import 'package:g1_extended/services/yes_no_service.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
@@ -469,6 +470,185 @@ class AssistantService {
     };
   }
 
+  /// Replies to a message, as the wearer asked in [transcript]: to
+  /// [target] — the message a hold right after it answers — or to one of
+  /// the recent ones.
+  ///
+  /// Claude is shown the messages that can be answered and given a tool to
+  /// reply with; the on-device model, a list and a one-line format. Home
+  /// Assistant, or no assistant, and the request is read here: "réponds à
+  /// Marc que j'arrive" sends "J'arrive". Whichever drafts it, the reply
+  /// goes through [MessageReplies]: the recipient and the exact text on the
+  /// lens, and nothing sent without a yes.
+  ///
+  /// Only here do messages reach an assistant, and only the ones offered:
+  /// a reply exchange is not kept in the thread, so they do not travel with
+  /// a later question either.
+  Future<AssistantResult> replyToMessage(
+    String transcript, {
+    ReplyableMessage? target,
+    void Function(String lensText)? onProgress,
+    bool Function()? isCurrent,
+  }) async {
+    await LensTextWidth.load();
+    await LensStrings.load();
+    final replies = MessageReplies.singleton;
+    final offered = target != null ? [target] : await replies.recent();
+    if (offered.isEmpty) {
+      return AssistantAnswer(LensText.nothingToReplyTo.text);
+    }
+
+    if (await isConfigured()) {
+      switch (await provider()) {
+        case AssistantProvider.claude:
+          return _replyWithClaude(transcript, offered, onProgress, isCurrent);
+        case AssistantProvider.onDevice:
+          final drafted = await _replyOnDevice(transcript, offered, isCurrent);
+          if (drafted != null) return drafted;
+        case AssistantProvider.homeAssistant:
+          break;
+      }
+    }
+    final attempt = await replies.replyLocally(transcript, target: target);
+    return AssistantAnswer(attempt.lensText);
+  }
+
+  /// Claude drafts the reply and picks the message, through
+  /// [ReplyTool]; it may ask the wearer a yes/no question first.
+  Future<AssistantResult> _replyWithClaude(
+    String transcript,
+    List<ReplyableMessage> offered,
+    void Function(String lensText)? onProgress,
+    bool Function()? isCurrent,
+  ) async {
+    final key = await apiKey();
+    if (key == null || key.isEmpty) {
+      return AssistantFailure(LensText.noClaudeKey.text);
+    }
+    final model = await claudeModel();
+    final language = (await VoskModelManager.chosen()).language;
+    final width = LensTextWidth.current;
+    final system = '${await claudeSystemPrompt()}\n\n'
+        '${ReplyTool.promptRules(
+      offered,
+      languageName: _languageNames[language] ?? language,
+      width: width,
+      now: now(),
+    )}';
+    final replyTool = ReplyTool.definition(offered, width: width);
+
+    // Standalone, and not kept: the messages stay out of later questions.
+    final exchange = <Map<String, dynamic>>[
+      {'role': 'user', 'content': transcript},
+    ];
+    var asked = 0;
+    for (var round = 0; round <= WearerQuestions.maxPerRequest; round++) {
+      final reply = await _postClaude(
+        key,
+        claudeRequest(
+          model: model,
+          system: system,
+          messages: exchange,
+          mayAsk: asked < WearerQuestions.maxPerRequest,
+          moreTools: [replyTool],
+        ),
+      );
+      if (reply is AssistantFailure) return reply;
+      final body = (reply as _ClaudeReply).body;
+
+      final calls = toolCallsIn(body);
+      if (body['stop_reason'] == 'tool_use' && calls.isNotEmpty) {
+        if (asked >= WearerQuestions.maxPerRequest) break;
+        if (isCurrent?.call() == false) {
+          return AssistantFailure(YesNoRefusal.superseded.lensText);
+        }
+        exchange.add({'role': 'assistant', 'content': body['content']});
+        final results = <Map<String, dynamic>>[];
+        for (final call in calls) {
+          if (call['name'] == ReplyTool.toolName) {
+            final input = call['input'];
+            final chosen = MessageReplies.byId(
+                offered, input is Map ? input['id'] : null);
+            final text = input is Map ? input['text'] : null;
+            if (chosen != null && text is String && text.trim().isNotEmpty) {
+              final attempt = await MessageReplies.singleton.confirmChosen(
+                chosen,
+                text,
+                certain: MessageReplies.isCertain(chosen, offered, transcript),
+              );
+              return AssistantAnswer(attempt.lensText);
+            }
+            results.add({
+              'type': 'tool_result',
+              'tool_use_id': call['id'] as String? ?? '',
+              'content': 'Unknown id or empty text: nothing was sent. Use one '
+                  'of the ids listed.',
+              'is_error': true,
+            });
+          } else {
+            results.add(await _runToolCall(call, width, onProgress));
+          }
+          asked++;
+        }
+        exchange.add({'role': 'user', 'content': results});
+        continue;
+      }
+
+      final answer = claudeAnswerFrom(body);
+      if (answer == null || answer.isEmpty) {
+        return body['stop_reason'] == 'refusal'
+            ? AssistantFailure(LensText.claudeDeclined.text)
+            : AssistantFailure(LensText.emptyAnswer.text);
+      }
+      return AssistantAnswer(answer);
+    }
+    return AssistantFailure(LensText.claudeKeptAsking.text);
+  }
+
+  /// The on-device model drafts the reply and picks the message, in a
+  /// `REPLY: <number> | <text>` line. Null when it cannot, so the request
+  /// is read here instead.
+  Future<AssistantResult?> _replyOnDevice(
+    String transcript,
+    List<ReplyableMessage> offered,
+    bool Function()? isCurrent,
+  ) async {
+    if (await AiCore.instance.status() != AiCoreStatus.available) return null;
+    final language = (await VoskModelManager.chosen()).language;
+    final String raw;
+    try {
+      raw = await AiCore.instance.generate(
+        system: ReplyTool.onDevicePrompt(
+          offered,
+          languageName: _languageNames[language] ?? language,
+          width: LensTextWidth.current,
+          now: now(),
+        ),
+        messages: [(fromModel: false, text: transcript)],
+        temperature: onDeviceTemperature,
+        maxOutputTokens: onDeviceMaxTokens,
+        timeout: timeout,
+      );
+    } on AiCoreException catch (e) {
+      debugPrint('AssistantService: AICore could not draft the reply: $e');
+      return null;
+    }
+    final parsed = ReplyTool.parseOnDevice(raw);
+    if (parsed == null) return null;
+    final (number, text) = parsed;
+    if (number < 1 || number > offered.length) return null;
+    if (isCurrent?.call() == false) {
+      return AssistantFailure(YesNoRefusal.superseded.lensText);
+    }
+    final chosen = offered[number - 1];
+    final attempt = await MessageReplies.singleton.confirmChosen(
+      chosen,
+      text,
+      certain: MessageReplies.isCertain(chosen, offered, transcript),
+    );
+    return AssistantAnswer(attempt.lensText);
+  }
+
   /// Builds the body of one request to Claude.
   ///
   /// The yes/no tool is always declared — the API refuses a history holding
@@ -481,12 +661,13 @@ class AssistantService {
     required String system,
     required List<Map<String, dynamic>> messages,
     required bool mayAsk,
+    List<Map<String, dynamic>> moreTools = const [],
   }) =>
       {
         'model': model,
         'max_tokens': maxTokens,
         'system': system,
-        'tools': [WearerQuestions.toolDefinition],
+        'tools': [WearerQuestions.toolDefinition, ...moreTools],
         'tool_choice': mayAsk
             ? {'type': 'auto', 'disable_parallel_tool_use': true}
             : {'type': 'none'},

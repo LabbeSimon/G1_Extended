@@ -1,0 +1,35 @@
+name: message_replies
+description: >-
+  Answers a message notification (SMS, WhatsApp, Signal…) through its own
+  reply action, for G1 Extended. Android only.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.4
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+# A plugin, like media_sessions, so that the channel exists in every engine:
+# notifications arrive in one, the left temple's hold is handled in whichever
+# holds the glasses, and the reply actions kept here live in the process
+# both share.
+#
+# Ours rather than notification_listener_service's sendReply: that one keeps
+# one action per notification id, whatever the app or the conversation.
+# Apps number their notifications from small integers, and two
+# conversations of one app may share an id under different tags, so a reply
+# could leave for someone other than the one shown. Here a reply is aimed at
+# Android's own key for the notification (user, package, id and tag).
+#
+# No Dart here: the app talks to the channel itself
+# (lib/services/message_replies.dart), where its logic can be tested.
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: fr.simonlabbe.message_replies
+        pluginClass: MessageRepliesPlugin

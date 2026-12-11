@@ -1,0 +1,44 @@
+// The same shape as media_sessions: a plain Android library in Java, no
+// Kotlin plugin and no androidx, so it does not have to agree with the
+// app's versions of either.
+group 'fr.simonlabbe.message_replies'
+version '0.1.0'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'fr.simonlabbe.message_replies'
+
+    compileSdkVersion 34
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        // The app's own minimum.
+        minSdkVersion 26
+        // The notification listener is reached by name (see the plugin): an
+        // app built minified must keep that method's name.
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+}

@@ -52,9 +52,13 @@ abstract final class VoiceCommands {
   /// Triggers per command, longest first within each so that "prends note"
   /// wins over "note".
   static const Map<VoiceCommandKind, List<String>> triggers = {
+    // Only ever a request: the reply is confirmed on the lens before it
+    // leaves (MessageReplies).
     VoiceCommandKind.reply: [
       'reponds a', 'repond a', 'reponds', 'repond', 'repondre',
-      'reply with', 'reply', 'answer with', 'answer',
+      'dis lui', 'dites lui', 'dis leur', 'dites leur', 'ecris lui',
+      'reply to', 'reply with', 'reply', 'answer with', 'answer',
+      'tell him', 'tell her', 'tell them',
     ],
     VoiceCommandKind.weather: [
       'quel temps fait il', 'quel temps', 'la meteo', 'meteo',
@@ -157,7 +161,6 @@ abstract final class VoiceCommands {
 
   /// Lowercases, strips accents and drops punctuation, because none of it
   /// survives speech recognition reliably.
-  @visibleForTesting
   static String normalise(String text) {
     const accented = 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿœæ';
     const plain = 'aaaaaaceeeeiiiinooooouuuuyyea';

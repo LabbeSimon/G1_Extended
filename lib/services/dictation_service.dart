@@ -10,6 +10,7 @@ import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/even_ai_screen.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
+import 'package:g1_extended/services/message_replies.dart';
 import 'package:g1_extended/services/notes_library.dart';
 import 'package:g1_extended/services/voice_command_runner.dart';
 import 'package:g1_extended/services/voice_commands.dart';
@@ -70,6 +71,14 @@ class QuestionCommand extends QuestionRoute {
   final VoiceCommandMatch command;
 }
 
+/// A reply to a message, confirmed on the lens before it leaves: to
+/// [target] when the hold came right after it, otherwise to whichever the
+/// words name.
+class QuestionReply extends QuestionRoute {
+  const QuestionReply([this.target]);
+  final ReplyableMessage? target;
+}
+
 /// The assistant chosen in the settings: Claude, AICore or Home Assistant.
 class QuestionForAssistant extends QuestionRoute {
   const QuestionForAssistant();
@@ -93,6 +102,15 @@ typedef AskAssistant = Future<AssistantResult> Function(
   bool Function() isCurrent,
 );
 
+/// Replies to a message as asked in a transcript; see
+/// [AssistantService.replyToMessage].
+typedef ReplyToMessage = Future<AssistantResult> Function(
+  String transcript,
+  ReplyableMessage? target,
+  void Function(String lensText) progress,
+  bool Function() isCurrent,
+);
+
 /// What [DictationService] reaches outside itself for. Replaced in tests,
 /// so where a transcript goes can be checked without glasses, a network or
 /// a key.
@@ -106,6 +124,8 @@ class DictationOutlets {
     this.runCommand = _runCommand,
     this.showText = _showText,
     this.closeLens = _closeLens,
+    this.replyShortcut = _replyShortcut,
+    this.replyToMessage = _replyToMessage,
   });
 
   final Future<bool> Function() assistantConfigured;
@@ -115,6 +135,21 @@ class DictationOutlets {
   final Future<String> Function(VoiceCommandMatch command) runCommand;
   final Future<void> Function(String text) showText;
   final Future<void> Function() closeLens;
+
+  /// The message a hold started at that moment answers, if any.
+  final Future<ReplyableMessage?> Function(DateTime pressedAt) replyShortcut;
+  final ReplyToMessage replyToMessage;
+
+  static Future<ReplyableMessage?> _replyShortcut(DateTime pressedAt) =>
+      MessageReplies.singleton.shortcutTarget(pressedAt);
+
+  static Future<AssistantResult> _replyToMessage(
+          String transcript,
+          ReplyableMessage? target,
+          void Function(String) progress,
+          bool Function() isCurrent) =>
+      AssistantService.singleton.replyToMessage(transcript,
+          target: target, onProgress: progress, isCurrent: isCurrent);
 
   static Future<bool> _assistantConfigured() =>
       AssistantService.singleton.isConfigured();
@@ -220,9 +255,17 @@ class DictationService {
       return;
     }
 
-    switch (await routeQuestion(trimmed)) {
+    switch (await routeQuestion(trimmed, interactive: interactive)) {
       case QuestionCommand(:final command):
         await _runCommand(command);
+      case QuestionReply(:final target):
+        await _askAndShow(
+          trimmed,
+          source,
+          recordingId,
+          (question, progress, isCurrent) =>
+              outlets.replyToMessage(question, target, progress, isCurrent),
+        );
       case QuestionForAssistant():
         await _askAndShow(
             trimmed, source, recordingId, outlets.askAssistant);
@@ -249,9 +292,30 @@ class DictationService {
   /// clearing the lens, the house when it is connected. A phrase that
   /// starts like a note ("note que…", "remember…") is a question like any
   /// other: notes are the right temple's.
+  ///
+  /// A reply to a message is its own route, whatever assistant is chosen:
+  /// asked for in words ("réponds à Marc que…"), or by a hold that starts
+  /// within [MessageReplies.shortcutWindow] of a message arriving, which
+  /// answers that message — unless the words are another of the phone's
+  /// commands (the forecast, a call).
   @visibleForTesting
-  Future<QuestionRoute> routeQuestion(String text) async {
+  Future<QuestionRoute> routeQuestion(
+    String text, {
+    bool interactive = true,
+  }) async {
     final command = VoiceCommands.parse(text);
+    final pressedAt = _pressedAt;
+    _pressedAt = null;
+    if (interactive &&
+        pressedAt != null &&
+        (command == null ||
+            command.kind == VoiceCommandKind.reply ||
+            command.kind == VoiceCommandKind.note)) {
+      final target = await outlets.replyShortcut(pressedAt);
+      if (target != null) return QuestionReply(target);
+    }
+    if (command?.kind == VoiceCommandKind.reply) return const QuestionReply();
+
     if (command != null &&
         command.kind != VoiceCommandKind.note &&
         await _isActionable(command)) {
@@ -331,6 +395,14 @@ class DictationService {
     ));
   }
 
+  /// The clock; replaced in tests.
+  @visibleForTesting
+  DateTime Function() now = DateTime.now;
+
+  /// When the capture being answered started: a hold right after a message
+  /// arrives answers it. Taken by the first transcript after it.
+  DateTime? _pressedAt;
+
   /// Bumped by every capture the wearer starts. An answer that arrives for
   /// an older one is kept in the history but not shown: it would land in
   /// the middle of the newer question, and its close would cut that short.
@@ -342,6 +414,7 @@ class DictationService {
   void beginSession() {
     _session++;
     _displayToken++;
+    _pressedAt = now();
     // The messages that may end this capture ("Nothing understood") are
     // written in the language chosen meanwhile in the app's screens.
     unawaited(LensStrings.load());

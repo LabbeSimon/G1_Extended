@@ -22,7 +22,7 @@ named, on your device, and none of it is uploaded anywhere.
 | Bluetooth | Pairing and talking to the glasses | No |
 | Location | Android requires it to scan for Bluetooth devices, the weather widget needs a rough position, and the optional speed readout reads GPS | Only a coordinate rounded to ~1 km, for the weather. Never for speed |
 | Microphone | Dictation, live captions and the optional wake word | Only to your own Home Assistant, if you choose it for speech recognition. Never the wake word's listening |
-| Notification access | Mirroring your phone notifications onto the glasses | No |
+| Notification access | Mirroring your phone notifications onto the glasses, and replying to a message by voice | Only when you ask for a reply: the messages that can be answered, to the assistant you chose (see below) |
 | Calendar | Showing the day's agenda on the glasses | No |
 
 ## Every network request, and what triggers it
@@ -76,7 +76,22 @@ the last five minutes so a follow-up question makes sense (at most four, and
 none older than five minutes), and the answer comes back to the lens. When Claude needs a confirmation it asks you a yes/no
 question on the lens; only "yes", "no" or "no answer" is sent back, never how
 you answered. The audio never travels: speech is turned into
-text on the phone first. Anthropic sees the request under your own key and
+text on the phone first. **Messages are sent only when you ask for a
+reply** — a request that starts "réponds…", "dis-lui…" or "reply…", or a
+long press on the left temple (or the wake word) within 20 seconds of a
+message arriving, which is taken as a reply to that message: then, and
+only then, the
+request goes with the messages that can be answered (at most five, none
+older than an hour, none from an app you excluded from the glasses; just
+the one with the long press): for each, the conversation's name, the
+sender in a group, the app's name, how long ago it arrived and the text
+of the latest message, cut at 160 characters. No phone number, no
+contact, no notification identifier. A reply request is not kept in the
+follow-up thread, so these messages never travel with a later question.
+Claude drafts the reply and picks the conversation; the app shows the
+recipient and the exact text on the lens and sends it, through the
+messaging app's own reply action on the phone, only on your "yes".
+Anthropic sees the request under your own key and
 handles it under their terms, which this project does not control:
 <https://www.anthropic.com/legal/privacy>. Choose "On device" as the
 assistant to keep everything on the phone, or Home Assistant to keep it on a
@@ -93,7 +108,9 @@ governed by Google's ML Kit terms, which this project does not control, as
 for translation above. One exception, off by default: with "Use Claude when
 AICore can't answer" turned on and a Claude key pasted, a question AICore
 cannot answer — the app in the background, the model missing, AICore busy —
-goes to `api.anthropic.com` as described above.
+goes to `api.anthropic.com` as described above. A reply to a message
+drafted by the on-device model stays on the phone too; if AICore cannot
+draft it, the app reads your words itself rather than asking Claude.
 
 **The Home Assistant address you type** — only if you switch on Home
 Assistant in Settings and enter your own instance's address and access
@@ -106,7 +123,10 @@ chose and only while the glasses are connected, or, with live updates on, one
 WebSocket connection subscribed to those entities alone; and, if you
 chose Home Assistant as the assistant, every question you ask the assistant,
 followed, when it asks you to confirm something, by your "oui" or "non" (or
-"yes" or "no") in the same conversation. And, only if you choose "Home
+"yes" or "no") in the same conversation. A request to reply to a message
+does not go to Home Assistant: the app reads it on the phone ("réponds à
+Marc que j'arrive" sends "J'arrive"), and no message reaches your server.
+And, only if you choose "Home
 Assistant (Whisper)" under Settings > Voice > Speech recognition, **the
 audio** of what you say through the glasses (questions, dictated notes, and
 each finished sentence of live captions), sent to the speech-to-text engine

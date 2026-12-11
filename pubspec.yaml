@@ -38,6 +38,10 @@ dependencies:
   # listen with the app closed (Android 14's rules, see the package).
   wake_word_microphone:
     path: packages/wake_word_microphone
+  # Also ours: replies to a message notification through its own reply
+  # action, aimed at the notification's full key rather than its bare id.
+  message_replies:
+    path: packages/message_replies
 
   # --- Credentials ---
   # Back after being removed with the account system. An assistant endpoint

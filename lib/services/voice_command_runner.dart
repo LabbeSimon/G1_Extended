@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:notification_listener_service/notification_event.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
+import 'package:g1_extended/services/message_replies.dart';
 import 'package:g1_extended/services/open_meteo_weather_service.dart';
 import 'package:g1_extended/services/notes_library.dart';
 import 'package:g1_extended/services/voice_commands.dart';
@@ -18,35 +18,11 @@ import 'package:g1_extended/services/voice_commands.dart';
 /// language model instead would be slower, would fail without a network, and
 /// in the case of replying to a message is not something a model can do at
 /// all — the reply action belongs to the notification, and only the app
-/// holding it can use it.
+/// holding it can use it (see [MessageReplies]).
 class VoiceCommandRunner {
   VoiceCommandRunner._internal();
   static final VoiceCommandRunner singleton = VoiceCommandRunner._internal();
   factory VoiceCommandRunner() => singleton;
-
-  /// The last notification that offered a reply action.
-  ///
-  /// Android hands the action out with the notification and it expires with
-  /// it, so this is a live handle rather than an identifier: replying half an
-  /// hour later will simply fail, which is the correct behaviour.
-  ServiceNotificationEvent? _replyable;
-
-  static const Duration _replyWindow = Duration(minutes: 10);
-  DateTime? _replyableAt;
-
-  /// Remembers a notification that can be answered.
-  void remember(ServiceNotificationEvent notification) {
-    if (notification.canReply != true) return;
-    if (notification.hasRemoved == true) return;
-
-    _replyable = notification;
-    _replyableAt = DateTime.now();
-  }
-
-  bool get hasReplyable {
-    if (_replyable == null || _replyableAt == null) return false;
-    return DateTime.now().difference(_replyableAt!) < _replyWindow;
-  }
 
   /// Runs [match] and returns the line to show on the glasses.
   Future<String> run(VoiceCommandMatch match) async {
@@ -75,24 +51,11 @@ class VoiceCommandRunner {
     };
   }
 
-  Future<String> _reply(String message) async {
-    final target = _replyable;
-    if (target == null || !hasReplyable) {
-      return LensText.nothingToReplyTo.text;
-    }
-
-    try {
-      final sent = await target.sendReply(message);
-      if (!sent) return LensText.replyRefused.text;
-
-      _replyable = null;
-      _replyableAt = null;
-      return LensText.replied.fill({'message': message});
-    } catch (e) {
-      debugPrint('VoiceCommandRunner: reply failed: $e');
-      return LensText.couldNotReply.text;
-    }
-  }
+  /// Never sends by itself: the reply goes through [MessageReplies], which
+  /// shows the recipient and the text and sends only on a yes.
+  Future<String> _reply(String request) async =>
+      (await MessageReplies.singleton.replyLocally(request, afterVerb: true))
+          .lensText;
 
   Future<String> _weather() async {
     final days = await OpenMeteoWeatherService().getWeekForecast();
