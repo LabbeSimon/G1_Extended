@@ -339,7 +339,7 @@ void main() {
           onProgress: progress.add);
 
       expect(asked, ['Paris, en France ?']);
-      expect(progress, ['Paris, en France ?\nYes…']);
+      expect(progress, ['Paris, en France ?\nOui…']);
       expect((outcome as AssistantAnswer).text, 'Il y fait 12 °C.');
       expect(aiCore.messages(1), [
         ('user', 'Quel temps à Paris ?'),
