@@ -108,4 +108,21 @@ void main() {
     expect((jsonDecode(posts.single.body) as Map)['id'],
         '1b4e28ba-2fa1-41d2-883f-0016d3cca427');
   });
+
+  testWidgets('the counter counts what the check before sending counts',
+      (tester) async {
+    await openFeedback(tester);
+    // 1000 flags: 1000 on screen, 2000 code points, exactly the limit.
+    await tester.enterText(
+        find.byType(TextField).first, '\u{1F1EB}\u{1F1F7}' * 1000);
+    await tester.pump();
+    expect(find.text('2000/2000'), findsOneWidget);
+    expect(find.textContaining('Keep it under'), findsNothing);
+
+    await tester.enterText(
+        find.byType(TextField).first, '${'\u{1F1EB}\u{1F1F7}' * 1000}!');
+    await tester.pump();
+    expect(find.text('2001/2000'), findsOneWidget);
+    expect(find.textContaining('Keep it under'), findsOneWidget);
+  });
 }

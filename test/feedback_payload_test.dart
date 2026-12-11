@@ -20,6 +20,15 @@ void main() {
       expect(FeedbackPayload.messageError('x' * 2001), isNotNull);
     });
 
+    test('the length counts code points, as the server does', () {
+      // A flag is two code points: 1000 of them are 2000, the limit.
+      final flags = '\u{1F1EB}\u{1F1F7}' * 1000;
+      expect(FeedbackPayload.messageLength(flags), 2000);
+      expect(FeedbackPayload.messageError(flags), isNull);
+      expect(FeedbackPayload.messageError('$flags!'), isNotNull);
+      expect(FeedbackPayload.messageLength('  hi \u0007 '), 2);
+    });
+
     test('e-mail is optional but must look like one', () {
       expect(FeedbackPayload.emailError(''), isNull);
       expect(FeedbackPayload.emailError('  '), isNull);

@@ -95,8 +95,13 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
     super.dispose();
   }
 
+  int get _messageLength => FeedbackPayload.messageLength(_message.text);
+
+  /// Shown once Send was tried, or as soon as the message is too long.
   String? get _messageError =>
-      _tried ? FeedbackPayload.messageError(_message.text) : null;
+      _tried || _messageLength > FeedbackPayload.maxMessageLength
+          ? FeedbackPayload.messageError(_message.text)
+          : null;
   String? get _emailError => FeedbackPayload.emailError(_email.text);
 
   FeedbackPayload _preview() => FeedbackPayload(
@@ -248,9 +253,16 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
             controller: _message,
             minLines: 5,
             maxLines: 12,
-            maxLength: FeedbackPayload.maxMessageLength,
+            // No maxLength: it counts what looks like one character, and an
+            // emoji made of several code points counted once there and
+            // several times by the check before sending. The counter is
+            // the check's own count.
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(
+              counterText: '$_messageLength/${FeedbackPayload.maxMessageLength}',
+              counterStyle: _messageLength > FeedbackPayload.maxMessageLength
+                  ? TextStyle(color: theme.colorScheme.error)
+                  : null,
               labelText: 'Message',
               hintText: switch (_type) {
                 FeedbackType.feature => 'What should the app do?',

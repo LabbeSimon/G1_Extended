@@ -108,11 +108,17 @@ class FeedbackPayload {
   static String withoutControls(String text) =>
       text.replaceAll('\r\n', '\n').replaceAll(_refused, '');
 
+  /// The length the limit applies to, as the server counts it
+  /// (`mb_strlen`): code points of what will be sent. An emoji made of
+  /// several code points (a flag, a skin tone, a family) counts for each.
+  static int messageLength(String raw) =>
+      withoutControls(raw).trim().runes.length;
+
   /// Null when the message can be sent, otherwise what to tell the user.
   static String? messageError(String raw) {
     final text = withoutControls(raw).trim();
     if (text.isEmpty) return 'Write a few words first.';
-    if (text.runes.length > maxMessageLength) {
+    if (messageLength(raw) > maxMessageLength) {
       return 'Keep it under $maxMessageLength characters.';
     }
     return null;
