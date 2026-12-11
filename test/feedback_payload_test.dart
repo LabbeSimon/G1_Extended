@@ -40,6 +40,34 @@ void main() {
       expect(FeedbackPayload.emailError('${'a' * 250}@b.co'), isNotNull);
     });
 
+    test('e-mail agrees with the server (PHP FILTER_VALIDATE_EMAIL)', () {
+      // Each verdict as given by PHP 8's filter_var on the server.
+      final verdicts = <String, bool>{
+        'someone@example.org': true,
+        'a@1.fr': true,
+        '${'a' * 64}@example.org': true,
+        '${'a' * 65}@example.org': false,
+        'a@${'b' * 63}.fr': true,
+        'a@${'b' * 64}.fr': false,
+        'a@b.123': false,
+        'a@b.0c': false,
+        'a@b.c0': true,
+        'a@b.xn--p1ai': true,
+        'a@b--c.fr': true,
+        'a@-b.fr': false,
+        'a@b-.fr': false,
+        'a@b.fr-': false,
+        'a..b@c.fr': false,
+        '.a@b.fr': false,
+        'a.@b.fr': false,
+        'A@B.FR': true,
+      };
+      verdicts.forEach((address, accepted) {
+        expect(FeedbackPayload.emailError(address) == null, accepted,
+            reason: address);
+      });
+    });
+
     test('rating is 1 to 5 or nothing', () {
       expect(FeedbackPayload.ratingError(null), isNull);
       expect(FeedbackPayload.ratingError(1), isNull);

@@ -126,8 +126,12 @@ class FeedbackPayload {
 
   /// Null when the address is blank (it is optional) or plausible.
   ///
-  /// Close to what the server's FILTER_VALIDATE_EMAIL accepts: ASCII, one
-  /// @, a dotted domain. Anything stricter would only refuse real people.
+  /// What the server's FILTER_VALIDATE_EMAIL accepts, or a little less
+  /// (quoted local parts and IP literals are refused here): ASCII, at most
+  /// 64 characters before the @, then a dotted domain of labels of at most
+  /// 63, none starting or ending with a hyphen, the last one starting with
+  /// a letter. An address the server refuses would come back as a rejected
+  /// message, kept on the phone and never sent.
   static String? emailError(String raw) {
     final email = raw.trim();
     if (email.isEmpty) return null;
@@ -139,9 +143,10 @@ class FeedbackPayload {
   }
 
   static final RegExp _email = RegExp(
-    r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
-    r'@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
-    r'(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$',
+    r'^(?=[^@]{1,64}@)'
+    r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r'@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+'
+    r'[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
   );
 
   static String? ratingError(int? rating) =>
