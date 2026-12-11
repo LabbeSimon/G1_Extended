@@ -7,8 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/l10n/lens_strings.dart';
-import 'package:g1_extended/models/dashboard/dashboard_widget.dart';
-import 'package:g1_extended/models/g1/note.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
 
 /// One thing Home Assistant knows about.
@@ -18,11 +16,17 @@ class HaEntity {
   final String friendlyName;
   final String? unit;
 
+  /// What kind of thing it measures or reports, as Home Assistant says:
+  /// `temperature`, `connectivity`, `problem`, `timestamp`… Null when the
+  /// entity has none.
+  final String? deviceClass;
+
   const HaEntity({
     required this.entityId,
     required this.state,
     required this.friendlyName,
     this.unit,
+    this.deviceClass,
   });
 
   /// The domain part: `light`, `sensor`, `climate`…
@@ -39,14 +43,74 @@ class HaEntity {
     final attributes = raw['attributes'];
     final name = attributes is Map ? attributes['friendly_name'] : null;
     final unit = attributes is Map ? attributes['unit_of_measurement'] : null;
+    final deviceClass = attributes is Map ? attributes['device_class'] : null;
 
     return HaEntity(
       entityId: id,
       state: raw['state'] as String? ?? 'unknown',
       friendlyName: name is String && name.isNotEmpty ? name : id,
       unit: unit is String ? unit : null,
+      deviceClass: deviceClass is String ? deviceClass : null,
     );
   }
+
+  /// The same entity with some of its fields replaced, for the changes the
+  /// WebSocket API sends one field at a time.
+  HaEntity copyWith({
+    String? state,
+    String? friendlyName,
+    String? unit,
+    String? deviceClass,
+  }) =>
+      HaEntity(
+        entityId: entityId,
+        state: state ?? this.state,
+        friendlyName: friendlyName ?? this.friendlyName,
+        unit: unit ?? this.unit,
+        deviceClass: deviceClass ?? this.deviceClass,
+      );
+
+  /// What is kept between two reads, in the shape [fromMap] reads back.
+  Map<String, Object?> toMap() => {
+        'entity_id': entityId,
+        'state': state,
+        'attributes': {
+          'friendly_name': friendlyName,
+          if (unit != null) 'unit_of_measurement': unit,
+          if (deviceClass != null) 'device_class': deviceClass,
+        },
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is HaEntity &&
+      other.entityId == entityId &&
+      other.state == state &&
+      other.friendlyName == friendlyName &&
+      other.unit == unit &&
+      other.deviceClass == deviceClass;
+
+  @override
+  int get hashCode =>
+      Object.hash(entityId, state, friendlyName, unit, deviceClass);
+}
+
+/// One entity read, or why it could not be: the dashboard note keeps the
+/// last value on a failed read and shows "—" for an entity that is gone,
+/// so the two must not look alike.
+class HaRead {
+  const HaRead.found(HaEntity this.entity) : error = null, missing = false;
+  const HaRead.missing() : entity = null, error = null, missing = true;
+  const HaRead.failed(String this.error) : entity = null, missing = false;
+
+  final HaEntity? entity;
+
+  /// Home Assistant answered that there is no such entity (404).
+  final bool missing;
+
+  /// Why the read failed, said briefly for the diagnostic log: "HTTP 401",
+  /// "timeout", "unreachable". Never the address or the token.
+  final String? error;
 }
 
 /// What came back, said plainly.
@@ -82,32 +146,22 @@ class HaFailure extends HaResult {
 /// jobs there, and conflating them would make it impossible to have an
 /// assistant configured without also exposing the house, or the reverse.
 ///
-/// Everything here is opt-in and off by default, and nothing polls in the
-/// background: the lens cards are refreshed when the dashboard is built,
-/// which is the same contract the weather and custom cards already keep.
-class HomeAssistantService implements DashboardWidget {
+/// Everything here is opt-in and off by default. What it shows on the lens
+/// is HomeNoteService's: one dashboard note, refreshed on the wearer's
+/// schedule while the glasses are connected.
+class HomeAssistantService {
   HomeAssistantService._internal();
   static final HomeAssistantService singleton = HomeAssistantService._internal();
   factory HomeAssistantService() => singleton;
 
   static const _enabledKey = 'home_assistant_enabled';
   static const _baseUrlKey = 'home_assistant_base_url';
-  static const _entitiesKey = 'home_assistant_lens_entities';
   static const _tokenKey = 'home_assistant_token';
-
-  /// The lens holds four notes in total, shared with everything else that
-  /// wants one. Asking for more than a couple here is asking for the
-  /// dashboard to drop them.
-  static const int maxLensEntities = 4;
 
   /// A lens line has no room for a paragraph.
   static const int maxSpokenLength = 220;
 
   static const Duration timeout = Duration(seconds: 15);
-
-  /// Below the weather and the calendar: the house is useful, not urgent.
-  @override
-  int getPriority() => 40;
 
   /// Overridable so tests need no network.
   @visibleForTesting
@@ -162,20 +216,6 @@ class HomeAssistantService implements DashboardWidget {
     }
   }
 
-  /// Which entities appear on the lens, in the order they were chosen.
-  Future<List<String>> lensEntities() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getStringList(_entitiesKey) ?? const [];
-  }
-
-  Future<void> setLensEntities(List<String> ids) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-      _entitiesKey,
-      ids.take(maxLensEntities).toList(),
-    );
-  }
-
   Future<bool> isConfigured() async {
     if (!await isEnabled()) return false;
     if (endpointFor(await baseUrl(), '/api/') == null) return false;
@@ -188,7 +228,6 @@ class HomeAssistantService implements DashboardWidget {
   /// Tolerant about what someone types: a bare host, a trailing slash, or
   /// a full URL all resolve to the same place. Returns null when there is
   /// nothing usable, so callers can refuse rather than guess.
-  @visibleForTesting
   static Uri? endpointFor(String base, String path) {
     var text = base.trim();
     if (text.isEmpty) return null;
@@ -438,49 +477,32 @@ class HomeAssistantService implements DashboardWidget {
     }
   }
 
-  Future<HaEntity?> entity(String entityId) async {
+  /// Reads one entity, saying why when it cannot.
+  Future<HaRead> read(String entityId) async {
     final url = endpointFor(await baseUrl(), '/api/states/$entityId');
-    if (url == null) return null;
+    if (url == null) return const HaRead.failed('no address');
 
     final client = _client;
     try {
       final response =
           await client.get(url, headers: await _headers()).timeout(timeout);
-      if (response.statusCode != 200) return null;
-      return HaEntity.fromMap(jsonDecode(response.body));
+      if (response.statusCode == 404) return const HaRead.missing();
+      if (response.statusCode != 200) {
+        return HaRead.failed('HTTP ${response.statusCode}');
+      }
+      final entity = HaEntity.fromMap(jsonDecode(response.body));
+      return entity == null
+          ? const HaRead.failed('unreadable answer')
+          : HaRead.found(entity);
+    } on TimeoutException {
+      return const HaRead.failed('timeout');
+    } on FormatException {
+      return const HaRead.failed('unreadable answer');
     } catch (e) {
       debugPrint('HomeAssistantService: could not read $entityId: $e');
-      return null;
+      return const HaRead.failed('unreachable');
     } finally {
       client.close();
     }
-  }
-
-  /// The chosen entities as lens notes.
-  ///
-  /// Fetched only when the dashboard is being built. An entity that cannot
-  /// be read is left out rather than shown as an error: a card that says
-  /// `--` where a temperature should be is worse than no card, because it
-  /// looks like the house answered.
-  @override
-  Future<List<Note>> generateDashboardItems() async {
-    if (!await isConfigured()) return const [];
-
-    final chosen = await lensEntities();
-    if (chosen.isEmpty) return const [];
-
-    final notes = <Note>[];
-    for (final id in chosen.take(maxLensEntities)) {
-      final entity = await this.entity(id);
-      if (entity == null) continue;
-
-      notes.add(Note(
-        // Renumbered by the dashboard once everything is collected.
-        noteNumber: 1,
-        name: entity.friendlyName,
-        text: entity.display,
-      ));
-    }
-    return notes;
   }
 }

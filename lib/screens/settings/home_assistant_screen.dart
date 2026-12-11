@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:g1_extended/screens/settings/home_note_screen.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 
 /// Connects the glasses to a Home Assistant instance.
@@ -26,10 +27,6 @@ class _HomeAssistantScreenState extends State<HomeAssistantScreen> {
   String? _testResult;
   bool _testPassed = false;
 
-  List<String> _chosen = [];
-  List<HaEntity>? _available;
-  bool _loadingEntities = false;
-
   @override
   void initState() {
     super.initState();
@@ -47,11 +44,9 @@ class _HomeAssistantScreenState extends State<HomeAssistantScreen> {
     final enabled = await _ha.isEnabled();
     _baseUrl.text = await _ha.baseUrl();
     _token.text = await _ha.token() ?? '';
-    final chosen = await _ha.lensEntities();
     if (!mounted) return;
     setState(() {
       _enabled = enabled;
-      _chosen = chosen;
       _loading = false;
     });
   }
@@ -59,7 +54,6 @@ class _HomeAssistantScreenState extends State<HomeAssistantScreen> {
   Future<void> _save() async {
     await _ha.setBaseUrl(_baseUrl.text);
     await _ha.setToken(_token.text);
-    await _ha.setLensEntities(_chosen);
   }
 
   Future<void> _test() async {
@@ -80,45 +74,6 @@ class _HomeAssistantScreenState extends State<HomeAssistantScreen> {
         HaFailure(:final reason) => reason,
       };
     });
-  }
-
-  Future<void> _loadEntities() async {
-    await _save();
-    setState(() => _loadingEntities = true);
-
-    final entities = await _ha.states();
-    if (!mounted) return;
-
-    setState(() {
-      _available = entities;
-      _loadingEntities = false;
-    });
-
-    if (entities.isEmpty && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Nothing came back. Check the address and the token.'),
-        ),
-      );
-    }
-  }
-
-  Future<void> _pick() async {
-    if (_available == null) await _loadEntities();
-    if (!mounted || _available == null || _available!.isEmpty) return;
-
-    final chosen = await showModalBottomSheet<List<String>>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => _EntityPicker(
-        entities: _available!,
-        selected: _chosen,
-      ),
-    );
-
-    if (chosen == null) return;
-    setState(() => _chosen = chosen);
-    await _ha.setLensEntities(chosen);
   }
 
   @override
@@ -223,41 +178,20 @@ class _HomeAssistantScreenState extends State<HomeAssistantScreen> {
           const Divider(height: 32),
 
           ListTile(
-            title: const Text('On the lens'),
-            subtitle: Text(
-              _chosen.isEmpty
-                  ? 'Nothing chosen. The lens holds four notes in total, '
-                      'shared with your cards and checklists.'
-                  : '${_chosen.length} of ${HomeAssistantService.maxLensEntities}',
+            title: const Text('On the dashboard'),
+            subtitle: const Text(
+              'A few values of the house in one note, seen by raising your '
+              'head: a server, a room\'s temperature, an alarm.',
             ),
-            trailing: _loadingEntities
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : IconButton(
-                    icon: const Icon(Icons.add),
-                    tooltip: 'Choose what to show',
-                    onPressed: _pick,
-                  ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              await _save();
+              if (!context.mounted) return;
+              await Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const HomeNoteScreen(),
+              ));
+            },
           ),
-
-          for (final id in _chosen)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.circle, size: 10),
-              title: Text(id),
-              trailing: IconButton(
-                icon: const Icon(Icons.close),
-                tooltip: 'Remove',
-                onPressed: () async {
-                  final next = [..._chosen]..remove(id);
-                  setState(() => _chosen = next);
-                  await _ha.setLensEntities(next);
-                },
-              ),
-            ),
 
           const Divider(height: 32),
 
@@ -274,108 +208,6 @@ class _HomeAssistantScreenState extends State<HomeAssistantScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Picks up to [HomeAssistantService.maxLensEntities] entities.
-///
-/// Searchable because a real Home Assistant has hundreds of entities and
-/// scrolling to find one is not a thing anybody should do on a phone.
-class _EntityPicker extends StatefulWidget {
-  final List<HaEntity> entities;
-  final List<String> selected;
-
-  const _EntityPicker({required this.entities, required this.selected});
-
-  @override
-  State<_EntityPicker> createState() => _EntityPickerState();
-}
-
-class _EntityPickerState extends State<_EntityPicker> {
-  late final List<String> _selected = [...widget.selected];
-  String _filter = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final needle = _filter.toLowerCase();
-    final shown = needle.isEmpty
-        ? widget.entities
-        : widget.entities
-            .where((e) =>
-                e.friendlyName.toLowerCase().contains(needle) ||
-                e.entityId.toLowerCase().contains(needle))
-            .toList();
-
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: TextField(
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Search',
-                  prefixIcon: Icon(Icons.search),
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (value) => setState(() => _filter = value),
-              ),
-            ),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: shown.length,
-                itemBuilder: (context, index) {
-                  final entity = shown[index];
-                  final picked = _selected.contains(entity.entityId);
-                  final full =
-                      _selected.length >= HomeAssistantService.maxLensEntities;
-
-                  return CheckboxListTile(
-                    value: picked,
-                    // A full lens disables the rest rather than silently
-                    // dropping the fifth choice later.
-                    onChanged: !picked && full
-                        ? null
-                        : (value) => setState(() {
-                              if (value == true) {
-                                _selected.add(entity.entityId);
-                              } else {
-                                _selected.remove(entity.entityId);
-                              }
-                            }),
-                    title: Text(entity.friendlyName),
-                    subtitle: Text('${entity.entityId} · ${entity.display}'),
-                  );
-                },
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, _selected),
-                    child: const Text('Done'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

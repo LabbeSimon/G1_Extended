@@ -157,6 +157,10 @@ enum LensText {
   // Notes and the notification history.
   templeHint(LensZone.note),
   clocks(LensZone.label),
+  homeNote(LensZone.label),
+  alarmArmed(LensZone.label),
+  alarmDisarmed(LensZone.label),
+  alarmTriggered(LensZone.label),
   justNow(LensZone.label),
   minutesAgo(LensZone.label),
   hoursAgo(LensZone.label),
@@ -374,6 +378,10 @@ const Map<LensText, String> _english = {
   LensText.templeHint:
       'Hold a temple and speak:\none side asks Even AI,\nthe other saves a note',
   LensText.clocks: 'Clocks',
+  LensText.homeNote: 'Home',
+  LensText.alarmArmed: 'armed',
+  LensText.alarmDisarmed: 'off',
+  LensText.alarmTriggered: 'ALARM!',
   LensText.justNow: 'now',
   LensText.minutesAgo: '{count}m ago',
   LensText.hoursAgo: '{count}h ago',
@@ -513,6 +521,10 @@ const Map<LensText, String> _french = {
   LensText.templeHint: 'Maintenez une branche et parlez :\n'
       'l\'une interroge Even AI,\nl\'autre garde une note',
   LensText.clocks: 'Horloges',
+  LensText.homeNote: 'Maison',
+  LensText.alarmArmed: 'armée',
+  LensText.alarmDisarmed: 'désarmée',
+  LensText.alarmTriggered: 'ALARME !',
   LensText.justNow: 'à l\'instant',
   LensText.minutesAgo: 'il y a {count} min',
   LensText.hoursAgo: 'il y a {count} h',

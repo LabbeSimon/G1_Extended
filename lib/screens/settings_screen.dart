@@ -8,6 +8,7 @@ import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/screens/settings/about_screen.dart';
 import 'package:g1_extended/screens/settings/assistant_screen.dart';
 import 'package:g1_extended/screens/settings/home_assistant_screen.dart';
+import 'package:g1_extended/screens/settings/home_note_screen.dart';
 import 'package:g1_extended/screens/settings/clocks_screen.dart';
 import 'package:g1_extended/screens/settings/extensions_screen.dart';
 import 'package:g1_extended/screens/settings/sensors_screen.dart';
@@ -434,6 +435,12 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
         title: 'Widget',
         subtitle: 'The tile on your phone\'s home screen.',
         builder: (_) => const WidgetScreen(),
+      ),
+      _SettingsEntry(
+        pixels: PixelArtwork.grid,
+        title: 'Home Assistant on the dashboard',
+        subtitle: 'Your house and servers, in a note slot.',
+        builder: (_) => const HomeNoteScreen(),
       ),
       _SettingsEntry(
         pixels: PixelArtwork.clock,

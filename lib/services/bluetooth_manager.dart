@@ -33,6 +33,7 @@ import 'package:g1_extended/models/g1/notification.dart';
 import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/models/g1/text_screen.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
+import 'package:g1_extended/services/home_note_service.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
@@ -238,6 +239,7 @@ class BluetoothManager {
       // notification that arrives.
       unawaited(sendSetup());
       _readGlassModeSoon();
+      HomeNoteService.singleton.connected();
 
       // A microphone closed while the link was down is still open on the
       // glasses; one still in use is opened again.
@@ -460,6 +462,13 @@ class BluetoothManager {
       _sync();
     });
     _startBatteryTimer();
+    // Its own minute tick, not the sync's: the background service stops
+    // the sync timer, and the house note must go on in the background.
+    // Each isolate runs it, and only the one holding the glasses reads.
+    HomeNoteService.singleton.start(
+      isConnected: () => isConnected,
+      write: writeNoteSlots,
+    );
   }
 
   void _startBatteryTimer() {
@@ -1538,6 +1547,10 @@ class BluetoothManager {
     // dashboard's own items: pinned notes always outrank both.
     final clocks = await WorldClocksService.singleton.slotContent();
 
+    // A few values of the house, in the slot the wearer chose or, failing
+    // that, the first one free: it is there to be seen without asking.
+    final home = await HomeNoteService.singleton.placement();
+
     // Whatever arrived last, in a slot — when the wearer wants it there.
     // Below the dashboard's own items since those are curated by the
     // wearer, above the clock since news is more urgent than the time.
@@ -1547,7 +1560,11 @@ class BluetoothManager {
 
     return NoteSlots.plan(
       userNotes: await library.pinnedSlots(),
+      placed: {
+        if (home != null && home.slot > 0) home.slot: home.content,
+      },
       generated: [
+        if (home != null && home.slot == 0) home.content,
         for (final note in generated)
           SlotContent(name: note.name, text: note.text),
         if (notification != null) notification,

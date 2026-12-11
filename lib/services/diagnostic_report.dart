@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/services/battery_frame_log.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/home_note_service.dart';
 import 'package:g1_extended/services/link_log.dart';
 import 'package:g1_extended/services/live_captions_session.dart';
 import 'package:g1_extended/services/navigation_log.dart';
@@ -100,6 +101,9 @@ class DiagnosticReport {
       // Redacted, without the notification texts and roads: where the
       // wearer was going is nobody's business.
       'navigation': await NavigationLog.singleton.report(redacted: redacted),
+      // The Home Assistant note: its settings, the last good read and the
+      // log of failed reads and live connections. No values, no address.
+      'homeAssistantNote': await HomeNoteService.singleton.report(),
       'batteryFrames': {
         'recording': log.enabled,
         'capturedStates': log.capturedStates(),

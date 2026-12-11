@@ -66,6 +66,11 @@ class SettingsBackup {
     'live_captions_open',
     'live_captions_alive_at',
     'live_captions_last_session',
+    // The house note's last values and log: read from that house, by this
+    // install. The note's settings travel.
+    'home_assistant_note_states',
+    'home_assistant_note_read_at',
+    'home_assistant_note_log',
   ];
 
   /// Hive boxes worth carrying: user content and user filters.

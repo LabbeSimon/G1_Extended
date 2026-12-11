@@ -94,7 +94,15 @@ teleprompter, translation and QuickNote:
 | `0x4E` status `0x70` | **576 px** | 5 |
 | Translation (`0x0D` / `0x0F`), transcription (`0x52`) | **488 px** | 5 |
 | QuickNote live (`0x1E` sub 8) | 376 px | 5 |
+| Dashboard note text (`0x1E` sub 3), dual layout | about 382 px | 4 |
+| Dashboard note text (`0x1E` sub 3), full layout | about 302 px | 4 |
 | Notification body (`0x4B`) | 576 px, breaks after a space or `, . ? !` | 3 |
+
+A dashboard note is drawn only in the full and dual layouts; the minimal
+layout shows the clock alone. Its title takes one line above the four of
+text. The two note widths were measured in emulation of the firmware 1.6.6
+(`Note.buildAddCommand`, then the head raised): a line one character wider
+was broken by the firmware, in the middle of a number.
 
 Ordinary prose fits 49 to 54 characters in 472 pixels; forty "W" or "m",
 29; ideographs, 26 (18-pixel glyphs counted at their widest); Hangul, 19.

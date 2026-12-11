@@ -98,8 +98,10 @@ Assistant in Settings and enter your own instance's address and access
 token. Off by default and blank by default; nothing is contacted until you
 fill both in. It is your server, on your network, chosen by you. What
 reaches it: a sentence you spoke, when it begins with something addressed to
-the house; a read of the handful of entities you picked for the lens,
-performed when the dashboard is built rather than on a timer; and, if you
+the house; if you switched on "Home Assistant on the dashboard", a read of
+the entities you picked for that note (at most eight), at the interval you
+chose and only while the glasses are connected, or, with live updates on, one
+WebSocket connection subscribed to those entities alone; and, if you
 chose Home Assistant as the assistant, every question you ask the assistant,
 followed, when it asks you to confirm something, by your "oui" or "non" (or
 "yes" or "no") in the same conversation. Plain `http`
@@ -110,8 +112,9 @@ the wire, which is worth doing.
 extension's, may read a value from an https URL. The exact URLs are visible
 on each card in "My cards" before and after installing, and each card can be
 disabled. These are fetched at the card's stated interval while the card is
-enabled — this is the one category that polls, it polls the address you
-approved, and extensions may not poll more often than every five minutes.
+enabled — with the Home Assistant note above, this is the only category that
+polls, it polls the address you approved, and extensions may not poll more
+often than every five minutes.
 
 **`simonlabbe.fr`** — feedback, only when you press Send on the Feedback
 screen (Settings > About > Feedback), and the retries of a message that

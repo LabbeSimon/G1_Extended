@@ -186,7 +186,6 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'home_assistant_enabled': true,
         'home_assistant_base_url': 'http://ha.local:8123',
-        'home_assistant_lens_entities': ['sensor.outside'],
       });
 
       // The token lives in the keystore; stand in for it.
@@ -332,7 +331,7 @@ void main() {
       expect(result, isA<HaFailure>());
     });
 
-    test('the chosen entities become lens notes', () async {
+    test('an entity is read with what the dashboard note needs', () async {
       answerWith(
         200,
         jsonEncode({
@@ -341,36 +340,33 @@ void main() {
           'attributes': {
             'friendly_name': 'Outside',
             'unit_of_measurement': '°C',
+            'device_class': 'temperature',
           },
         }),
       );
 
-      final notes =
-          await HomeAssistantService.singleton.generateDashboardItems();
+      final read = await HomeAssistantService.singleton.read('sensor.outside');
 
-      expect(notes, hasLength(1));
-      expect(notes.single.name, 'Outside');
-      expect(notes.single.text, '11.4°C');
+      expect(read.error, isNull);
+      expect(read.entity!.friendlyName, 'Outside');
+      expect(read.entity!.display, '11.4°C');
+      expect(read.entity!.deviceClass, 'temperature');
+      expect(sent.single.url.path, '/api/states/sensor.outside');
     });
 
-    test('an entity that cannot be read is left out, not shown as an error',
+    test('an entity Home Assistant does not know is missing, not a failure',
         () async {
       answerWith(404, '');
-      expect(await HomeAssistantService.singleton.generateDashboardItems(),
-          isEmpty);
+      final read = await HomeAssistantService.singleton.read('sensor.gone');
+      expect(read.missing, isTrue);
+      expect(read.error, isNull);
     });
 
-    test('nothing is fetched at all when it is switched off', () async {
-      SharedPreferences.setMockInitialValues({
-        'home_assistant_enabled': false,
-        'home_assistant_base_url': 'http://ha.local:8123',
-        'home_assistant_lens_entities': ['sensor.outside'],
-      });
-      answerWith(200, '{}');
-
-      expect(await HomeAssistantService.singleton.generateDashboardItems(),
-          isEmpty);
-      expect(sent, isEmpty, reason: 'a disabled integration must not phone home');
+    test('a refused read says why, briefly', () async {
+      answerWith(401, '');
+      final read = await HomeAssistantService.singleton.read('sensor.outside');
+      expect(read.entity, isNull);
+      expect(read.error, 'HTTP 401');
     });
   });
 }
