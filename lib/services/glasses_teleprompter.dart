@@ -103,7 +103,8 @@ class GlassesTeleprompter {
 
   static const Duration heartbeatInterval = Duration(seconds: 2);
 
-  /// The official app gives up after this many unanswered heartbeats.
+  /// The official app gives up after this many unanswered heartbeats;
+  /// here, after this many beats in a row without an answer to `39`.
   static const int heartbeatsLostBeforeGivingUp = 10;
 
   // The official app waits 3 s for a start packet, 0.5 s (left) and 1 s
@@ -303,6 +304,10 @@ class GlassesTeleprompter {
         if (await _sendScreen(next, scrolled: next == _top + 1)) {
           _top = next;
           top.value = next;
+        } else {
+          // The right temple answers a screen only while the teleprompter
+          // runs: one left unanswered may mean it is gone.
+          await _checkAlive();
         }
       }
     } finally {
@@ -416,28 +421,64 @@ class GlassesTeleprompter {
     return right != null;
   }
 
+  /// `25` keeps the glasses' own stop counter from running out; it proves
+  /// nothing else. Analysed in the firmware 1.6.6, both temples answer it
+  /// whatever the lens shows, teleprompter or not. Whether the teleprompter
+  /// is still up is asked of the right temple (`39`) right after.
   Future<void> _beat() async {
     if (!_running || _heartbeatInFlight) return;
     _heartbeatInFlight = true;
     try {
-      final reply = await _link.exchange(
+      await _link.exchange(
         GlassSide.right,
         TeleprompterProtocol.heartbeat(_seq++),
         accept: TeleprompterProtocol.answersHeartbeat,
         timeout: _heartbeatTimeout,
       );
-      if (reply != null) {
-        _heartbeatsLost = 0;
-        return;
-      }
-      if (++_heartbeatsLost >= heartbeatsLostBeforeGivingUp && _running) {
-        _end();
-        onEnded?.call('The glasses stopped answering');
-      }
+      await _checkAlive();
     } finally {
       _heartbeatInFlight = false;
     }
   }
+
+  bool _checking = false;
+
+  /// Ends the session when the lens no longer shows the teleprompter.
+  ///
+  /// Analysed in the firmware 1.6.6, the glasses close or cover it without
+  /// a word to the phone: their stop counter (about 20 s without `25` or a
+  /// screen), a notification, a text (`4E`), Even AI. Only two things show
+  /// it is still there: the right temple answering a screen (it answers
+  /// only while the teleprompter runs), and `39`.
+  Future<void> _checkAlive() async {
+    if (!_running || _checking) return;
+    _checking = true;
+    try {
+      final screen = await readLensScreen(_link);
+      if (!_running) return;
+      if (screen == LensScreen.teleprompter) {
+        _heartbeatsLost = 0;
+        return;
+      }
+      if (screen == null) {
+        if (++_heartbeatsLost >= heartbeatsLostBeforeGivingUp) {
+          _end();
+          onEnded?.call('The glasses stopped answering');
+        }
+        return;
+      }
+      _end();
+      onEnded?.call(LensScreen.isFree(screen)
+          ? 'The glasses closed their teleprompter'
+          : '${_capitalised(LensScreen.describe(screen))} took the lens. '
+              'Double-tap the temple to clear it.');
+    } finally {
+      _checking = false;
+    }
+  }
+
+  static String _capitalised(String text) =>
+      text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 
   void _onTap(GlassesEvent event) {
     if (!_running) return;

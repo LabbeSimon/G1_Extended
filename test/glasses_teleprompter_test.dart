@@ -205,7 +205,7 @@ void main() {
 
       async.elapse(const Duration(seconds: 5));
 
-      expect(link.trace, ['r25/4', 'r25/4']);
+      expect(link.trace, ['r25/4', 'r39/1', 'r25/4', 'r39/1']);
       teleprompter.stop();
       async.flushMicrotasks();
     });
@@ -226,6 +226,42 @@ void main() {
       expect(ended, isNotNull);
       expect(teleprompter.isRunning, isFalse);
     });
+  });
+
+  test('an answered heartbeat is not taken for a live teleprompter', () {
+    fakeAsync((async) {
+      String? ended;
+      teleprompter.onEnded = (reason) => ended = reason;
+      teleprompter.start(lines(2));
+      async.flushMicrotasks();
+
+      // The glasses' own counter ran out; 25 is still answered.
+      link.screen = LensScreen.idle;
+      async.elapse(const Duration(seconds: 2));
+
+      expect(ended, 'The glasses closed their teleprompter');
+      expect(teleprompter.isRunning, isFalse);
+      expect(link.trace.where((t) => t == 'r25/4'), hasLength(1));
+    });
+  });
+
+  test('a screen the right temple leaves unanswered asks what took the lens',
+      () async {
+    String? ended;
+    teleprompter.onEnded = (reason) => ended = reason;
+    await teleprompter.start(lines(12));
+    link.screen = LensScreen.notification;
+    link.reply = (side, frame) =>
+        side == GlassSide.right && frame[0] == TeleprompterProtocol.command
+            ? null
+            : link.success(side, frame);
+    link.sent.clear();
+
+    await teleprompter.nextPage();
+
+    expect(link.trace, ['l9/3', 'r9/3', 'r39/1']);
+    expect(ended, startsWith('A notification took the lens'));
+    expect(GlassesTeleprompter.isActive, isFalse);
   });
 
   test('screens overtaken while one is being sent are dropped', () async {
