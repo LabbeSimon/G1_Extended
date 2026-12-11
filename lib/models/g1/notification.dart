@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:g1_extended/utils/emoji.dart';
+import 'package:g1_extended/utils/glasses_text.dart';
 import 'package:intl/intl.dart';
 import 'package:g1_extended/models/g1/hash_commands.dart';
 
@@ -26,9 +26,11 @@ class G1Notification {
   }
 
   Future<List<Uint8List>> constructNotification() async {
-    ncsNotification.message = Emoji.emojiToAscii(ncsNotification.message);
-    ncsNotification.title = Emoji.emojiToAscii(ncsNotification.title);
-    ncsNotification.subtitle = Emoji.emojiToAscii(ncsNotification.subtitle);
+    // Emoji to ASCII, and every character the glasses would skip without a
+    // trace replaced by one they draw (see GlassesText).
+    ncsNotification.message = GlassesText.prepare(ncsNotification.message);
+    ncsNotification.title = GlassesText.prepare(ncsNotification.title);
+    ncsNotification.subtitle = GlassesText.prepare(ncsNotification.subtitle);
     Uint8List jsonBytes = toBytes();
 
     int maxChunkSize = 180 - 4; // Subtract 4 bytes for header

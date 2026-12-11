@@ -1,6 +1,7 @@
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/even_ai.dart';
 import 'package:flutter/foundation.dart';
+import 'package:g1_extended/utils/glasses_text.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 import 'package:g1_extended/models/g1/hash_commands.dart';
 
@@ -174,7 +175,7 @@ class TextMessage {
     final box = screenStatus & 0xF0 == TextStatus.plain
         ? LensLayout.plainTextWidth
         : width;
-    final lines = LensLayout.wrap(text, box);
+    final lines = LensLayout.wrap(GlassesText.prepare(text), box);
     return message(
       _page(_paginate(lines).first),
       status: screenStatus,
@@ -193,8 +194,10 @@ class TextMessage {
 
   /// The text as lens lines, broken at the word to [width] pixels so the
   /// glasses never break one themselves.
+  /// Characters the glasses would skip are replaced first (see
+  /// [GlassesText]), so what is measured is what is drawn.
   List<String> _formatTextLines(String textMessage) =>
-      LensLayout.wrap(textMessage, width);
+      LensLayout.wrap(GlassesText.prepare(textMessage), width);
 
   /// [lines] in pages of up to five, and fewer when five would carry more
   /// than [maxMessageBytes] — only wide scripts get there.

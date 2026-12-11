@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:g1_extended/models/g1/hash_commands.dart';
+import 'package:g1_extended/utils/glasses_text.dart';
 
 /// The glasses' own navigation screen, command 0x0A: a turn arrow from the
 /// glasses' built-in set, the distance to it, the road, and the trip's
@@ -98,11 +99,13 @@ abstract final class NavigationProtocol {
         (x >> 8) & 0xFF,
         y & 0xFF,
         (y >> 8) & 0xFF,
-        ...field(remainingTime, 23),
-        ...field(remainingDistance, 23),
-        ...field(roadName, 63),
-        ...field(nextDirectionDistance, 23),
-        ...field(speed, 23),
+        // The short fields may be drawn in the glasses' label font, which
+        // stops the firmware on a character it lacks: see GlassesText.label.
+        ...field(GlassesText.label(remainingTime), 23),
+        ...field(GlassesText.label(remainingDistance), 23),
+        ...field(GlassesText.prepare(roadName), 63),
+        ...field(GlassesText.label(nextDirectionDistance), 23),
+        ...field(GlassesText.label(speed), 23),
       ]);
 
   /// The arrival message: flag 2 when the trip is complete, 1 when the

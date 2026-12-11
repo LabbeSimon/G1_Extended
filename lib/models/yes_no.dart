@@ -35,7 +35,7 @@ enum YesNoRefusal {
       'The question does not fit on the glasses: nothing was shown or '
       'confirmed.'),
 
-  /// The question is in a script the lens cannot draw (Cyrillic, Arabic…).
+  /// The question is in a script the lens cannot draw (Arabic, Hebrew…).
   /// Shown, it would have been replaced by "The glasses cannot show…", and
   /// a yes to that sentence went back as the answer to the real question.
   notDisplayable(
