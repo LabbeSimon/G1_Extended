@@ -1166,11 +1166,9 @@ class BluetoothManager {
 
     List<Uint8List> textBytes = Utils.divideUint8List(bitmap, 194);
 
-    List<List<int>?> sentPackets = [];
-
     debugPrint("Transmitting BMP");
     for (int i = 0; i < textBytes.length; i++) {
-      sentPackets.add(await _sendBmpPacket(dataChunk: textBytes[i], seq: i));
+      await _sendBmpPacket(dataChunk: textBytes[i], seq: i);
       await Future.delayed(Duration(milliseconds: 100));
     }
 
@@ -1178,17 +1176,9 @@ class BluetoothManager {
     await _sendPacketEndPacket();
     await Future.delayed(Duration(milliseconds: 500));
 
-    List<int> concatenatedList = [];
-    for (var packet in sentPackets) {
-      if (packet != null) {
-        concatenatedList.addAll(packet);
-      }
-    }
-    Uint8List concatenatedPackets = Uint8List.fromList(concatenatedList);
-
-    debugPrint("Sending CRC for mitmap");
-    // Send CRC
-    await _sendCRCPacket(packets: concatenatedPackets);
+    debugPrint("Sending CRC for bitmap");
+    // Over the address and the image only, not the packets: see BmpCrc.
+    await _sendCRCPacket(crc: BmpCrc.of(bitmap));
   }
 
   // Send a notification to the glasses
@@ -1357,23 +1347,8 @@ class BluetoothManager {
     }
   }
 
-  int _crc32(Uint8List data) {
-    var crc = Crc32();
-    crc.add(data);
-    return crc.close();
-  }
-
-  Future<List<int>?> _sendCRCPacket({required Uint8List packets}) async {
-    Uint8List crcData = Uint8List.fromList([...packets]);
-
-    int crc32Checksum = _crc32(crcData) & 0xFFFFFFFF;
-    Uint8List crc32Bytes = Uint8List(4);
-    crc32Bytes[0] = (crc32Checksum >> 24) & 0xFF;
-    crc32Bytes[1] = (crc32Checksum >> 16) & 0xFF;
-    crc32Bytes[2] = (crc32Checksum >> 8) & 0xFF;
-    crc32Bytes[3] = crc32Checksum & 0xFF;
-
-    CrcPacket result = CrcPacket(data: crc32Bytes);
+  Future<List<int>?> _sendCRCPacket({required List<int> crc}) async {
+    CrcPacket result = CrcPacket(data: crc);
 
     List<int> crcCommand = result.build();
 
