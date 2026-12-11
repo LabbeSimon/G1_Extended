@@ -58,7 +58,7 @@ ServiceNotificationEvent _maps(int id, String? title, String? content,
 
 /// One trip's worth of stand-ins, on a clock the test moves.
 class _Rig {
-  _Rig(FakeAsync async) {
+  _Rig(FakeAsync async, {String? Function()? speed, DateTime Function()? now}) {
     native = NativeNavigation(link: link, wearerEvents: events.stream);
     service = NavigationService.test(
       native: native,
@@ -77,7 +77,8 @@ class _Rig {
       textVersion: () => textVersion,
       applySilence: () async => silence.add(service.isNavigating),
       othersStandAside: () async => stoodAside.add(native.isOpen),
-      now: () => _start.add(async.elapsed),
+      now: now ?? () => _start.add(async.elapsed),
+      speed: speed,
       wearerEvents: events.stream,
     );
   }
@@ -231,6 +232,24 @@ void main() {
         async.elapse(const Duration(seconds: 3));
         expect(rig.link.count(route), 4, reason: 'nothing new to send');
         expect(rig.link.count(start), 2);
+        rig.end();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a changing speed is sent every second, not every other one', () {
+      fakeAsync((async) {
+        var kmh = 0;
+        // A clock that reads the ticks a few milliseconds apart, as a real
+        // timer fires them.
+        var reads = 0;
+        final rig = _Rig(async,
+            speed: () => '${kmh++} km/h',
+            now: () => _Rig._start.add(async.elapsed -
+                Duration(milliseconds: (reads++).isOdd ? 20 : 0)));
+        rig.post(_maps(1, '2 km', 'Rue X'));
+        async.elapse(const Duration(seconds: 5, milliseconds: 100));
+        expect(rig.link.count(route), greaterThanOrEqualTo(2 * 5));
         rig.end();
         async.flushMicrotasks();
       });

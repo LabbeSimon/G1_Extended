@@ -124,6 +124,7 @@ class NavigationService {
   /// battery.
   static const Duration nativeInterval = Duration(seconds: 1);
   static const Duration textInterval = Duration(seconds: 2);
+  static const Duration sendTolerance = Duration(milliseconds: 100);
 
   /// After the glasses refuse their navigation screen, text is used for this
   /// long before the screen is tried again. Each refusal costs seconds of
@@ -450,7 +451,12 @@ class NavigationService {
     if (key == _shownKey && !arrival) return;
 
     final interval = native ? nativeInterval : textInterval;
-    if (_lastSent != null && now.difference(_lastSent!) < interval) return;
+    // A little short of the interval: the keeper ticks at the same pace,
+    // and a tick landing a few milliseconds early would skip a whole one.
+    final last = _lastSent;
+    if (last != null && now.difference(last) < interval - sendTolerance) {
+      return;
+    }
 
     if (!_tripOnLens) {
       _tripOnLens = true;
