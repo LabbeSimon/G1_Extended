@@ -175,5 +175,42 @@ void main() {
         expect(lens.shown, hasLength(2), reason: 'and back on');
       });
     });
+
+    test('zapping: the track settled on is announced at the end', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens,
+            now: () => DateTime(2026, 12, 9).add(async.elapsed));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 1));
+        unawaited(service.handle(_spotify('B', 'Two')));
+        async.elapse(const Duration(milliseconds: 500));
+        unawaited(service.handle(_spotify('C', 'Three')));
+        // The player posts C once more, still within the interval.
+        unawaited(service.handle(_spotify('C', 'Three')));
+        async.elapse(const Duration(milliseconds: 500));
+        expect(lens.shown, hasLength(1));
+
+        async.elapse(const Duration(seconds: 2));
+        expect(lens.shown, hasLength(2));
+        expect(lens.shown.last, startsWith('C'));
+        async.elapse(const Duration(seconds: 5));
+        expect(lens.shown, hasLength(2));
+      });
+    });
+
+    test('zapping back to the track shown announces nothing', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens,
+            now: () => DateTime(2026, 12, 9).add(async.elapsed));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 1));
+        unawaited(service.handle(_spotify('B', 'Two')));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 5));
+        expect(lens.shown, hasLength(1));
+      });
+    });
   });
 }

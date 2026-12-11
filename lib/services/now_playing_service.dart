@@ -119,6 +119,11 @@ class NowPlayingService {
 
   String? _lastTrack;
   DateTime? _lastSent;
+
+  /// The latest track skipped to within [_minimumInterval] of the last
+  /// card, announced when the interval is over.
+  (String, ServiceNotificationEvent)? _pending;
+  Timer? _pendingTimer;
   Timer? _expiry;
 
   /// [BluetoothManager.priorityTextVersion] when the card was drawn; null
@@ -361,18 +366,28 @@ class NowPlayingService {
     String track,
     ServiceNotificationEvent notification,
   ) async {
-    // The rewrite storm lands here: same track, nothing to say.
-    if (track == _lastTrack) return;
-
-    final now = _now();
-    if (_lastSent != null && now.difference(_lastSent!) < _minimumInterval) {
-      // Skipping quickly through a playlist. The track is still recorded so
-      // the one that is actually settled on gets announced by the next
-      // notification rather than being suppressed as a duplicate.
-      _lastTrack = track;
+    // The rewrite storm lands here: same track, nothing to say. Back on the
+    // track already shown, a skip still waiting has nothing to say either.
+    if (track == _lastTrack) {
+      _cancelPending();
       return;
     }
 
+    final now = _now();
+    final last = _lastSent;
+    if (last != null && now.difference(last) < _minimumInterval) {
+      // Skipping quickly through a playlist: the latest track waits for the
+      // end of the interval and is announced then, so the one settled on
+      // is always shown, even when its player never posts it again.
+      _pending = (track, notification);
+      _pendingTimer ??= Timer(
+        _minimumInterval - now.difference(last),
+        () => unawaited(_announcePending()),
+      );
+      return;
+    }
+
+    _cancelPending();
     _lastTrack = track;
     _lastSent = now;
 
@@ -384,6 +399,21 @@ class NowPlayingService {
           : _fromNotification(package, notification),
       remember: false,
     );
+  }
+
+  Future<void> _announcePending() async {
+    _pendingTimer = null;
+    final pending = _pending;
+    _pending = null;
+    if (pending == null || !await isEnabled()) return;
+    if (_lens.directionsUnderWay) return;
+    await _push(pending.$1, pending.$2);
+  }
+
+  void _cancelPending() {
+    _pendingTimer?.cancel();
+    _pendingTimer = null;
+    _pending = null;
   }
 
   /// The card from the notification alone, when the session cannot be read
@@ -419,8 +449,10 @@ class NowPlayingService {
     if (remember) {
       // A card the wearer asked for already says which track this is; the
       // notification the player posts next must not announce it again.
+      // A skip still waiting is older than this card.
       _lastTrack = format(session.title, session.artist) ?? _lastTrack;
       _lastSent = _now();
+      _cancelPending();
     }
 
     await _display(card, isCard: true);
@@ -479,6 +511,7 @@ class NowPlayingService {
   }
 
   Future<void> _clear() async {
+    _cancelPending();
     _expiry?.cancel();
     _expiry = null;
     _cardVersion = null;
