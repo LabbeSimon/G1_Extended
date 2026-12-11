@@ -37,6 +37,7 @@ class _Link implements TeleprompterLink {
     // answered at once: native_navigation_test.dart looks at them.
     final map = frame[4] == NavigationProtocol.smallMapSub ||
         frame[4] == NavigationProtocol.wideMapSub;
+    if (frame[0] != NavigationProtocol.command) return null;
     if (map) return [0x0A, 10, 0, frame[3], frame[4], 0, 0, 0, 0, 0];
     sent.add((side, frame[4]));
     if (lag > Duration.zero) await Future.delayed(lag);

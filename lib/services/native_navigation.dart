@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
+import 'package:g1_extended/models/g1/lens_screen.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
@@ -98,6 +99,7 @@ class NativeNavigation {
           _heartbeat?.cancel();
           _heartbeat = Timer.periodic(beatEvery, (_) => _tick());
           _wearer ??= _wearerEvents.listen(_onWearerEvent);
+          if (!await _screenIsUp()) return false;
           await _sendBlankMaps();
         }
         final frame = NavigationProtocol.route(
@@ -168,6 +170,32 @@ class NativeNavigation {
       // has drawn: a few timeouts here are expected.
       debugPrint('NativeNavigation: $refused map frames unanswered or refused');
     }
+  }
+
+  /// Whether the glasses really show the navigation screen.
+  ///
+  /// A start made while another screen is up (a text, a teleprompter, a
+  /// translation) is acknowledged and dropped (analysed in firmware 1.6.6;
+  /// see [LensScreen]): without asking, this side would believe the screen
+  /// open and keep feeding one that is not there. Glasses that do not
+  /// answer the question are taken at their word.
+  Future<bool> _screenIsUp() async {
+    final shown = await _shownScreen();
+    if (shown == null || shown == LensScreen.navigation) return true;
+    _end(NavigationEnd.lost,
+        'start dropped, screen 0x${shown.toRadixString(16)} is up');
+    return false;
+  }
+
+  /// The screen the right temple shows, or null when it does not say.
+  Future<int?> _shownScreen() async {
+    final reply = await _link.exchange(
+      GlassSide.right,
+      LensScreen.query(_next()),
+      accept: LensScreen.answers,
+      timeout: timeout,
+    );
+    return LensScreen.parse(reply);
   }
 
   void _tick() {

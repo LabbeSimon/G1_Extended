@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
+import 'package:g1_extended/models/g1/lens_screen.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 
@@ -15,6 +16,9 @@ class _Link implements TeleprompterLink {
 
   /// Answers a heartbeat with a copy of its counter, as the firmware does.
   bool echoBeat = false;
+
+  /// What a screen query answers; null for glasses that do not.
+  int? shownScreen;
   final List<(GlassSide, Uint8List)> sent = [];
 
   @override
@@ -28,6 +32,9 @@ class _Link implements TeleprompterLink {
     required Duration timeout,
   }) async {
     sent.add((side, frame));
+    if (frame[0] == LensScreen.command) {
+      return shownScreen == null ? null : [...frame.take(5), shownScreen!];
+    }
     final refused = refuseLeft && side == GlassSide.left;
     // As the official app reads them: 0 for success, but 1 for exit, and a
     // heartbeat answers non-zero while the screen is up.
@@ -39,10 +46,11 @@ class _Link implements TeleprompterLink {
     return [0x0A, 0x06, 0x00, frame[3], frame[4], refused ? 0xCA : ok];
   }
 
-  /// What was sent, the map frames left out.
+  /// What was sent, the map frames and screen queries left out.
   List<(GlassSide, int)> get steps => [
         for (final s in sent)
-          if (s.$2[4] != NavigationProtocol.smallMapSub &&
+          if (s.$2[0] == NavigationProtocol.command &&
+              s.$2[4] != NavigationProtocol.smallMapSub &&
               s.$2[4] != NavigationProtocol.wideMapSub)
             (s.$1, s.$2[4])
       ];
@@ -85,11 +93,27 @@ void main() {
       expect(bytesOf(NavigationProtocol.smallMapSub, side), 4624);
       expect(bytesOf(NavigationProtocol.wideMapSub, side), 16592);
     }
-    final kinds = [for (final s in link.sent) s.$2[4]];
+    final kinds = [
+      for (final s in link.sent)
+        if (s.$2[0] == NavigationProtocol.command) s.$2[4]
+    ];
     expect(kinds.indexOf(NavigationProtocol.smallMapSub),
         greaterThan(kinds.indexOf(NavigationProtocol.startSub)));
     expect(kinds.lastIndexOf(NavigationProtocol.wideMapSub),
         lessThan(kinds.indexOf(NavigationProtocol.routeSub)));
+    await nav.close();
+  });
+
+  test('a start dropped because another screen is up is not taken as open',
+      () async {
+    final link = _Link()..shownScreen = LensScreen.text;
+    final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
+    expect(await nav.show(_route), isFalse);
+    expect(nav.isOpen, isFalse);
+
+    link.shownScreen = LensScreen.navigation;
+    expect(await nav.show(_route), isTrue);
+    expect(nav.isOpen, isTrue);
     await nav.close();
   });
 
