@@ -43,7 +43,7 @@ android {
     }
   
     compileOptions {
-        // Desugaring lets minSdk 24 use the newer language APIs.
+        // Desugaring lets minSdk 26 use the newer language APIs.
         coreLibraryDesugaringEnabled true
         // Matches the current Flutter template. Staying on 1.8 clashes with
         // plugins that now compile at 11 or 17.
@@ -76,7 +76,9 @@ android {
         applicationId = "fr.simonlabbe.g1extended"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 24 // minimum SDK version for speech_to_text
+        // 26 (Android 8.0) for ML Kit GenAI, the on-device assistant
+        // (packages/aicore); speech_to_text alone needed 24.
+        minSdk = 26
         targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName

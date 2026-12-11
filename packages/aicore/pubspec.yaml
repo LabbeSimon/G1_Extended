@@ -1,0 +1,29 @@
+name: aicore
+description: >-
+  Gemini Nano on the phone for G1 Extended, through Android's AICore and the
+  ML Kit GenAI Prompt API: status, model download, text generation and
+  cancellation. Free, keyless, offline; the text never leaves the phone.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.4
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+# A plugin rather than a channel in MainActivity, for the same reason as
+# media_sessions: the glasses, and so the assistant answering them, usually
+# live in the background service's engine, and a plugin is registered on
+# every engine Flutter creates.
+#
+# No Dart here: the app talks to the channel itself (lib/services/aicore.dart),
+# where its logic can be tested with the rest.
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: fr.simonlabbe.aicore
+        pluginClass: AiCorePlugin

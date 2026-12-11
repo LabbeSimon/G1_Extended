@@ -30,6 +30,10 @@ dependencies:
   # drive Spotify or any player without a vendor SDK or an API key.
   media_sessions:
     path: packages/media_sessions
+  # Also ours: Gemini Nano on the phone through Android's AICore (ML Kit
+  # GenAI Prompt API), an assistant that needs no key and no network.
+  aicore:
+    path: packages/aicore
 
   # --- Credentials ---
   # Back after being removed with the account system. An assistant endpoint
