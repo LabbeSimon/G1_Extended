@@ -7,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
+import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_capture.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
@@ -38,7 +40,9 @@ class NavigationService {
         _speed = (() => SpeedometerService.singleton.label),
         _now = DateTime.now,
         _leftHandTraffic = (() => _drivesOnTheLeft) {
-    _listenToNative();
+    _listenToNative(GlassesEventLog.instance.changes
+        .where((events) => events.isNotEmpty)
+        .map((events) => events.first.subcommand));
   }
 
   /// A service wired to stand-ins, for tests.
@@ -53,6 +57,7 @@ class NavigationService {
     Future<void> Function()? othersStandAside,
     String? Function()? speed,
     DateTime Function()? now,
+    Stream<int>? wearerEvents,
   })  : _native = native,
         _showText = showText,
         _clearText = clearText,
@@ -63,7 +68,7 @@ class NavigationService {
         _speed = speed ?? (() => null),
         _now = now ?? DateTime.now,
         _leftHandTraffic = (() => false) {
-    _listenToNative();
+    _listenToNative(wearerEvents ?? const Stream.empty());
   }
 
   static final NavigationService singleton = NavigationService._internal();
@@ -354,13 +359,24 @@ class NavigationService {
   static String _manoeuvreOf(_Update update) =>
       '${update.route.icon}|${update.route.road}';
 
-  void _listenToNative() {
+  /// [wearerEvents] are the glasses' 0xF5 sub-codes, as they arrive.
+  void _listenToNative(Stream<int> wearerEvents) {
     _native.ended.listen((why) {
       _shownKey = null;
       _shownNative = false;
       if (why == NavigationEnd.wearer && _latest != null) {
         _quietFor = _manoeuvreOf(_latest!);
       }
+    });
+    // The text closed on the glasses (F5 00: a double tap, or the glasses
+    // closing it themselves): nothing is left on the lens, and it stays
+    // quiet until the next manoeuvre, as the navigation screen does.
+    wearerEvents.listen((subcommand) {
+      if (subcommand != StateEvent.touchbarDoubleTap.id || !_shownText) return;
+      _shownText = false;
+      _shownKey = null;
+      final latest = _latest;
+      if (latest != null) _quietFor = _manoeuvreOf(latest);
     });
   }
 
@@ -387,7 +403,13 @@ class NavigationService {
 
   Future<void> _keepOnce() async {
     final update = _latest;
-    if (update == null || !_connected()) return;
+    if (update == null) return;
+    if (!_connected()) {
+      // Whatever was on the lens is gone with the link: shown again once
+      // the glasses are back, text as well as the screen.
+      _shownKey = null;
+      return;
+    }
 
     // Text sent by anything else — an answer, a dictation — takes the lens
     // from the navigation screen: analysed in the firmware 1.6.6, a 0x4E

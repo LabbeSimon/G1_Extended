@@ -78,6 +78,7 @@ class _Rig {
       applySilence: () async => silence.add(service.isNavigating),
       othersStandAside: () async => stoodAside.add(native.isOpen),
       now: () => _start.add(async.elapsed),
+      wearerEvents: events.stream,
     );
   }
 
@@ -494,6 +495,46 @@ void main() {
         rig.end();
         async.flushMicrotasks();
         expect(rig.silence, isEmpty);
+      });
+    });
+
+    test('text dismissed by a double tap: quiet until the next manoeuvre',
+        () {
+      fakeAsync((async) {
+        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.texts, hasLength(1));
+        rig.events.add(0x00);
+        async.flushMicrotasks();
+
+        rig.post(_maps(1, '100 m', 'Tournez à droite vers Rue X'));
+        async.elapse(const Duration(seconds: 3));
+        expect(rig.texts, hasLength(1), reason: 'same turn, still quiet');
+
+        rig.post(_maps(1, '400 m', 'Tournez à gauche vers Rue Y'));
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.texts, hasLength(2));
+        rig.end();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('text is drawn again once the glasses are back', () {
+      fakeAsync((async) {
+        SharedPreferences.setMockInitialValues({'navigation_native': false});
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Rue X'));
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.texts, hasLength(1));
+        rig.link.isConnected = false;
+        async.elapse(const Duration(seconds: 2));
+        rig.link.isConnected = true;
+        async.elapse(const Duration(seconds: 2));
+        expect(rig.texts, hasLength(2));
+        rig.end();
+        async.flushMicrotasks();
       });
     });
 
