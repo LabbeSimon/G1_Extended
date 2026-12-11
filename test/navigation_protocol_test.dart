@@ -97,6 +97,26 @@ void main() {
       expect(icon('Make a U-turn'), NavigationIcon.uTurnCounterclockwise);
     });
 
+    test('the road a turn leads to says nothing about the turn', () {
+      expect(icon('Tournez à droite sur Avenue du Rond-Point'),
+          NavigationIcon.right);
+      expect(icon('Turn left onto Rampart St'), NavigationIcon.left);
+      expect(icon('Turn left at Ontario St'), NavigationIcon.left);
+      expect(icon('Route Départementale 906'), NavigationIcon.unknown);
+      expect(icon('Depart toward Main St'), NavigationIcon.straight);
+    });
+
+    test('the destination on one side is not a turn', () {
+      expect(icon('Votre destination se trouve sur la droite'),
+          NavigationIcon.unknown);
+      expect(icon('Your destination is on the right'), NavigationIcon.unknown);
+    });
+
+    test('a lane on one side', () {
+      expect(icon('Restez sur la voie de gauche pour prendre la sortie'),
+          NavigationIcon.forkLeft);
+    });
+
     test('driving on the left turns roundabouts and U-turns around', () {
       expect(icon('At the roundabout, take the 1st exit', left: true),
           NavigationIcon.roundaboutClockwise);
@@ -250,6 +270,23 @@ void main() {
           NavigationRoute.parse('200 m', 'Rue X'));
       expect(NavigationRoute.parse('200 m', 'Rue X'),
           isNot(NavigationRoute.parse('150 m', 'Rue X')));
+    });
+
+    test('a connector inside a word does not start the road', () {
+      expect(
+          NavigationRoute.parse('Prenez la sortie Versailles-Chantiers', null)!
+              .road,
+          'Prenez la sortie Versailles-Chantiers');
+      expect(NavigationRoute.parse('Serrez à gauche Surville', null)!.road,
+          'Serrez à gauche Surville');
+    });
+
+    test('a curly apostrophe before the town', () {
+      expect(
+          NavigationRoute.parse(
+                  'Prenez la sortie en direction d’Orléans', null)!
+              .road,
+          'Orléans');
     });
 
     test('a decimal distance with a comma', () {

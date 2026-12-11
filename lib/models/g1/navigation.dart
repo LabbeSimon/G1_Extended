@@ -160,9 +160,17 @@ abstract final class NavigationIcon {
   /// The kind of junction is read first, then the direction: "at the
   /// roundabout, make a U-turn" is a roundabout arrow, not a U-turn, and a
   /// motorway exit on the left must not point right.
+  ///
+  /// Only the manoeuvre is read, not the road it leads to: "Avenue du
+  /// Rond-Point" or "Rampart St" say nothing about the turn. And the
+  /// destination being "on the right" is not a turn to take.
   static int forInstruction(String instruction, {bool leftHandTraffic = false}) {
-    final text = ' ${plain(instruction)} ';
+    final road = NavigationRoute._towards.firstMatch(instruction);
+    final manoeuvre =
+        road == null ? instruction : instruction.substring(0, road.start);
+    final text = ' ${plain(manoeuvre)} ';
     bool says(List<String> words) => words.any(text.contains);
+    if (says(['destination'])) return unknown;
     final turn = _turn(text);
     final side = _side(text);
 
@@ -190,7 +198,8 @@ abstract final class NavigationIcon {
     }
     if (side != null &&
         says(['embranchement', 'bifurcation', 'fourche', ' fork',
-          'restez a', 'serrez a', 'gardez la', 'tenez la', 'keep '])) {
+          'restez a', 'serrez a', 'gardez la', 'tenez la', 'la voie de',
+          'keep '])) {
       return side == _Side.right ? forkRight : forkLeft;
     }
     if (says(['inserez', 'rejoignez', 'merge'])) {
@@ -218,9 +227,9 @@ abstract final class NavigationIcon {
 
   // Whole words only: "Bright Street" says nothing about turning right.
   static final RegExp _right =
-      RegExp(r'(?:\ba |\bsur (?:la|votre) )droite\b|\bright\b');
+      RegExp(r'(?:\ba |\bsur (?:la|votre) |\bde )droite\b|\bright\b');
   static final RegExp _left =
-      RegExp(r'(?:\ba |\bsur (?:la|votre) )gauche\b|\bleft\b');
+      RegExp(r'(?:\ba |\bsur (?:la|votre) |\bde )gauche\b|\bleft\b');
 
   /// Which way the text points, by whichever side it names first.
   static _Side? _side(String text) {
@@ -243,7 +252,7 @@ abstract final class NavigationIcon {
     }
     if (side != null) return side == _Side.right ? _Turn.right : _Turn.left;
     if (says(['tout droit', 'continuez', 'continue', 'straight',
-        'dirigez-vous', 'prenez la direction', ' head ', ' depart'])) {
+        'dirigez-vous', 'prenez la direction', ' head ', ' depart '])) {
       return _Turn.straight;
     }
     return _Turn.none;
@@ -324,10 +333,12 @@ class NavigationRoute {
   );
 
   /// Where a manoeuvre ends and the road it leads to begins.
+  /// Whole words only: "Versailles" or "Ontario St" do not start a road.
   static final RegExp _towards = RegExp(
     r"\s(?:onto|towards?|to stay on|on(?! the (?:left|right))|"
-    r"sur(?! (?:la|votre) (?:droite|gauche))|vers|dans|"
-    r"en direction d(?:e|u|es|')|pour (?:prendre|rester sur|rejoindre))\s*",
+    r"sur(?! (?:la|votre) (?:droite|gauche|voie))|vers|dans|"
+    r"en direction d(?:e|u|es)|pour (?:prendre|rester sur|rejoindre))\b\s*|"
+    r"\sen direction d['’]\s*",
     caseSensitive: false,
   );
 
