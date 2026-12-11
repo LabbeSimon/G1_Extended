@@ -46,6 +46,11 @@ class LensZone {
 
   /// A short value inside a note or a card: a day, a month, the weather.
   static const label = LensZone(376, 1);
+
+  /// The text of the translation screen, live captions: 488 pixels and
+  /// five lines (analysed in firmware 1.6.6).
+  static const caption =
+      LensZone(LensLayout.captionWidth, LensLayout.linesPerScreen);
 }
 
 /// Every fixed text the app itself puts on the lens, in English and French.
@@ -70,6 +75,10 @@ enum LensText {
   transcriptionFailed(LensZone.screen),
   noteSaved(LensZone.line),
   noAssistant(LensZone.page),
+
+  // Live captions.
+  captionsNoAudio(LensZone.caption),
+  captionsNothingHeard(LensZone.caption),
 
   // Voice commands.
   noted(LensZone.line),
@@ -290,6 +299,10 @@ const Map<LensText, String> _english = {
   LensText.noteSaved: 'Note saved',
   LensText.noAssistant: 'No assistant set up: Settings > Assistant.\n'
       'Your question is kept in Dictation.',
+  LensText.captionsNoAudio: 'No sound from the glasses microphone. '
+      'Stop the captions on the phone and start them again.',
+  LensText.captionsNothingHeard:
+      'Microphone on. Nothing recognised yet: speak close to the glasses.',
   LensText.noted: 'Noted',
   LensText.nothingToReplyTo: 'Nothing recent to reply to',
   LensText.replyRefused: 'The app refused the reply',
@@ -423,6 +436,11 @@ const Map<LensText, String> _french = {
   LensText.noteSaved: 'Note enregistrée',
   LensText.noAssistant: 'Aucun assistant configuré : Settings > Assistant.\n'
       'Votre question est gardée dans Dictation.',
+  LensText.captionsNoAudio: 'Aucun son du micro des lunettes. '
+      'Arrêtez les sous-titres sur le téléphone, puis relancez-les.',
+  LensText.captionsNothingHeard:
+      'Micro ouvert. Rien de reconnu pour l\'instant : parlez près des '
+      'lunettes.',
   LensText.noted: 'Noté',
   LensText.nothingToReplyTo: 'Aucun message récent auquel répondre',
   LensText.replyRefused: 'L\'appli a refusé la réponse',

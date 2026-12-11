@@ -58,6 +58,7 @@ class TranslationService {
   /// Whether both models of the configured pair are on the device.
   Future<bool> modelsReady() async {
     final (from, to) = await pair();
+    if (from == to) return true;
     final manager = OnDeviceTranslatorModelManager();
     return await manager.isModelDownloaded(from) &&
         await manager.isModelDownloaded(to);
@@ -100,10 +101,14 @@ class TranslationService {
   /// nothing: a caption that vanishes in translation is worse than one left
   /// untranslated.
   Future<String?> translate(String text) async {
+    final (from, to) = await pair();
+    return translateBetween(text, from, to);
+  }
+
+  /// [translate] from [from] to [to] rather than the configured pair.
+  Future<String?> translateBetween(String text, String from, String to) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return null;
-
-    final (from, to) = await pair();
     if (from == to) return trimmed;
 
     final source = _language(from);

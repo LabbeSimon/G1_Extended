@@ -46,9 +46,15 @@ abstract final class TranslateLanguages {
   static int forCode(String code) => _byCode[code] ?? ENGLISH;
 }
 
-/// The glasses' own translation screen: an upper area for what was heard
-/// (0x0F) and a lower one for its translation (0x0D), opened and closed with
-/// 0x1C. Frames as the official Even app 1.6.5 builds them.
+/// The glasses' own translation screen, with two texts: what was heard
+/// (0x0F) and its translation (0x0D), headed with 0x1C. Frames as the
+/// official Even app 1.6.5 builds them.
+///
+/// Analysed in the firmware 1.6.6 and verified in emulation, the lens draws
+/// one of the two texts in a single box of 488 pixels and five lines: the
+/// 0x0F text when both languages are the same, head level or up; otherwise
+/// the 0x0D translation while the head is level and the 0x0F original only
+/// while it is up. See `CaptionsSession`.
 class Translate {
   Translate({required this.fromLanguage, required this.toLanguage});
 
@@ -81,18 +87,18 @@ class Translate {
   Uint8List buildStopCommand() =>
       Uint8List.fromList([0x1C, 0x01, fromLanguage, toLanguage]);
 
-  /// Starts translating and clears both areas.
+  /// Starts translating and clears both texts.
   List<Uint8List> buildInitalScreenLoad() => [
         buildStartCommand(),
         ...buildOriginalCommand('\r'),
         ...buildTranslatedCommand('\r'),
       ];
 
-  /// Replaces the upper area with [text], lines separated by `\r`.
+  /// Replaces what was heard with [text], lines separated by `\r`.
   List<Uint8List> buildOriginalCommand(String text) =>
       _textFrames(0x0F, _heardSeq++, text);
 
-  /// Replaces the lower area with [text], lines separated by `\r`.
+  /// Replaces the translation with [text], lines separated by `\r`.
   List<Uint8List> buildTranslatedCommand(String text) =>
       _textFrames(0x0D, _translatedSeq++, text);
 
