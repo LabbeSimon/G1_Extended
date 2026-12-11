@@ -54,6 +54,7 @@ class NativeNavigation {
   static const Duration exitTimeout = Duration(seconds: 3);
   static const Duration beatEvery = Duration(seconds: 1);
   static const Duration retryPause = Duration(milliseconds: 20);
+  static const Duration mapTimeout = Duration(milliseconds: 600);
 
   /// Heartbeats without a live answer before the screen counts as lost:
   /// the official app's twenty-second watchdog, at one beat a second.
@@ -97,6 +98,7 @@ class NativeNavigation {
           _heartbeat?.cancel();
           _heartbeat = Timer.periodic(beatEvery, (_) => _tick());
           _wearer ??= _wearerEvents.listen(_onWearerEvent);
+          await _sendBlankMaps();
         }
         final frame = NavigationProtocol.route(
           seq: _next(),
@@ -128,6 +130,45 @@ class NativeNavigation {
         // retryCount 5, 3 s, as the official navigateExit.
         await _both(NavigationProtocol.exit(seq: _next()), 6, exitTimeout);
       });
+
+  /// Sends both maps, blank: without them the glasses stay on their
+  /// waiting animation (see [NavigationProtocol.blankMaps]). Some 115
+  /// frames to each temple, so the heartbeat is kept up in between: the
+  /// glasses give up on a screen that has had none for ten seconds.
+  Future<void> _sendBlankMaps() async {
+    final frames = NavigationProtocol.blankMaps(_next);
+    final beat = Stopwatch()..start();
+    var refused = 0;
+    for (final frame in frames) {
+      if (!_open || !_link.isConnected) return;
+      for (final side in [GlassSide.left, GlassSide.right]) {
+        final reply = await _link.exchange(
+          side,
+          frame,
+          accept: (reply) => NavigationProtocol.matches(reply, frame),
+          timeout: mapTimeout,
+        );
+        if (reply == null || !NavigationProtocol.mapTaken(reply, frame)) {
+          refused++;
+        }
+      }
+      if (beat.elapsed >= beatEvery) {
+        beat.reset();
+        await _link.exchange(
+          GlassSide.right,
+          NavigationProtocol.heartbeat(seq: _next(), beat: _beat),
+          accept: NavigationProtocol.isHeartbeatReply,
+          timeout: timeout,
+        );
+        _beat = nextBeat(_beat);
+      }
+    }
+    if (refused > 0) {
+      // The last frame of each map is answered late by one temple, once it
+      // has drawn: a few timeouts here are expected.
+      debugPrint('NativeNavigation: $refused map frames unanswered or refused');
+    }
+  }
 
   void _tick() {
     if (!_open) return;

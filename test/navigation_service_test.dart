@@ -33,6 +33,11 @@ class _Link implements TeleprompterLink {
     required bool Function(List<int> reply) accept,
     required Duration timeout,
   }) async {
+    // The blank maps that follow each start are left out of the record and
+    // answered at once: native_navigation_test.dart looks at them.
+    final map = frame[4] == NavigationProtocol.smallMapSub ||
+        frame[4] == NavigationProtocol.wideMapSub;
+    if (map) return [0x0A, 10, 0, frame[3], frame[4], 0, 0, 0, 0, 0];
     sent.add((side, frame[4]));
     if (lag > Duration.zero) await Future.delayed(lag);
     if (frame[4] == NavigationProtocol.heartbeatSub) {

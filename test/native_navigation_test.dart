@@ -39,7 +39,13 @@ class _Link implements TeleprompterLink {
     return [0x0A, 0x06, 0x00, frame[3], frame[4], refused ? 0xCA : ok];
   }
 
-  List<(GlassSide, int)> get steps => [for (final s in sent) (s.$1, s.$2[4])];
+  /// What was sent, the map frames left out.
+  List<(GlassSide, int)> get steps => [
+        for (final s in sent)
+          if (s.$2[4] != NavigationProtocol.smallMapSub &&
+              s.$2[4] != NavigationProtocol.wideMapSub)
+            (s.$1, s.$2[4])
+      ];
 }
 
 const _route = NavigationRoute(icon: NavigationIcon.left, distance: '50 m', road: 'Rue X');
@@ -64,6 +70,43 @@ void main() {
     expect(NativeNavigation.nextBeat(1), 2);
     expect(NativeNavigation.nextBeat(254), 255);
     expect(NativeNavigation.nextBeat(255), 1);
+  });
+
+  test('both maps follow the start, whole, or the screen keeps waiting',
+      () async {
+    final link = _Link();
+    final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
+    expect(await nav.show(_route), isTrue);
+
+    int bytesOf(int sub, GlassSide side) => link.sent
+        .where((s) => s.$1 == side && s.$2[4] == sub)
+        .fold(0, (sum, s) => sum + s.$2.length - (sub == 3 ? 10 : 9));
+    for (final side in GlassSide.values) {
+      expect(bytesOf(NavigationProtocol.smallMapSub, side), 4624);
+      expect(bytesOf(NavigationProtocol.wideMapSub, side), 16592);
+    }
+    final kinds = [for (final s in link.sent) s.$2[4]];
+    expect(kinds.indexOf(NavigationProtocol.smallMapSub),
+        greaterThan(kinds.indexOf(NavigationProtocol.startSub)));
+    expect(kinds.lastIndexOf(NavigationProtocol.wideMapSub),
+        lessThan(kinds.indexOf(NavigationProtocol.routeSub)));
+    await nav.close();
+  });
+
+  test('map frames: length, total and index from 1', () {
+    var seq = 0;
+    final frames = NavigationProtocol.mapFrames(
+        NavigationProtocol.wideMapSub, List.filled(400, 0), () => ++seq);
+    expect(frames, hasLength(3));
+    for (var i = 0; i < frames.length; i++) {
+      final f = frames[i];
+      expect(f.length, lessThanOrEqualTo(256));
+      expect(f[1] | (f[2] << 8), f.length);
+      expect(f[5] | (f[6] << 8), 3);
+      expect(f[7] | (f[8] << 8), i + 1);
+      expect(f[9], 0, reason: 'the wide map has one more header byte');
+    }
+    expect(frames.last.length, 10 + 400 - 2 * 185);
   });
 
   test('opens, shows, beats on the right, and closes', () async {

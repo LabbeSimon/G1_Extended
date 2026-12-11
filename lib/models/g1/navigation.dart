@@ -18,6 +18,56 @@ abstract final class NavigationProtocol {
   static const int exitSub = 0x05;
   static const int arriveSub = 0x06;
 
+  /// The small map, 136 by 136: two one-bit planes, 4624 bytes.
+  static const int smallMapSub = 0x02;
+
+  /// The wide map, 488 by 136: two one-bit planes, 16592 bytes.
+  static const int wideMapSub = 0x03;
+
+  static const int smallMapBytes = 4624;
+  static const int wideMapBytes = 16592;
+
+  /// Map bytes per packet, as the official app cuts them.
+  static const int mapChunk = 185;
+
+  /// The two maps, blank, as the frames that carry them; [nextSeq] numbers
+  /// each frame.
+  ///
+  /// Analysed in firmware 1.6.6: after the start the screen shows a waiting
+  /// animation, and only leaves it for the arrow, the road and the
+  /// distances once both maps have arrived whole. Blank maps are the least
+  /// that does it: the small one sent at its full 4624 bytes is taken as it
+  /// is (any other length would be read as compressed), the wide one has no
+  /// other form. An unlit pixel draws nothing.
+  static List<Uint8List> blankMaps(int Function() nextSeq) => [
+        ...mapFrames(smallMapSub, Uint8List(smallMapBytes), nextSeq),
+        ...mapFrames(wideMapSub, Uint8List(wideMapBytes), nextSeq),
+      ];
+
+  /// `0A len16 seq sub total16 index16 [00 for the wide map] chunk`, index
+  /// from 1.
+  static List<Uint8List> mapFrames(
+      int sub, List<int> data, int Function() nextSeq) {
+    final total = (data.length + mapChunk - 1) ~/ mapChunk;
+    return [
+      for (var i = 0; i < total; i++)
+        _framed(nextSeq(), sub, [
+          total & 0xFF,
+          (total >> 8) & 0xFF,
+          (i + 1) & 0xFF,
+          ((i + 1) >> 8) & 0xFF,
+          if (sub == wideMapSub) 0x00,
+          ...data.sublist(i * mapChunk,
+              (i + 1) * mapChunk > data.length ? data.length : (i + 1) * mapChunk),
+        ]),
+    ];
+  }
+
+  /// Whether a map frame was taken: its answer echoes the header and ends
+  /// with 0.
+  static bool mapTaken(List<int> reply, Uint8List sent) =>
+      matches(reply, sent) && reply.last == 0;
+
   /// Opens the navigation screen: `0A 06 00 seq 00 01`.
   static Uint8List start({required int seq}) => _short(seq, startSub, 0x01);
 
