@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
+
 /// A notification as it was when it arrived.
 @immutable
 class RecalledNotification {
@@ -26,12 +28,12 @@ class RecalledNotification {
   String forGlasses({DateTime? now}) {
     final elapsed = (now ?? DateTime.now()).difference(at);
     final when = elapsed.inMinutes < 1
-        ? 'now'
+        ? LensText.justNow.text
         : elapsed.inMinutes < 60
-            ? '${elapsed.inMinutes}m ago'
+            ? LensText.minutesAgo.fill({'count': elapsed.inMinutes})
             : elapsed.inHours < 24
-                ? '${elapsed.inHours}h ago'
-                : '${elapsed.inDays}d ago';
+                ? LensText.hoursAgo.fill({'count': elapsed.inHours})
+                : LensText.daysAgo.fill({'count': elapsed.inDays});
 
     final head = [app, when].where((p) => p.isNotEmpty).join(' · ');
     return [head, title, body]

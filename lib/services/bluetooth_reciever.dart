@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
 import 'package:g1_extended/models/g1/commands.dart';
@@ -132,6 +133,8 @@ class BluetoothReciever {
     // user picking French in Voice should dictate in French through either
     // microphone, not only the glasses one.
     final locale = (await VoskModelManager.chosen()).localeId;
+    // And what the lens says if nothing is understood, in that language.
+    await LensStrings.load();
     await _speechToText.listen(
       onResult: _onSpeechResult,
       listenOptions: SpeechListenOptions(
@@ -172,7 +175,8 @@ class BluetoothReciever {
         debugPrint('Final transcription is empty.');
         // Said so on the lens, and the screen closes after: left silent, the
         // AI screen the long press opened stayed up and nothing worked.
-        await DictationService.singleton.showOnLens('Nothing understood.\nHold the temple and ask again.');
+        await DictationService.singleton
+            .showOnLens(LensText.nothingUnderstood.text);
       }
     }
   }
@@ -479,8 +483,8 @@ class BluetoothReciever {
       debugPrint('[$side] No audio captured (microphone '
           '${micWasLive ? 'was streaming' : 'never sent audio'})');
       await DictationService.singleton.showOnLens(micWasLive
-          ? 'Nothing understood.\nHold the temple and ask again.'
-          : 'No sound from the glasses microphone.\nHold the temple and ask again.');
+          ? LensText.nothingUnderstood.text
+          : LensText.noSoundFromMicrophone.text);
       return;
     }
 
@@ -498,7 +502,7 @@ class BluetoothReciever {
     if (raw == null) {
       debugPrint('[$side] Live capture could not be saved');
       await DictationService.singleton
-          .showOnLens('Could not save that recording.');
+          .showOnLens(LensText.recordingNotSaved.text);
       return;
     }
 
@@ -781,9 +785,8 @@ class BluetoothReciever {
       debugPrint(
           '[$side] Voice note could not be saved; leaving it on the glasses');
       try {
-        await bt.sendPriorityText(
-          'Could not save that recording.\nIt is still on the glasses.',
-        );
+        await LensStrings.load();
+        await bt.sendPriorityText(LensText.recordingStillOnGlasses.text);
       } catch (_) {}
       return;
     }
@@ -891,6 +894,8 @@ class BluetoothReciever {
     bool interactive = true,
   }) async {
     final store = VoiceRecordings.singleton;
+    // A note fetched in the background had no capture to read it at.
+    await LensStrings.load();
 
     // During a capture the wearer is waiting, on a screen the long press
     // opened: every ending says something and then closes, or the glasses
@@ -901,7 +906,7 @@ class BluetoothReciever {
 
     if (pcm.isEmpty) {
       // Raw LC3 was kept; there is nothing a recogniser could read.
-      await tell('Recording kept, but it could not be decoded.');
+      await tell(LensText.recordingNotDecoded.text);
       return;
     }
 
@@ -915,7 +920,7 @@ class BluetoothReciever {
           recording.id,
           'Nothing intelligible was recognised. The audio is kept.',
         );
-        await tell('Nothing understood.\nHold the temple and ask again.');
+        await tell(LensText.nothingUnderstood.text);
         return;
       }
 
@@ -932,7 +937,7 @@ class BluetoothReciever {
         'No speech model installed. The audio is kept; install a model in '
         'Settings > Voice and it can be transcribed later.',
       );
-      const message = 'Recording saved.\nNo speech model — Settings > Voice.';
+      final message = LensText.noSpeechModel.text;
       if (interactive) {
         await tell(message);
       } else {
@@ -946,7 +951,7 @@ class BluetoothReciever {
         recording.id,
         'Transcription failed. The audio is kept.',
       );
-      await tell('Transcription failed. The recording is kept.');
+      await tell(LensText.transcriptionFailed.text);
     }
   }
 

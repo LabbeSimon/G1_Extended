@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
@@ -42,6 +43,7 @@ void main() {
   tearDown(() {
     assistant.askWearer = defaultAsker;
     HomeAssistantService.clientFactory = null;
+    LensStrings.use(LensLanguage.english);
   });
 
   /// A house that answers with [replies] in turn and records what it got.
@@ -77,9 +79,10 @@ void main() {
             onProgress: progress.add);
 
         expect(asked, ['Voulez-vous éteindre toutes les lumières ?']);
+        // In French on the lens: French is the speech model chosen.
         expect(progress.single, endsWith(answer == YesNoAnswer.yes
-            ? '\nYes…'
-            : '\nNo…'));
+            ? '\nOui…'
+            : '\nNon…'));
         expect(bodies, hasLength(2));
         expect(bodies[1]['text'], word);
         expect(bodies[1]['conversation_id'], 'thread-1');
@@ -97,7 +100,7 @@ void main() {
       final outcome = await assistant.ask('Bonne nuit');
       expect(bodies, hasLength(1));
       expect((outcome as AssistantAnswer).text,
-          'No answer, nothing was confirmed.');
+          'Pas de réponse, rien n\'est confirmé.');
 
       // Answering by voice afterwards still lands in the same thread.
       await assistant.ask('oui');
@@ -173,7 +176,7 @@ void main() {
       expect(asked, 0);
       expect(bodies, hasLength(1));
       expect((outcome as AssistantAnswer).text,
-          YesNoRefusal.tooLong.explanation);
+          YesNoRefusal.tooLong.lensText);
 
       // A "oui" dictated afterwards opens a new thread: it cannot confirm
       // the question nobody read.
@@ -206,7 +209,7 @@ void main() {
       expect(asked, 0);
       expect(bodies, hasLength(1));
       expect((outcome as AssistantAnswer).text,
-          YesNoRefusal.superseded.explanation);
+          YesNoRefusal.superseded.lensText);
     });
 
     test('an older Home Assistant is judged on the wording', () {

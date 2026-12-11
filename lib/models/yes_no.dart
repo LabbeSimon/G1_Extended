@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/utils/lens_font.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
@@ -61,6 +62,14 @@ enum YesNoRefusal {
 
   /// Said to whoever asked: the assistant, or the person testing.
   final String explanation;
+
+  /// The same, for the lens, in the wearer's language.
+  String get lensText => switch (this) {
+        YesNoRefusal.tooLong => LensText.questionTooLong.text,
+        YesNoRefusal.notDisplayable => LensText.questionNotDisplayable.text,
+        YesNoRefusal.silentMode => LensText.questionSilentMode.text,
+        YesNoRefusal.superseded => LensText.questionSuperseded.text,
+      };
 }
 
 /// Thrown by an ask that showed nothing and listened to nothing.
@@ -405,27 +414,30 @@ abstract final class YesNoPrompt {
     bool headShake = false,
     bool temple = true,
   }) {
-    List<String> build(String say, String tap, String sep) {
+    List<String> build(String say, bool tap, String sep) {
       final yes = [
         if (voice) say,
-        if (temple) '${tap}R',
-        if (head) 'nod up',
+        if (temple)
+          (tap ? LensText.hintTapRight : LensText.hintRight).text,
+        if (head) LensText.hintNodUp.text,
       ];
       final no = [
         if (voice) say,
-        if (temple) '${tap}L',
-        if (headShake) 'shake',
+        if (temple) (tap ? LensText.hintTapLeft : LensText.hintLeft).text,
+        if (headShake) LensText.hintShake.text,
       ];
       return [
-        if (yes.isNotEmpty) 'Yes: ${yes.join(sep)}',
-        if (no.isNotEmpty) 'No: ${no.join(sep)}',
+        if (yes.isNotEmpty) LensText.hintYes.fill({'how': yes.join(sep)}),
+        if (no.isNotEmpty) LensText.hintNo.fill({'how': no.join(sep)}),
       ];
     }
 
+    final sayIt = LensText.hintSayIt.text;
+    final say = LensText.hintSay.text;
     return _firstThatFits(width, [
-      build('say it', 'tap ', ' · '),
-      build('say', 'tap ', '/'),
-      build('say', '', '/'),
+      build(sayIt, true, ' · '),
+      build(say, true, '/'),
+      build(say, false, '/'),
     ]);
   }
 
@@ -437,17 +449,19 @@ abstract final class YesNoPrompt {
     bool headShake = false,
     bool temple = true,
   }) {
+    final sayYesNo = LensText.hintSayYesNo.text;
+    final templeYesNo = LensText.hintTempleYesNo.text;
     String build({required bool withHead}) => [
-          if (voice) 'Say yes/no',
-          if (temple) 'R yes · L no',
-          if (withHead && head) 'nod up',
-          if (withHead && headShake) 'shake',
+          if (voice) sayYesNo,
+          if (temple) templeYesNo,
+          if (withHead && head) LensText.hintNodUp.text,
+          if (withHead && headShake) LensText.hintShake.text,
         ].join(' · ');
 
     return _firstThatFits(width, [
       [build(withHead: true)],
       [build(withHead: false)],
-      [if (temple) 'R yes · L no' else 'Say yes/no'],
+      [if (temple) templeYesNo else sayYesNo],
     ]).single;
   }
 

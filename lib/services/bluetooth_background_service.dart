@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:g1_extended/main.dart';
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/update_service.dart';
@@ -313,6 +314,9 @@ class BluetoothBackgroundService {
     } catch (e) {
       debugPrint('BluetoothBackgroundService: no lens width: $e');
     }
+    // And the language of what the app itself writes on the lens, read
+    // again wherever the lens is about to be written to.
+    await LensStrings.load();
 
     // Initialize Bluetooth Manager and Receiver with error handling
     try {

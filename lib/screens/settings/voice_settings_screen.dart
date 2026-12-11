@@ -204,7 +204,9 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
             child: Text(
               'Recognition is limited to the words the model knows. The '
               'language chosen here therefore decides what dictation '
-              'understands, and which wake words are possible at all.',
+              'understands, and which wake words are possible at all. The '
+              'app\'s own messages on the lens follow it too, in French or '
+              'in English.',
               style: TextStyle(fontSize: 12),
             ),
           ),

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/yes_no_service.dart';
@@ -43,7 +44,10 @@ void main() {
     assistant.forgetThread();
   });
 
-  tearDown(() => assistant.askWearer = defaultAsker);
+  tearDown(() {
+    assistant.askWearer = defaultAsker;
+    LensStrings.use(LensLanguage.english);
+  });
 
   /// Runs [body] against a fake Claude that answers with [replies] in turn
   /// (the last one again once they run out) and records every request.
@@ -101,9 +105,10 @@ void main() {
 
   group('A question to the wearer and back', () {
     for (final (result, expected, heard) in [
-      (const YesNoResult(YesNoAnswer.yes, YesNoSource.voice), 'yes', 'Yes'),
-      (const YesNoResult(YesNoAnswer.no, YesNoSource.head), 'no', 'No'),
-      (null, 'no answer', 'No answer'),
+      // What the lens says is in French: French is the speech model chosen.
+      (const YesNoResult(YesNoAnswer.yes, YesNoSource.voice), 'yes', 'Oui'),
+      (const YesNoResult(YesNoAnswer.no, YesNoSource.head), 'no', 'Non'),
+      (null, 'no answer', 'Pas de réponse'),
     ]) {
       test('answered "$expected"', () async {
         final asked = <String>[];
@@ -189,7 +194,7 @@ void main() {
       expect(asked, 0);
       expect(requests, hasLength(1));
       expect((outcome as AssistantFailure).reason,
-          YesNoRefusal.superseded.explanation);
+          YesNoRefusal.superseded.lensText);
     });
 
     test('stops asking after three questions and makes it answer', () async {

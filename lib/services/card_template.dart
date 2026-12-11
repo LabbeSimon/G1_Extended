@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
+
 /// A value a template can put on the glasses.
 class CardToken {
   final String name;
@@ -66,9 +68,12 @@ abstract final class CardTemplate {
   static String formatTime(DateTime now, {required bool twentyFourHour}) =>
       DateFormat(twentyFourHour ? 'HH:mm' : 'h:mm a').format(now);
 
-  static String formatDate(DateTime now) => DateFormat('d MMM').format(now);
+  /// "11 Dec", "11 déc.": the month in the lens language ([LensText]).
+  static String formatDate(DateTime now) =>
+      '${now.day} ${LensStrings.month(now)}';
 
-  static String formatDay(DateTime now) => DateFormat('EEE').format(now);
+  /// "Fri", "ven.".
+  static String formatDay(DateTime now) => LensStrings.weekday(now);
 }
 
 /// Pulls a value out of a fetched document.

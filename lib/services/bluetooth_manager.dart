@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/lens_emulator.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/bluetooth_background_service.dart';
@@ -1496,6 +1497,9 @@ class BluetoothManager {
   /// the preview can never drift from what the glasses are really sent —
   /// they are the same computation, not two opinions of it.
   Future<Map<int, SlotContent?>> noteSlotPlan() async {
+    // The cards, the clocks and the hint are written in the lens language,
+    // perhaps chosen since in another isolate.
+    await LensStrings.load();
     final generated = await glassesDashboard.generateDashboardItems();
     final library = NotesLibrary.singleton;
 
@@ -1524,10 +1528,9 @@ class BluetoothManager {
       // records quick notes sends the app nothing on a hold (analysed in
       // the firmware 1.6.6), so that toggle could never run. The glasses
       // record while the temple is held; the app fetches and keeps it.
-      hint: const SlotContent(
+      hint: SlotContent(
         name: 'G1 Extended',
-        text: 'Hold a temple and speak:\none side asks Even AI,\n'
-            'the other saves a note',
+        text: LensText.templeHint.text,
       ),
     );
   }

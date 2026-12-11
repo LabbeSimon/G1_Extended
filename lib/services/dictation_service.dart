@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
@@ -112,6 +113,9 @@ class DictationService {
       debugPrint('DictationService: empty transcript, ignoring');
       return;
     }
+    // What the app itself writes on the lens follows the language chosen
+    // in the app's screens, read fresh in this isolate.
+    await LensStrings.load();
 
     // A quick note recorded on the glasses becomes a note, and a note is
     // content, not conversation: no command parsing, no assistant. Someone
@@ -181,8 +185,8 @@ class DictationService {
     // leave the wearer unsure whether it reached the glasses' slots or only
     // the phone — which decides whether they can call it back up later.
     final where = note.pinnedSlot != null
-        ? 'Noted · slot ${note.pinnedSlot}'
-        : 'Noted · on the phone';
+        ? LensText.notedInSlot.fill({'slot': note.pinnedSlot})
+        : LensText.notedOnPhone.text;
     // A note fetched in the background was not asked for at this moment:
     // closing the lens after it could end whatever the wearer is doing.
     await _show('$where\n$text', clearAfter: interactive);
@@ -259,6 +263,9 @@ class DictationService {
   void beginSession() {
     _session++;
     _displayToken++;
+    // The messages that may end this capture ("Nothing understood") are
+    // written in the language chosen meanwhile in the app's screens.
+    unawaited(LensStrings.load());
   }
 
   /// The capture ended with nothing to show: nothing heard, nothing

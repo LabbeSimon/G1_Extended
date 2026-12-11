@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
@@ -318,12 +319,15 @@ class NowPlayingService {
 
   /// Drives the player and shows the outcome on the lens.
   Future<void> perform(MediaCommand command) async {
+    // Its messages and the card are written in the language chosen in the
+    // app's screens, perhaps in another isolate.
+    await LensStrings.load();
     final sessions = MediaSessions.singleton;
     final before = await sessions.current(prefer: _lastPackage);
 
     if (command == MediaCommand.show) {
       if (before == null) {
-        await _showMessage('Nothing is playing');
+        await _showMessage(LensText.nothingPlaying.text);
       } else {
         await _showCard(before);
       }
@@ -331,7 +335,7 @@ class NowPlayingService {
     }
 
     if (!await sessions.send(command, before)) {
-      await _showMessage('No player to control');
+      await _showMessage(LensText.noPlayer.text);
       return;
     }
 
@@ -339,10 +343,10 @@ class NowPlayingService {
       // Sent as a media key, to whichever player Android picks; without
       // notification access there is no session to read back.
       await _showMessage(switch (command) {
-        MediaCommand.playPause => 'Play / pause',
-        MediaCommand.next => 'Next track',
-        MediaCommand.previous => 'Previous track',
-        MediaCommand.show => 'Nothing is playing',
+        MediaCommand.playPause => LensText.playPause.text,
+        MediaCommand.next => LensText.nextTrack.text,
+        MediaCommand.previous => LensText.previousTrack.text,
+        MediaCommand.show => LensText.nothingPlaying.text,
       });
       return;
     }
@@ -465,6 +469,7 @@ class NowPlayingService {
     // command has gone through, the card can wait.
     if (_lens.directionsUnderWay) return;
 
+    await LensStrings.load();
     final card = NowPlayingCard.build(
       session,
       width: LensTextWidth.current,

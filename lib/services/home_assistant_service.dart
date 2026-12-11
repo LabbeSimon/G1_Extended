@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/dashboard/dashboard_widget.dart';
 import 'package:g1_extended/models/g1/note.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
@@ -257,16 +258,19 @@ class HomeAssistantService implements DashboardWidget {
   /// [agentId] picks one of Home Assistant's conversation agents — its own,
   /// or a model added to it — by entity id; without one, Home Assistant's
   /// default answers.
+  ///
+  /// A failure is said on the lens, so it is written in the lens language
+  /// ([LensText]); [ping]'s stay in English, for the settings screen.
   Future<HaResult> converse(
     String sentence, {
     String? agentId,
     String? conversationId,
   }) async {
     final trimmed = sentence.trim();
-    if (trimmed.isEmpty) return const HaFailure('Nothing to say.');
+    if (trimmed.isEmpty) return HaFailure(LensText.houseNothingToSay.text);
 
     final url = endpointFor(await baseUrl(), '/api/conversation/process');
-    if (url == null) return const HaFailure('That address is not usable.');
+    if (url == null) return HaFailure(LensText.houseAddressUnusable.text);
 
     final client = _client;
     try {
@@ -288,15 +292,16 @@ class HomeAssistantService implements DashboardWidget {
           .timeout(timeout);
 
       if (response.statusCode == 401) {
-        return const HaFailure('The token was refused.');
+        return HaFailure(LensText.houseTokenRefused.text);
       }
       if (response.statusCode != 200) {
-        return HaFailure('Home Assistant answered ${response.statusCode}.');
+        return HaFailure(
+            LensText.houseStatus.fill({'status': response.statusCode}));
       }
 
       final spoken = speechFrom(response.body);
       if (spoken == null || spoken.isEmpty) {
-        return const HaFailure('Home Assistant had nothing to say.');
+        return HaFailure(LensText.houseSaidNothing.text);
       }
       return HaOk(
         spoken,
@@ -304,10 +309,10 @@ class HomeAssistantService implements DashboardWidget {
         continueConversation: continueConversationFrom(response.body),
       );
     } on TimeoutException {
-      return const HaFailure('Home Assistant did not answer in time.');
+      return HaFailure(LensText.houseTimedOut.text);
     } catch (e) {
       debugPrint('HomeAssistantService: converse failed: $e');
-      return const HaFailure('Could not reach Home Assistant.');
+      return HaFailure(LensText.houseUnreachable.text);
     } finally {
       client.close();
     }

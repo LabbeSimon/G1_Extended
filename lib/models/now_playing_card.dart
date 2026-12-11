@@ -1,3 +1,4 @@
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/media_session.dart';
 import 'package:g1_extended/utils/lens_font.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
@@ -70,16 +71,19 @@ abstract final class NowPlayingCard {
     return card.isEmpty ? null : card.join('\n');
   }
 
-  /// "Playing on Spotify", "Paused", or null when there is nothing to say.
+  /// "Playing on Spotify", "Paused", or null when there is nothing to say;
+  /// in the lens language ([LensText]).
   static String? statusLine(MediaPlayback playback, String? source) {
     final state = switch (playback) {
-      MediaPlayback.playing || MediaPlayback.buffering => 'Playing',
-      MediaPlayback.paused => 'Paused',
-      MediaPlayback.stopped => 'Stopped',
+      MediaPlayback.playing || MediaPlayback.buffering => LensText.playing.text,
+      MediaPlayback.paused => LensText.paused.text,
+      MediaPlayback.stopped => LensText.stopped.text,
       MediaPlayback.unknown => null,
     };
     if (state == null) return source;
-    return source == null ? state : '$state on $source';
+    return source == null
+        ? state
+        : LensText.playbackOn.fill({'state': state, 'source': source});
   }
 
   /// `1:23 -----o------- 5:27` in [width] pixels, or null when the player

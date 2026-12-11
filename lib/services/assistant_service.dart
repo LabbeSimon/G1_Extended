@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
@@ -397,9 +398,10 @@ class AssistantService {
     bool Function()? isCurrent,
   }) async {
     final trimmed = question.trim();
-    if (trimmed.isEmpty) return const AssistantFailure('Nothing was heard');
     // Set on the app's screens, perhaps in another isolate than this one.
     await LensTextWidth.load();
+    await LensStrings.load();
+    if (trimmed.isEmpty) return AssistantFailure(LensText.nothingHeard.text);
 
     return switch (await provider()) {
       AssistantProvider.claude =>
@@ -453,7 +455,7 @@ class AssistantService {
     _expireThread();
     final key = await apiKey();
     if (key == null || key.isEmpty) {
-      return const AssistantFailure('No Claude API key set');
+      return AssistantFailure(LensText.noClaudeKey.text);
     }
 
     final model = await claudeModel();
@@ -493,7 +495,7 @@ class AssistantService {
         // Nobody is waiting on this request any more: its question is not
         // shown, and it ends here, kept out of the thread.
         if (isCurrent?.call() == false) {
-          return AssistantFailure(YesNoRefusal.superseded.explanation);
+          return AssistantFailure(YesNoRefusal.superseded.lensText);
         }
         exchange.add({'role': 'assistant', 'content': body['content']});
         final results = <Map<String, dynamic>>[];
@@ -508,8 +510,8 @@ class AssistantService {
       final answer = claudeAnswerFrom(body);
       if (answer == null || answer.isEmpty) {
         return body['stop_reason'] == 'refusal'
-            ? const AssistantFailure('Claude declined to answer')
-            : const AssistantFailure('Empty answer');
+            ? AssistantFailure(LensText.claudeDeclined.text)
+            : AssistantFailure(LensText.emptyAnswer.text);
       }
       // Kept as shown: the thread is what the wearer read, not what the
       // model wrote past the edge of the lens.
@@ -521,7 +523,7 @@ class AssistantService {
       }
       return AssistantAnswer(answer);
     }
-    return const AssistantFailure('Claude kept asking');
+    return AssistantFailure(LensText.claudeKeptAsking.text);
   }
 
   /// The tool calls in a Claude response, in order.
@@ -614,14 +616,14 @@ class AssistantService {
 
         final decoded = jsonDecode(utf8.decode(response.bodyBytes));
         if (decoded is! Map<String, dynamic>) {
-          return const AssistantFailure('Unexpected reply');
+          return AssistantFailure(LensText.unexpectedReply.text);
         }
         return _ClaudeReply(decoded);
       } on TimeoutException {
-        return const AssistantFailure('Claude did not answer in time');
+        return AssistantFailure(LensText.claudeTimedOut.text);
       } catch (e) {
         debugPrint('AssistantService: Claude request failed: $e');
-        return const AssistantFailure('Could not reach Claude');
+        return AssistantFailure(LensText.claudeUnreachable.text);
       }
     }
   }
@@ -646,13 +648,13 @@ class AssistantService {
     } catch (_) {}
 
     return AssistantFailure(switch (status) {
-      401 => 'Claude refused the API key',
-      403 => 'This API key may not use $model',
-      404 => 'Claude has no model called $model',
-      429 => 'Too many questions to Claude, wait a moment',
-      500 || 502 || 503 || 504 || 529 => 'Claude is overloaded, ask again',
+      401 => LensText.claudeKeyRefused.text,
+      403 => LensText.claudeModelForbidden.fill({'model': model}),
+      404 => LensText.claudeNoSuchModel.fill({'model': model}),
+      429 => LensText.claudeTooManyQuestions.text,
+      500 || 502 || 503 || 504 || 529 => LensText.claudeOverloaded.text,
       _ when message != null => shorten(message),
-      _ => 'Claude returned $status',
+      _ => LensText.claudeStatus.fill({'status': status}),
     });
   }
 
@@ -715,7 +717,7 @@ class AssistantService {
           if (answer == null) {
             // Nothing is sent: Home Assistant keeps waiting, and a reply by
             // voice within the follow-up window still lands in the thread.
-            return const AssistantAnswer('No answer, nothing was confirmed.');
+            return AssistantAnswer(LensText.noAnswerNothingConfirmed.text);
           }
 
           final language = (await VoskModelManager.chosen()).language;
@@ -730,7 +732,7 @@ class AssistantService {
 
   AssistantAnswer _notAsked(YesNoRefusal reason) {
     _houseConversation = null;
-    return AssistantAnswer(reason.explanation);
+    return AssistantAnswer(reason.lensText);
   }
 
   /// Whether a Home Assistant answer is a question for the yes/no service.

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/utils/emoji.dart';
 import 'package:g1_extended/utils/lens_font.dart';
 
@@ -105,6 +106,26 @@ abstract final class GlassesText {
 
   static bool canDisplay(String text) => unsupportedScripts(text).isEmpty;
 
+  /// The sentence shown instead of a text in [scripts], named as
+  /// [unsupportedScripts] names them, in the lens language.
+  static String cannotShow(List<String> scripts) {
+    final names = [for (final name in scripts) _scriptNames[name]?.text ?? name];
+    return LensText.cannotShowScript
+        .fill({'scripts': names.join(' ${LensText.or.text} ')});
+  }
+
+  /// The names of [_unsupportedRanges], translated for the lens.
+  static const Map<String, LensText> _scriptNames = {
+    'Hebrew': LensText.scriptHebrew,
+    'Arabic': LensText.scriptArabic,
+    'Syriac': LensText.scriptSyriac,
+    'Devanagari': LensText.scriptDevanagari,
+    'Bengali': LensText.scriptBengali,
+    'Thai': LensText.scriptThai,
+    'Georgian': LensText.scriptGeorgian,
+    'Armenian': LensText.scriptArmenian,
+  };
+
   /// [text] as the lens can show it: every character the glasses would skip
   /// or cannot draw replaced, the rest untouched. Idempotent.
   static String prepare(String text) {
@@ -118,7 +139,7 @@ abstract final class GlassesText {
     if (foreign > 0 && foreign * 2 > letters) {
       final names = unsupportedScripts(text);
       debugPrint('GlassesText: cannot show ${names.join(', ')}');
-      return 'The glasses cannot show ${names.join(' or ')} text';
+      return cannotShow(names);
     }
 
     final out = StringBuffer();

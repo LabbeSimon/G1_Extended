@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vosk_flutter/vosk_flutter.dart' as vosk;
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/glasses_state.dart';
@@ -93,6 +94,8 @@ class YesNoService {
     bool head = true,
   }) async {
     final width = await LensTextWidth.load();
+    // The hints under the question, in the language chosen in the app.
+    await LensStrings.load();
     if (!GlassesText.canDisplay(question)) {
       debugPrint('YesNo: question in a script the lens lacks, not asked');
       throw const YesNoNotAsked(YesNoRefusal.notDisplayable);

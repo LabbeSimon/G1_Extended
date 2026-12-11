@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:intl/intl.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/open_meteo_weather_service.dart';
@@ -78,25 +78,25 @@ class VoiceCommandRunner {
   Future<String> _reply(String message) async {
     final target = _replyable;
     if (target == null || !hasReplyable) {
-      return 'Nothing recent to reply to';
+      return LensText.nothingToReplyTo.text;
     }
 
     try {
       final sent = await target.sendReply(message);
-      if (!sent) return 'The app refused the reply';
+      if (!sent) return LensText.replyRefused.text;
 
       _replyable = null;
       _replyableAt = null;
-      return 'Replied: $message';
+      return LensText.replied.fill({'message': message});
     } catch (e) {
       debugPrint('VoiceCommandRunner: reply failed: $e');
-      return 'Could not reply';
+      return LensText.couldNotReply.text;
     }
   }
 
   Future<String> _weather() async {
     final days = await OpenMeteoWeatherService().getWeekForecast();
-    if (days == null || days.isEmpty) return 'No forecast available';
+    if (days == null || days.isEmpty) return LensText.noForecast.text;
 
     return formatForecast(days);
   }
@@ -108,11 +108,10 @@ class VoiceCommandRunner {
     List<DailyForecast> days, {
     int maxDays = 5,
   }) {
-    final format = DateFormat('EEE');
     return days
         .take(maxDays)
-        .map((day) =>
-            '${format.format(day.date)} ${day.low.round()}/${day.high.round()}°')
+        .map((day) => '${LensStrings.weekday(day.date)} '
+            '${day.low.round()}/${day.high.round()}°')
         .join('   ');
   }
 
@@ -127,7 +126,7 @@ class VoiceCommandRunner {
       body: text,
       pinIfPossible: true,
     );
-    return 'Noted';
+    return LensText.noted.text;
   }
 
   Future<String> _clear() async {
@@ -141,7 +140,7 @@ class VoiceCommandRunner {
       // Resolving a name would need the contacts permission, which this app
       // deliberately does not ask for. Saying so is better than failing
       // silently and better than asking for contacts to place one call.
-      return 'Say a number, or dial $who yourself';
+      return LensText.sayANumber.fill({'who': who});
     }
 
     final uri = Uri(scheme: 'tel', path: number);
@@ -149,10 +148,10 @@ class VoiceCommandRunner {
       // ACTION_DIAL opens the dialer with the number filled in. It places no
       // call by itself, which is why it needs no permission.
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-      return 'Dialling $number';
+      return LensText.dialling.fill({'number': number});
     } catch (e) {
       debugPrint('VoiceCommandRunner: could not open the dialler: $e');
-      return 'Could not open the dialler';
+      return LensText.diallerFailed.text;
     }
   }
 

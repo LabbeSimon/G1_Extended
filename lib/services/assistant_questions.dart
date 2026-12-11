@@ -1,3 +1,4 @@
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/yes_no.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
@@ -170,9 +171,9 @@ abstract final class WearerQuestions {
   /// is caught before the answer arrives.
   static String progressText(String question, YesNoResult? result) {
     final heard = switch (result?.answer) {
-      YesNoAnswer.yes => 'Yes',
-      YesNoAnswer.no => 'No',
-      null => 'No answer',
+      YesNoAnswer.yes => LensText.heardYes.text,
+      YesNoAnswer.no => LensText.heardNo.text,
+      null => LensText.heardNothing.text,
     };
     return '$question\n$heard…';
   }
