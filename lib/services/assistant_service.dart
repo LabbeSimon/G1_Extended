@@ -226,8 +226,15 @@ class AssistantService {
   static const int claudeExchangesKept = 4;
 
   String? _houseConversation;
-  final List<List<Map<String, dynamic>>> _claudeExchanges = [];
-  DateTime? _lastExchange;
+  DateTime? _lastHouseExchange;
+
+  /// Claude's earlier exchanges, each with the time it ended.
+  final List<({DateTime at, List<Map<String, dynamic>> messages})>
+      _claudeExchanges = [];
+
+  /// The clock; replaced in tests.
+  @visibleForTesting
+  DateTime Function() now = DateTime.now;
 
   /// How a question is put to the wearer. The yes/no service by default;
   /// replaced in tests, which have no glasses to ask.
@@ -235,21 +242,31 @@ class AssistantService {
   WearerQuestion askWearer =
       (question) => YesNoService.instance.ask(question);
 
-  /// Forgets the thread once it has gone quiet, so an unrelated question
-  /// later in the day starts afresh.
+  /// Forgets what has gone quiet, so an unrelated question later in the
+  /// day starts afresh.
+  ///
+  /// Each Claude exchange goes once it is [followUpWindow] old, whatever
+  /// came after it: only the exchanges of the last five minutes are sent,
+  /// as PRIVACY.md says. Keeping the whole thread while the latest one was
+  /// recent sent a question from twelve minutes earlier along with a
+  /// follow-up, and a Home Assistant command in between kept it alive too.
+  /// Home Assistant keeps its own thread, on its own clock.
   void _expireThread() {
-    final last = _lastExchange;
-    if (last != null && DateTime.now().difference(last) < followUpWindow) {
-      return;
+    final now = this.now();
+    _claudeExchanges.removeWhere(
+        (exchange) => now.difference(exchange.at) >= followUpWindow);
+    final house = _lastHouseExchange;
+    if (house == null || now.difference(house) >= followUpWindow) {
+      _houseConversation = null;
+      _lastHouseExchange = null;
     }
-    forgetThread();
   }
 
   /// The next question opens a new thread.
   void forgetThread() {
     _houseConversation = null;
+    _lastHouseExchange = null;
     _claudeExchanges.clear();
-    _lastExchange = null;
   }
 
   /// Drops the looked-up agent, so the next question looks again.
@@ -457,7 +474,7 @@ class AssistantService {
           model: model,
           system: system,
           messages: [
-            for (final past in _claudeExchanges) ...past,
+            for (final past in _claudeExchanges) ...past.messages,
             ...exchange,
           ],
           mayAsk: asked < WearerQuestions.maxPerRequest,
@@ -489,12 +506,11 @@ class AssistantService {
       // Kept as shown: the thread is what the wearer read, not what the
       // model wrote past the edge of the lens.
       exchange.add({'role': 'assistant', 'content': answer});
-      _claudeExchanges.add(exchange);
+      _claudeExchanges.add((at: now(), messages: exchange));
       if (_claudeExchanges.length > claudeExchangesKept) {
         _claudeExchanges.removeRange(
             0, _claudeExchanges.length - claudeExchangesKept);
       }
-      _lastExchange = DateTime.now();
       return AssistantAnswer(answer);
     }
     return const AssistantFailure('Claude kept asking');
@@ -662,7 +678,7 @@ class AssistantService {
           return AssistantFailure(reason);
         case final HaOk ok:
           _houseConversation = ok.conversationId ?? _houseConversation;
-          _lastExchange = DateTime.now();
+          _lastHouseExchange = now();
           if (asked >= WearerQuestions.maxPerRequest || !wantsYesNo(ok)) {
             return AssistantAnswer(shorten(ok.text));
           }

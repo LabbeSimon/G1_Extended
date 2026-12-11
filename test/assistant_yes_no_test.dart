@@ -156,6 +156,26 @@ void main() {
       expect(last[4]['content'], 'Et demain ?');
     });
 
+    test('only the exchanges of the last five minutes go along', () async {
+      var clock = DateTime(2026, 12, 9, 12);
+      assistant.now = () => clock;
+      addTearDown(() => assistant.now = DateTime.now);
+
+      final requests = await talk([_says('Réponse.')], () async {
+        for (final minute in [0, 4, 8, 12]) {
+          clock = DateTime(2026, 12, 9, 12, minute);
+          await assistant.ask('Question $minute');
+        }
+      });
+      final last = (requests.last['messages'] as List)
+          .where((m) => m['role'] == 'user')
+          .map((m) => m['content'])
+          .toList();
+      // Asked at 12 min: the one from 8 is four minutes old, the ones from
+      // 0 and 4 are not sent, though the thread never went quiet.
+      expect(last, ['Question 8', 'Question 12']);
+    });
+
     test('stops asking after three questions and makes it answer', () async {
       var asked = 0;
       assistant.askWearer = (_) async {
