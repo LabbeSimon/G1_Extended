@@ -79,6 +79,27 @@ abstract final class ClearNotification {
       ]);
 }
 
+/// Ids for 0x4B notifications.
+///
+/// Analysed in firmware 1.6.6: the id is read as a JSON integer, saturated
+/// at 2^31 - 1, and a new notification whose id is already held by one of
+/// the twenty the glasses keep is dropped. The id used to be a time in
+/// milliseconds, about 1.7e12: every notification became 2^31 - 1, and all
+/// after the first were dropped while it stayed. These are below 2^31 and
+/// never repeat within a run; seeded with the time in seconds, they do not
+/// meet the last run's either unless that one sent more than one a second.
+abstract final class NotificationIds {
+  static const int max = 0x7FFFFFFF;
+  static int _last = 0;
+
+  static int next({DateTime? now}) {
+    final seconds =
+        ((now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000) % max;
+    _last = _last >= seconds ? _last % max + 1 : seconds;
+    return _last;
+  }
+}
+
 class NCSNotification {
   final int msgId;
   final int action;

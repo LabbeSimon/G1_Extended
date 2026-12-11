@@ -1313,7 +1313,7 @@ class BluetoothManager {
     // lens looked like.
     final title = notification.title?.trim();
     NCSNotification ncsNotification = NCSNotification(
-      msgId: (notification.id ?? 1) + DateTime.now().millisecondsSinceEpoch,
+      msgId: NotificationIds.next(),
       action: 0,
       type: 0,
       appIdentifier: packageName,
