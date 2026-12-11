@@ -27,12 +27,9 @@ abstract final class TextStatus {
 class TextMessage {
   final String text;
 
-  /// How wide a line is allowed to be, in characters.
-  ///
-  /// Defaults to [charsPerLine]. Overridable because the number is disputed
-  /// and the only arbiter is a pair of glasses: see the note on
-  /// [charsPerLine], and the three buttons in Settings → Debug.
-  final int charactersPerLine;
+  /// How wide a line is allowed to be, in pixels: the 472-pixel box of
+  /// the Even AI statuses unless told otherwise. See [LensLayout].
+  final int width;
 
   /// Leaves the text up when the last page is sent, instead of letting the
   /// glasses close it eight seconds later. Whoever holds it clears it.
@@ -40,7 +37,7 @@ class TextMessage {
 
   TextMessage(
     this.text, {
-    this.charactersPerLine = charsPerLine,
+    this.width = LensLayout.textWidth,
     this.hold = false,
   });
 
@@ -170,34 +167,18 @@ class TextMessage {
     ];
   }
 
-  /// How many characters the lens fits on one line.
-  ///
-  /// Disputed, and worth reading before trusting: the teleprompter's own
-  /// paginator says "measured on the hardware: about 25 characters across,
-  /// 7 lines visible" (`lib/services/teleprompter_tracker.dart`), and its
-  /// pages go out through this very command. Forty comes from two other
-  /// implementations measuring the 488 pixel column at font size 21. Both
-  /// cannot be right for the same command, so Settings → Debug sends the
-  /// same paragraph at twenty, twenty-five and forty, and whichever fills
-  /// the lens without spilling wins.
-  ///
-  /// Twenty, inherited from the fork this app comes from, is half the panel:
-  /// the firmware composes its text in a 488 pixel column at font size 21,
-  /// which is about forty characters. Two independent implementations
-  /// measure the same forty (openg1-sdk's panel calibration and g1bridge,
-  /// the latter tested on hardware), and the lens mirror in Settings →
-  /// Debug shows the difference without wearing anything: at twenty, lines
-  /// break mid-sentence and a message needs twice the pages it should.
-  static const int charsPerLine = 40;
-
   /// One page, with the screen-status byte named rather than assumed.
   ///
   /// The Debug screen sends the same sentence with each of
   /// [debugStatuses], to see on a face how long each one stays.
   List<List<int>> constructPageWithStatus({required int screenStatus}) {
-    final lines = _formatTextLines(text);
+    // Status 0x70 draws in a wider box than the others.
+    final box = screenStatus & 0xF0 == TextStatus.plain
+        ? LensLayout.plainTextWidth
+        : width;
+    final lines = LensLayout.wrap(text, box);
     return message(
-      _page(lines.take(LensLayout.linesPerScreen).toList()),
+      _page(_paginate(lines).first),
       status: screenStatus,
     );
   }
@@ -212,10 +193,31 @@ class TextMessage {
   static int pagesFor(int lineCount) =>
       lineCount <= 0 ? 1 : (lineCount + 4) ~/ 5;
 
-  /// The text as lens lines. See [LensLayout.wrap] for why a line break in
-  /// the text is honoured rather than counted as part of a word.
+  /// The text as lens lines, broken at the word to [width] pixels so the
+  /// glasses never break one themselves.
   List<String> _formatTextLines(String textMessage) =>
-      LensLayout.wrap(textMessage, charactersPerLine);
+      LensLayout.wrap(textMessage, width);
+
+  /// [lines] in pages of up to five, and fewer when five would carry more
+  /// than [maxMessageBytes] — only wide scripts get there.
+  static List<List<String>> _paginate(List<String> lines) {
+    final pages = <List<String>>[];
+    var page = <String>[];
+    for (final line in lines) {
+      final candidate = [...page, line];
+      final full = page.length == LensLayout.linesPerScreen;
+      final tooBig = page.isNotEmpty &&
+          HashCommands.encode(_page(candidate)).length > maxMessageBytes;
+      if (full || tooBig) {
+        pages.add(page);
+        page = <String>[line];
+      } else {
+        page = candidate;
+      }
+    }
+    pages.add(page);
+    return pages;
+  }
 
   /// [lines] centred on the five lines of the lens.
   static String _page(List<String> lines) {
@@ -226,14 +228,6 @@ class TextMessage {
       ...lines,
       ...List.filled(LensLayout.linesPerScreen - lines.length - padding, ''),
     ].join('\n');
-  }
-
-  /// Lines of page [index], from 0.
-  static List<String> _linesOf(List<String> lines, int index) {
-    final start = index * LensLayout.linesPerScreen;
-    if (start >= lines.length) return const [];
-    final end = start + LensLayout.linesPerScreen;
-    return lines.sublist(start, end > lines.length ? lines.length : end);
   }
 
   /// Every packet of [constructPages], in sending order.
@@ -250,17 +244,16 @@ class TextMessage {
   /// stay. A page used to be sent once more at the end for that, and a lone
   /// first line ahead of the first page; neither changed what was shown.
   List<List<List<int>>> constructPages() {
-    final lines = _formatTextLines(text);
-    final pages = pagesFor(lines.length);
+    final pages = _paginate(_formatTextLines(text));
     return [
-      for (var index = 0; index < pages; index++)
+      for (var index = 0; index < pages.length; index++)
         message(
-          _page(_linesOf(lines, index)),
-          status: index == pages - 1 && !hold
+          _page(pages[index]),
+          status: index == pages.length - 1 && !hold
               ? TextStatus.complete
               : TextStatus.showing,
           page: index + 1,
-          pages: pages,
+          pages: pages.length,
         ),
     ];
   }
@@ -268,13 +261,12 @@ class TextMessage {
   /// The last page alone, left up: used while an answer is still being
   /// written, to avoid re-sending every page on each update.
   List<List<int>> constructStreamingText() {
-    final lines = _formatTextLines(text);
-    final pages = pagesFor(lines.length);
+    final pages = _paginate(_formatTextLines(text));
     return message(
-      _page(_linesOf(lines, pages - 1)),
+      _page(pages.last),
       status: TextStatus.showing,
-      page: pages,
-      pages: pages,
+      page: pages.length,
+      pages: pages.length,
     );
   }
 }

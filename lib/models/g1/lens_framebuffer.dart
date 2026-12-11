@@ -23,10 +23,10 @@ class LensFramebuffer {
 
   /// The usable text column, centred.
   ///
-  /// The firmware keeps a margin on both sides and composes its text inside
-  /// 488 pixels. Anything the app lays out against the full 576 will look
-  /// right here and be clipped on the wearer's face.
-  static const int textWidth = 488;
+  /// The firmware composes the text command's Even AI pages inside 472
+  /// pixels (analysed in firmware 1.6.6). Anything the app lays out against
+  /// the full 576 will look right here and be cut on the wearer's face.
+  static const int textWidth = 472;
   static const int textLeft = (width - textWidth) ~/ 2;
 
   LensFramebuffer()

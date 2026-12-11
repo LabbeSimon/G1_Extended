@@ -39,8 +39,8 @@ void main() {
       ('chinese', chinese),
     ]) {
       test('$name text, at every line width', () {
-        for (final width in [20, 25, 40]) {
-          final message = TextMessage(text, charactersPerLine: width);
+        for (final width in [250, 408, 472, 576]) {
+          final message = TextMessage(text, width: width);
           fits(message.constructSendText(), max: write, what: '$name $width');
           fits(message.constructStreamingText(),
               max: write, what: '$name $width streaming');
@@ -51,7 +51,7 @@ void main() {
     test('a page too long for one frame goes in numbered pieces that '
         'reassemble into the page', () {
       final packets =
-          TextMessage(chinese, charactersPerLine: 40).constructStreamingText();
+          TextMessage(chinese).constructStreamingText();
       expect(packets.length, greaterThan(1));
       for (var i = 0; i < packets.length; i++) {
         expect(packets[i][2], packets.length);
@@ -72,7 +72,7 @@ void main() {
 
     test('a page of Latin text is still one frame', () {
       final packets =
-          TextMessage(latin, charactersPerLine: 40).constructSendText();
+          TextMessage(latin).constructSendText();
       expect(packets.every(TextMessage.endsPage), isTrue);
     });
   });

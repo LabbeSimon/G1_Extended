@@ -1070,7 +1070,7 @@ class BluetoothManager {
     // app rather than a hardware limit.
     final textMsg = TextMessage(
       GlassesText.prepare(text),
-      charactersPerLine: LensTextWidth.current,
+      width: LensTextWidth.current,
       hold: hold,
     );
     final pages = textMsg.constructPages();
@@ -1110,7 +1110,7 @@ class BluetoothManager {
       // Streaming mode: send only the last page for instant feedback
       final textMsg = TextMessage(
         text,
-        charactersPerLine: LensTextWidth.current,
+        width: LensTextWidth.current,
       );
       for (final packet in textMsg.constructStreamingText()) {
         await sendCommandToGlasses(packet);

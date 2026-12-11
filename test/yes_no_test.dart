@@ -11,6 +11,7 @@ import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/head_gestures.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
 import 'package:g1_extended/services/yes_no_session.dart';
+import 'package:g1_extended/utils/lens_font.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
 void main() {
@@ -333,20 +334,20 @@ void main() {
     List<String> lines(String text) => text.split('\n');
 
     test('one page at every candidate width', () {
-      for (final width in [20, 25, 40]) {
+      for (final width in [180, 220, 472]) {
         final page = lines(YesNoPrompt.layout(
           'Do you want me to turn off every light in the house now?',
           width: width,
         ));
         expect(page.length, lessThanOrEqualTo(LensLayout.linesPerScreen));
         for (final line in page) {
-          expect(line.length, lessThanOrEqualTo(width), reason: line);
+          expect(LensFont.fits(line, width), isTrue, reason: line);
         }
       }
     });
 
     test('a short question has room to breathe', () {
-      expect(lines(YesNoPrompt.layout('Lights off?', width: 40)), [
+      expect(lines(YesNoPrompt.layout('Lights off?', width: 472)), [
         'Lights off?',
         '',
         'Yes: say it · tap R · nod up',
@@ -355,41 +356,42 @@ void main() {
     });
 
     test('a four-line question keeps its lines, the hints share one', () {
-      final question = 'word ' * 30; // 150 characters: four lines at 40
-      final page = lines(YesNoPrompt.layout(question, width: 40));
+      final question = 'word ' * 30; // four lines of 472 pixels
+      final page = lines(YesNoPrompt.layout(question, width: 472));
       expect(page, hasLength(5));
       expect(page.last, 'Say yes/no · R yes · L no · nod up');
     });
 
     test('a question too long even for four lines is cut, with an ellipsis',
         () {
-      final page = lines(YesNoPrompt.layout('word ' * 80, width: 20));
+      final page = lines(YesNoPrompt.layout('word ' * 80, width: 180));
       expect(page, hasLength(5));
       expect(page[3].endsWith('…'), isTrue);
       expect(page[4], 'R yes · L no');
     });
 
     test('only a question that fits whole may be asked', () {
-      expect(YesNoPrompt.fitsWhole('word ' * 32, width: 40), isTrue);
-      expect(YesNoPrompt.fitsWhole('word ' * 33, width: 40), isFalse);
-      expect(YesNoPrompt.fitsWhole('word ' * 31, width: 20), isFalse);
-      expect(YesNoPrompt.fitsWhole('   ', width: 40), isFalse);
+      // Nine "word" to a line of 472 pixels.
+      expect(YesNoPrompt.fitsWhole('word ' * 36, width: 472), isTrue);
+      expect(YesNoPrompt.fitsWhole('word ' * 37, width: 472), isFalse);
+      expect(YesNoPrompt.fitsWhole('word ' * 31, width: 180), isFalse);
+      expect(YesNoPrompt.fitsWhole('   ', width: 472), isFalse);
     });
 
     test('narrow lenses get the short hints', () {
-      expect(YesNoPrompt.hintLines(width: 25),
+      expect(YesNoPrompt.hintLines(width: 220),
           ['Yes: say/tap R/nod up', 'No: say/tap L']);
-      expect(YesNoPrompt.hintLines(width: 20),
+      expect(YesNoPrompt.hintLines(width: 180),
           ['Yes: say/R/nod up', 'No: say/L']);
     });
 
     test('only what is listening is promised', () {
       expect(
-        YesNoPrompt.hintLines(width: 40, voice: false, head: false),
+        YesNoPrompt.hintLines(width: 472, voice: false, head: false),
         ['Yes: tap R', 'No: tap L'],
       );
       expect(
-        YesNoPrompt.hintLines(width: 40, headShake: true),
+        YesNoPrompt.hintLines(width: 472, headShake: true),
         ['Yes: say it · tap R · nod up', 'No: say it · tap L · shake'],
       );
     });

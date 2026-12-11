@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:g1_extended/utils/lens_font.dart';
 
 /// Follows a reader through a script by listening to what they say.
 ///
@@ -160,6 +161,10 @@ class ScriptLine {
 }
 
 /// Wraps a script into the lines the glasses' own teleprompter scrolls.
+///
+/// [width] is in pixels, measured with [LensFont]: the teleprompter draws in
+/// the same 472-pixel box as the text command (analysed in firmware 1.6.6)
+/// and, like it, would otherwise break a line in the middle of a word.
 abstract final class ScriptLines {
   static List<ScriptLine> wrap(String script, {required int width}) {
     final lines = <ScriptLine>[];
@@ -184,17 +189,25 @@ abstract final class ScriptLines {
         if (raw.isEmpty) continue;
 
         // Cut what can never fit, or it would push every line after it.
-        while (raw.length > width) {
+        while (!LensFont.fits(raw, width)) {
           flush();
+          final runes = raw.runes.toList();
+          var count = 1;
+          while (count < runes.length &&
+              LensFont.fits(String.fromCharCodes(runes.take(count + 1)), width)) {
+            count++;
+          }
+          final head = String.fromCharCodes(runes.take(count));
           lines.add(ScriptLine(
-            text: raw.substring(0, width),
+            text: head,
             firstWord: word,
             endWord: word,
           ));
-          raw = raw.substring(width);
+          raw = raw.substring(head.length);
         }
+        if (raw.isEmpty) continue;
 
-        if (buffer.isNotEmpty && buffer.length + 1 + raw.length > width) {
+        if (buffer.isNotEmpty && !LensFont.fits('$buffer $raw', width)) {
           flush();
         }
         if (buffer.isNotEmpty) buffer.write(' ');

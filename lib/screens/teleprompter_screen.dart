@@ -9,7 +9,7 @@ import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/models/g1/touchpad.dart';
-import 'package:g1_extended/services/lens_text_width.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/services/teleprompter_tracker.dart';
 import 'package:g1_extended/theme/app_theme.dart';
@@ -41,10 +41,6 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
   static const Duration _drainInterval = Duration(milliseconds: 300);
 
   static const String _nativeKey = 'teleprompter_native';
-
-  /// The glasses' teleprompter draws narrower than the text command, so its
-  /// lines are kept a little shorter than the lens width setting.
-  static const double _nativeWidthRatio = 0.9;
 
   final BluetoothManager _bluetooth = BluetoothManager.singleton;
   final TextEditingController _script = TextEditingController();
@@ -152,8 +148,7 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
       return;
     }
 
-    final width = (LensTextWidth.current * _nativeWidthRatio).floor();
-    final lines = ScriptLines.wrap(script, width: width);
+    final lines = ScriptLines.wrap(script, width: LensLayout.textWidth);
     if (lines.isEmpty) {
       _notify('Nothing to read');
       return;

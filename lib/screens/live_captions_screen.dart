@@ -9,7 +9,6 @@ import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/captions_lease.dart';
 import 'package:g1_extended/services/translation_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
-import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/utils/lc3.dart';
 
@@ -206,8 +205,7 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     });
   }
 
-  static String _layout(String text) =>
-      Translate.layout(text, width: LensTextWidth.current);
+  static String _layout(String text) => Translate.layout(text);
 
   Future<void> _send(List<Uint8List> frames) async {
     for (final frame in frames) {

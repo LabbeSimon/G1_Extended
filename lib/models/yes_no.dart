@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:g1_extended/utils/lens_font.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
 /// What the wearer answered.
@@ -453,7 +454,9 @@ abstract final class YesNoPrompt {
   static List<String> _firstThatFits(
       int width, List<List<String>> candidates) {
     for (final candidate in candidates) {
-      if (candidate.every((line) => line.length <= width)) return candidate;
+      if (candidate.every((line) => LensFont.fits(line, width))) {
+        return candidate;
+      }
     }
     return candidates.last;
   }

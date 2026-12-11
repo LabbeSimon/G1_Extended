@@ -40,19 +40,20 @@ void main() {
   test('a question the lens cannot draw is not replaced, it is refused',
       () async {
     service.silentMode = () async => false;
-    await expectLater(service.ask('Позвонить Ивану?'),
+    // Arabic: no font of the glasses has it (Cyrillic is built in).
+    await expectLater(service.ask('هل أتصل بإيفان؟'),
         refused(YesNoRefusal.notDisplayable));
   });
 
   test('the width chosen elsewhere is read before the question is laid out',
       () async {
     service.silentMode = () async => true;
-    // Four lines at forty, far more at twenty.
+    // Four lines at 472 pixels, far more at 180.
     final question = 'word ' * 30;
     await expectLater(service.ask(question), refused(YesNoRefusal.silentMode));
 
     // Set by the screens, in another isolate: only storage changed here.
-    SharedPreferences.setMockInitialValues({'lens_chars_per_line': 20});
+    SharedPreferences.setMockInitialValues({'lens_text_width_px': 200});
     await expectLater(service.ask(question), refused(YesNoRefusal.tooLong));
   });
 }

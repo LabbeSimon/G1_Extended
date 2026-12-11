@@ -3,6 +3,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:g1_extended/models/g1/hash_commands.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 /// The glasses' language ids for their translation screen, as the official
 /// Even app 1.6.5 numbers them (docs/protocol/even-ai-transcribe-translate.md).
@@ -95,21 +96,13 @@ class Translate {
   List<Uint8List> buildTranslatedCommand(String text) =>
       _textFrames(0x0D, _translatedSeq++, text);
 
-  /// Wraps [text] at [width] characters and keeps the last [maxLines]
-  /// lines, joined the way the screen expects them.
-  static String layout(String text, {required int width}) {
-    final lines = <String>[];
-    final line = StringBuffer();
-    for (final word in text.split(RegExp(r'\s+'))) {
-      if (word.isEmpty) continue;
-      if (line.isNotEmpty && line.length + 1 + word.length > width) {
-        lines.add(line.toString());
-        line.clear();
-      }
-      if (line.isNotEmpty) line.write(' ');
-      line.write(word);
-    }
-    if (line.isNotEmpty) lines.add(line.toString());
+  /// Wraps [text] at [width] pixels (the screen's box is
+  /// [LensLayout.captionWidth], analysed in firmware 1.6.6) and keeps the
+  /// last [maxLines] lines, joined the way the screen expects them.
+  static String layout(String text,
+      {int width = LensLayout.captionWidth}) {
+    final lines =
+        LensLayout.wrap(text.replaceAll(RegExp(r'\s+'), ' ').trim(), width);
     final kept = lines.length > maxLines
         ? lines.sublist(lines.length - maxLines)
         : lines;

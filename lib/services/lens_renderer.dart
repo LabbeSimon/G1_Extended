@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:g1_extended/models/g1/lens_framebuffer.dart';
 import 'package:g1_extended/services/lens_emulator.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 /// Draws a decoded lens state as the pixels the wearer would see.
 ///
@@ -86,7 +87,11 @@ abstract final class LensRenderer {
     LensState state, {
     int charsPerLine = 0,
   }) async {
-    final columns = charsPerLine > 0 ? charsPerLine : LensTextWidth.current;
+    // The phone's font is not the lens font: the mirror sizes its type so
+    // about as many characters fill the column as fill the real box.
+    final columns = charsPerLine > 0
+        ? charsPerLine
+        : LensLayout.charsAbout(LensTextWidth.current);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
 

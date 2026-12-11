@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:g1_extended/models/g1/text.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,41 +9,43 @@ void main() {
   });
 
   test('falls back to what the code ships with', () async {
-    expect(await LensTextWidth.load(), TextMessage.charsPerLine);
+    expect(await LensTextWidth.load(), LensLayout.textWidth);
   });
 
   test('remembers a width across a restart', () async {
-    await LensTextWidth.set(25);
-    expect(LensTextWidth.current, 25);
+    await LensTextWidth.set(440);
+    expect(LensTextWidth.current, 440);
 
     // A fresh start reads it back rather than reverting to the default.
-    SharedPreferences.setMockInitialValues({'lens_chars_per_line': 25});
-    expect(await LensTextWidth.load(), 25);
+    SharedPreferences.setMockInitialValues({'lens_text_width_px': 440});
+    expect(await LensTextWidth.load(), 440);
   });
 
   test('a corrupted preference is ignored, not obeyed', () async {
-    // Ten characters would paginate a sentence into a book, and a hundred
-    // would run off a panel that holds about forty.
-    SharedPreferences.setMockInitialValues({'lens_chars_per_line': 3});
-    expect(await LensTextWidth.load(), TextMessage.charsPerLine);
+    // A count of characters from before the switch to pixels is not read.
+    SharedPreferences.setMockInitialValues({'lens_chars_per_line': 40});
+    expect(await LensTextWidth.load(), LensLayout.textWidth);
 
-    SharedPreferences.setMockInitialValues({'lens_chars_per_line': 500});
-    expect(await LensTextWidth.load(), TextMessage.charsPerLine);
+    SharedPreferences.setMockInitialValues({'lens_text_width_px': 3});
+    expect(await LensTextWidth.load(), LensLayout.textWidth);
+
+    SharedPreferences.setMockInitialValues({'lens_text_width_px': 5000});
+    expect(await LensTextWidth.load(), LensLayout.textWidth);
   });
 
   test('refuses to store a width nobody could read', () async {
-    expect(() => LensTextWidth.set(4), throwsArgumentError);
-    expect(() => LensTextWidth.set(200), throwsArgumentError);
+    expect(() => LensTextWidth.set(40), throwsArgumentError);
+    expect(() => LensTextWidth.set(1000), throwsArgumentError);
   });
 
   test('resetting comes back to the shipped width', () async {
-    await LensTextWidth.set(20);
+    await LensTextWidth.set(408);
     await LensTextWidth.reset();
 
-    expect(LensTextWidth.current, TextMessage.charsPerLine);
+    expect(LensTextWidth.current, LensLayout.textWidth);
   });
 
-  test('the candidates are the three the argument is about', () {
-    expect(LensTextWidth.candidates, [20, 25, 40]);
+  test('the candidates end at the firmware box, 472 pixels', () {
+    expect(LensTextWidth.candidates, [408, 440, 472]);
   });
 }

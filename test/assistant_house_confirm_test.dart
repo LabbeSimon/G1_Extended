@@ -151,7 +151,7 @@ void main() {
       final shown = asked.single;
       expect(shown, endsWith(question));
       expect(shown, startsWith('J\'ai trouvé'));
-      expect(LensLayout.wrap(shown, 40).length,
+      expect(LensLayout.wrap(shown, LensLayout.textWidth).length,
           lessThanOrEqualTo(WearerQuestions.questionLines));
       expect(bodies[1]['text'], 'oui');
     });

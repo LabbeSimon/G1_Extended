@@ -6,7 +6,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/services/assistant_questions.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
@@ -79,11 +78,6 @@ class AssistantService {
   /// only has to be large enough not to cut a sentence off mid-generation.
   static const int maxTokens = 512;
 
-  /// One screen of the lens at the widest setting: five lines of forty.
-  /// [shorten] fits the lines actually in force, which is never more.
-  static const int maxAnswerLength =
-      LensLayout.linesPerScreen * TextMessage.charsPerLine;
-
   /// Local models on modest hardware are not fast.
   static const Duration timeout = Duration(seconds: 60);
 
@@ -112,24 +106,26 @@ class AssistantService {
 
   /// The whole system prompt: the user's part, then what the lens imposes.
   ///
-  /// The lens shows [lines] lines of about [width] characters and nothing
-  /// scrolls back, so the length limit is given in characters the model can
-  /// count, a little under the screen because words do not fill a line.
+  /// The lens shows [lines] lines of [width] pixels, about
+  /// [LensLayout.charsAbout] characters of prose each, and nothing scrolls
+  /// back, so the length limit is given in characters the model can count,
+  /// a little under the screen because words do not fill a line.
   /// [language] is the one dictation is set to: the wearer speaks it, and a
   /// French question answered in English is a failure even when correct.
   @visibleForTesting
   static String systemPrompt({
     required String base,
     required String language,
-    int width = TextMessage.charsPerLine,
+    int width = LensLayout.textWidth,
     int lines = LensLayout.linesPerScreen,
   }) {
     final name = _languageNames[language] ?? language;
-    final limit = (width * lines * 0.8).round();
+    final chars = LensLayout.charsAbout(width);
+    final limit = (chars * lines * 0.8).round();
     return [
       base.trim(),
       'You are shown on smart glasses whose lens holds $lines lines of about '
-          '$width characters. Keep every answer under $limit characters, '
+          '$chars characters. Keep every answer under $limit characters, '
           'plain text only.',
       'The wearer speaks $name: answer in $name unless they ask in another '
           'language.',

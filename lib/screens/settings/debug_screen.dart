@@ -181,12 +181,10 @@ class _DebugPageSate extends State<DebugPage> {
     _showInfoSnackBar('Carte envoyée, ${packets.length} paquets');
   }
 
-  /// Sends the same paragraph wrapped at a given width.
+  /// Sends the same paragraph wrapped at a given width in pixels.
   ///
-  /// Twenty is what the app inherited, twenty-five is what the
-  /// teleprompter's paginator says was measured on these glasses, forty is
-  /// what two other implementations compute from the pixel column. Only a
-  /// lens can say which one fills the panel without spilling off it.
+  /// The firmware's box is 472 pixels; how much of it the optics show is
+  /// the one thing only a lens can say, hence the narrower ones.
   void _sendTextAtWidth(int width) async {
     if (!bluetoothManager.isConnected) {
       _showInfoSnackBar('Glasses are not connected');
@@ -201,14 +199,14 @@ class _DebugPageSate extends State<DebugPage> {
 
     final packets = TextMessage(
       GlassesText.prepare(text),
-      charactersPerLine: width,
+      width: width,
     ).constructSendText();
 
     for (final packet in packets) {
       await bluetoothManager.sendCommandToGlasses(packet);
       await Future.delayed(const Duration(milliseconds: 60));
     }
-    _showInfoSnackBar('$width caractères par ligne, ${packets.length} paquets');
+    _showInfoSnackBar('$width px par ligne, ${packets.length} paquets');
   }
 
   /// Tries the command that should take the banner off the lens.
@@ -477,12 +475,10 @@ class _DebugPageSate extends State<DebugPage> {
             ],
           ),
           const SizedBox(height: 12),
-          // How wide a line really is, settled by looking rather than by
-          // reading: the app inherited twenty, the teleprompter's paginator
-          // says twenty-five was measured here, two other implementations
-          // compute forty from the 488 pixel column.
+          // The box is 472 pixels (analysed in firmware 1.6.6); the
+          // narrower widths are for optics that would hide its edge.
           const Text(
-            'Largeur de ligne, à départager sur les lunettes',
+            'Largeur de ligne en pixels (472 = boîte du firmware)',
             style: TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 6),
@@ -502,7 +498,7 @@ class _DebugPageSate extends State<DebugPage> {
           Row(
             children: [
               Text(
-                'Retenue : ${LensTextWidth.current} caractères',
+                'Retenue : ${LensTextWidth.current} px',
                 style: const TextStyle(fontSize: 12),
               ),
               const Spacer(),

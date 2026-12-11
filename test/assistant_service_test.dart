@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:http/http.dart' as http;
@@ -72,16 +73,16 @@ void main() {
     });
 
     test('cuts at a sentence when it can', () {
-      final long = '${'A sentence that is fairly long. ' * 8}tail';
+      final long = '${'A sentence that is fairly long. ' * 16}tail';
       final short = AssistantService.shorten(long);
-      expect(short.length, lessThanOrEqualTo(AssistantService.maxAnswerLength));
+      expect(LensLayout.fits(short, width: LensLayout.textWidth), isTrue);
       expect(short.endsWith('.'), isTrue);
     });
 
     test('never cuts mid-word when there is no sentence to cut at', () {
       final long = 'word ' * 200;
       final short = AssistantService.shorten(long);
-      expect(short.length, lessThanOrEqualTo(AssistantService.maxAnswerLength));
+      expect(LensLayout.fits(short, width: LensLayout.textWidth), isTrue);
       expect(short.endsWith('…'), isTrue);
     });
   });

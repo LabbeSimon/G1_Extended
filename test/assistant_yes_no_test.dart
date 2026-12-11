@@ -91,11 +91,11 @@ void main() {
         () async {
       final system = await assistant.claudeSystemPrompt();
       expect(system, contains('call ask_yes_no'));
-      expect(system, contains('under 80 characters, in French'));
+      expect(system, contains('under 94 characters, in French'));
       expect(system, contains('never "A or B?"'));
       expect(system, contains('"no answer"'));
       expect(system, contains('The wearer speaks French'));
-      expect(system, contains('5 lines of about 40 characters'));
+      expect(system, contains('5 lines of about 47 characters'));
     });
   });
 
@@ -275,12 +275,12 @@ void main() {
         asked.add(question);
         return null;
       };
-      // 150 characters: four lines at 40, the most a question may take.
+      // Four lines of 472 pixels, the most a question may take.
       final question = '${'word ' * 29}ok?';
       await talk([_asks(question), _says('D\'accord.')],
           () async => assistant.ask('?'));
       expect(asked.single, question);
-      expect(LensLayout.wrap(asked.single, 40).length,
+      expect(LensLayout.wrap(asked.single, LensLayout.textWidth).length,
           lessThanOrEqualTo(WearerQuestions.questionLines));
     });
 

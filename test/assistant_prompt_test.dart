@@ -10,14 +10,15 @@ void main() {
       final prompt =
           AssistantService.systemPrompt(base: 'Be kind.', language: 'fr');
       expect(prompt, startsWith('Be kind.'));
-      expect(prompt, contains('5 lines of about 40 characters'));
-      expect(prompt, contains('under 160 characters'));
+      // 472 pixels, about ten a character of prose.
+      expect(prompt, contains('5 lines of about 47 characters'));
+      expect(prompt, contains('under 188 characters'));
       expect(prompt, contains('The wearer speaks French'));
     });
 
     test('follows a narrower lens', () {
       final prompt = AssistantService.systemPrompt(
-          base: '', language: 'en', width: 25);
+          base: '', language: 'en', width: 250);
       expect(prompt, contains('about 25 characters'));
       expect(prompt, contains('under 100 characters'));
       expect(prompt, contains('The wearer speaks English'));
@@ -69,14 +70,13 @@ void main() {
   group('An answer fits one screen', () {
     test('at the default width', () {
       final short = AssistantService.shorten('Une réponse bavarde. ' * 30);
-      expect(LensLayout.fits(short, width: 40), isTrue);
-      expect(short.length, lessThanOrEqualTo(AssistantService.maxAnswerLength));
+      expect(LensLayout.fits(short, width: LensLayout.textWidth), isTrue);
     });
 
     test('at a narrower one', () {
       final short =
-          AssistantService.shorten('Une réponse bavarde. ' * 30, width: 25);
-      expect(LensLayout.fits(short, width: 25), isTrue);
+          AssistantService.shorten('Une réponse bavarde. ' * 30, width: 250);
+      expect(LensLayout.fits(short, width: 250), isTrue);
     });
   });
 }

@@ -59,15 +59,17 @@ abstract final class WearerQuestions {
   /// How to ask, added to the system prompt whenever the tool is offered.
   ///
   /// The length is given in characters because the model can count those;
-  /// two lens lines leave room to read the question at a glance.
+  /// two lens lines of [width] pixels leave room to read the question at a
+  /// glance.
   static String promptRules({
     required String languageName,
-    int width = 40,
+    int width = LensLayout.textWidth,
   }) =>
       'When you need the wearer to confirm something, or to choose, before '
       'you can answer, call $toolName. They can only answer yes or no, so '
       'the question must be closed:\n'
-      '- one question, under ${width * 2} characters, in $languageName, '
+      '- one question, under ${LensLayout.charsAbout(width) * 2} characters, '
+      'in $languageName, '
       'plain text;\n'
       '- never "A or B?": to choose between options, ask about the likeliest '
       'one ("The one in Paris?"), then the next if they say no;\n'
