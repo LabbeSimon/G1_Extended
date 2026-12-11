@@ -20,6 +20,12 @@ class _Glasses implements TeleprompterLink {
   bool isConnected = true;
 
   @override
+  Future<bool> write(GlassSide side, Uint8List frame) async {
+    sent.add((side, frame.toList()));
+    return isConnected;
+  }
+
+  @override
   Future<List<int>?> exchange(
     GlassSide side,
     Uint8List frame, {

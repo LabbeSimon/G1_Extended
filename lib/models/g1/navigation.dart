@@ -64,6 +64,19 @@ abstract final class NavigationProtocol {
     ];
   }
 
+  /// Whether the glasses answer map frame [frame] at all.
+  ///
+  /// Verified in emulation of the firmware 1.6.6 and of the one of
+  /// 2024-11-14: each temple answers the first and the last frame of each
+  /// map, and nothing in between (8 answers for 230 writes). Waiting for
+  /// the others only ran out the clock on each of them.
+  static bool mapFrameAnswered(List<int> frame) {
+    if (frame.length < 9) return true;
+    final total = frame[5] | frame[6] << 8;
+    final index = frame[7] | frame[8] << 8;
+    return index <= 1 || index >= total;
+  }
+
   /// Whether a map frame was taken: its answer echoes the header and ends
   /// with 0.
   static bool mapTaken(List<int> reply, Uint8List sent) =>

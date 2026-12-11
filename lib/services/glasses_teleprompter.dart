@@ -24,6 +24,10 @@ abstract interface class TeleprompterLink {
     required bool Function(List<int> reply) accept,
     required Duration timeout,
   });
+
+  /// Writes [frame] to one temple without waiting for an answer, for the
+  /// frames the glasses never answer. False when the write failed.
+  Future<bool> write(GlassSide side, Uint8List frame);
 }
 
 class BluetoothTeleprompterLink implements TeleprompterLink {
@@ -59,6 +63,13 @@ class BluetoothTeleprompterLink implements TeleprompterLink {
     );
     if (!await glass.sendData(frame)) return null;
     return reply;
+  }
+
+  @override
+  Future<bool> write(GlassSide side, Uint8List frame) async {
+    final glass =
+        side == GlassSide.left ? _bluetooth.leftGlass : _bluetooth.rightGlass;
+    return glass != null && await glass.sendData(frame);
   }
 }
 

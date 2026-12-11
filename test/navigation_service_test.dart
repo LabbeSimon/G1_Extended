@@ -27,6 +27,9 @@ class _Link implements TeleprompterLink {
   bool isConnected = true;
 
   @override
+  Future<bool> write(GlassSide side, Uint8List frame) async => isConnected;
+
+  @override
   Future<List<int>?> exchange(
     GlassSide side,
     Uint8List frame, {

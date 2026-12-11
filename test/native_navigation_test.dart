@@ -24,6 +24,16 @@ class _Link implements TeleprompterLink {
   @override
   bool isConnected = true;
 
+  /// Frames written without waiting for an answer.
+  final List<(GlassSide, Uint8List)> written = [];
+
+  @override
+  Future<bool> write(GlassSide side, Uint8List frame) async {
+    sent.add((side, frame));
+    written.add((side, frame));
+    return isConnected;
+  }
+
   @override
   Future<List<int>?> exchange(
     GlassSide side,
@@ -101,6 +111,33 @@ void main() {
         greaterThan(kinds.indexOf(NavigationProtocol.startSub)));
     expect(kinds.lastIndexOf(NavigationProtocol.wideMapSub),
         lessThan(kinds.indexOf(NavigationProtocol.routeSub)));
+    await nav.close();
+  });
+
+  // Verified in emulation of the firmware 1.6.6 and of the one of
+  // 2024-11-14: each temple answers the first and the last frame of each
+  // map, nothing in between. Waiting 600 ms on the others cost up to two
+  // minutes before the first direction.
+  test('only the map frames the glasses answer are waited for', () async {
+    final link = _Link();
+    final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
+    expect(await nav.show(_route), isTrue);
+
+    final maps = NavigationProtocol.blankMaps(() => 0);
+    final answered = maps.where(NavigationProtocol.mapFrameAnswered).length;
+    expect(answered, 4, reason: 'first and last of two maps');
+    bool isMap(Uint8List f) =>
+        f[0] == NavigationProtocol.command &&
+        (f[4] == NavigationProtocol.smallMapSub ||
+            f[4] == NavigationProtocol.wideMapSub);
+    final waited = link.sent.where((s) => isMap(s.$2)).length -
+        link.written.where((s) => isMap(s.$2)).length;
+    expect(waited, 2 * answered, reason: 'both temples');
+    expect(link.written.where((s) => isMap(s.$2)),
+        hasLength(2 * (maps.length - answered)));
+    for (final s in link.written) {
+      expect(NavigationProtocol.mapFrameAnswered(s.$2), isFalse);
+    }
     await nav.close();
   });
 

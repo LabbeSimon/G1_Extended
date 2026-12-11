@@ -137,13 +137,23 @@ class NativeNavigation {
   /// waiting animation (see [NavigationProtocol.blankMaps]). Some 115
   /// frames to each temple, so the heartbeat is kept up in between: the
   /// glasses give up on a screen that has had none for ten seconds.
+  ///
+  /// Only the first and the last frame of each map are answered (see
+  /// [NavigationProtocol.mapFrameAnswered]); the others are written without
+  /// waiting. Waiting [mapTimeout] on each of them put up to two minutes
+  /// between the start and the first direction.
   Future<void> _sendBlankMaps() async {
     final frames = NavigationProtocol.blankMaps(_next);
     final beat = Stopwatch()..start();
     var refused = 0;
     for (final frame in frames) {
       if (!_open || !_link.isConnected) return;
+      final answered = NavigationProtocol.mapFrameAnswered(frame);
       for (final side in [GlassSide.left, GlassSide.right]) {
+        if (!answered) {
+          if (!await _link.write(side, frame)) refused++;
+          continue;
+        }
         final reply = await _link.exchange(
           side,
           frame,
@@ -166,8 +176,6 @@ class NativeNavigation {
       }
     }
     if (refused > 0) {
-      // The last frame of each map is answered late by one temple, once it
-      // has drawn: a few timeouts here are expected.
       debugPrint('NativeNavigation: $refused map frames unanswered or refused');
     }
   }
