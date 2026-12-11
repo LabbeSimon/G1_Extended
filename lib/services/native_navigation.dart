@@ -60,7 +60,10 @@ class NativeNavigation {
   static const int watchdogBeats = 20;
 
   int _seq = 0;
-  int _beat = 0;
+  /// The counter carried by the heartbeat. The glasses answer with a copy
+  /// of it (analysed in firmware 1.6.6), and an answer of 0 is how they say
+  /// the screen is gone: starting at 0 ended every trip at its first beat.
+  int _beat = 1;
   int _silentBeats = 0;
   bool _open = false;
   bool _busy = false;
@@ -152,7 +155,7 @@ class NativeNavigation {
       if (reply == null || !_open) return;
       if (NavigationProtocol.heartbeatSaysAlive(reply)) {
         _silentBeats = 0;
-        _beat = (_beat + 1) & 0xFF;
+        _beat = nextBeat(_beat);
       } else {
         _end(NavigationEnd.wearer, 'heartbeat says the screen is gone');
       }
@@ -188,6 +191,10 @@ class NativeNavigation {
   }
 
   int _next() => _seq = (_seq + 1) % 255;
+
+  /// 1 to 255 and round again, never 0.
+  @visibleForTesting
+  static int nextBeat(int beat) => beat % 255 + 1;
 
   /// L then R; the whole exchange again on failure, [attempts] times.
   Future<bool> _both(Uint8List frame, int attempts, Duration wait) async {

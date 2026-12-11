@@ -12,6 +12,9 @@ import 'package:g1_extended/services/native_navigation.dart';
 class _Link implements TeleprompterLink {
   bool refuseLeft = false;
   int heartbeatStatus = 1;
+
+  /// Answers a heartbeat with a copy of its counter, as the firmware does.
+  bool echoBeat = false;
   final List<(GlassSide, Uint8List)> sent = [];
 
   @override
@@ -30,7 +33,7 @@ class _Link implements TeleprompterLink {
     // heartbeat answers non-zero while the screen is up.
     final ok = switch (frame[4]) {
       NavigationProtocol.exitSub => 1,
-      NavigationProtocol.heartbeatSub => heartbeatStatus,
+      NavigationProtocol.heartbeatSub => echoBeat ? frame[5] : heartbeatStatus,
       _ => 0,
     };
     return [0x0A, 0x06, 0x00, frame[3], frame[4], refused ? 0xCA : ok];
@@ -42,6 +45,27 @@ class _Link implements TeleprompterLink {
 const _route = NavigationRoute(icon: NavigationIcon.left, distance: '50 m', road: 'Rue X');
 
 void main() {
+  test('the heartbeat counter never says 0, which means "screen gone"',
+      () async {
+    final link = _Link()..echoBeat = true;
+    final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
+
+    expect(await nav.show(_route), isTrue);
+    await Future.delayed(const Duration(milliseconds: 2150));
+    final beats = [
+      for (final s in link.sent)
+        if (s.$2[4] == NavigationProtocol.heartbeatSub) s.$2[5]
+    ];
+    expect(beats, isNotEmpty);
+    expect(beats, everyElement(isNot(0)));
+    expect(nav.isOpen, isTrue);
+    await nav.close();
+
+    expect(NativeNavigation.nextBeat(1), 2);
+    expect(NativeNavigation.nextBeat(254), 255);
+    expect(NativeNavigation.nextBeat(255), 1);
+  });
+
   test('opens, shows, beats on the right, and closes', () async {
     final link = _Link();
     final nav = NativeNavigation(link: link, wearerEvents: const Stream.empty());
