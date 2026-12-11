@@ -45,6 +45,14 @@ void main() {
           [0x0A, 9, 0x00, 2, 0x06, 1, 0x4F, 0x4B, 0]);
     });
 
+    test('a long arrival text is cut below the 64 bytes the glasses take',
+        () {
+      final frame = NavigationProtocol.arrive(seq: 2, text: 'é' * 200);
+      final text = frame.sublist(6);
+      expect(text.last, 0);
+      expect(text.length - 1, lessThan(64));
+    });
+
     test('open, route and arrival succeed on a zero status', () {
       final sent = NavigationProtocol.start(seq: 5);
       expect(NavigationProtocol.matches([0x0A, 6, 0, 5, 0, 0xC9], sent), isTrue);

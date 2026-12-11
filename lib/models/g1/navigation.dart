@@ -62,7 +62,8 @@ abstract final class NavigationProtocol {
     required String text,
     bool complete = false,
   }) =>
-      _framed(seq, arriveSub, [complete ? 2 : 1, ...HashCommands.encode(text), 0x00]);
+      // Analysed in the firmware 1.6.6: 64 bytes or more are refused.
+      _framed(seq, arriveSub, [complete ? 2 : 1, ...field(text, 63)]);
 
   /// The answer to [sent]: same command, sequence and sub-command. Picks
   /// the reply out of the stream; whether it says yes is [succeeded].
