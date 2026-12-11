@@ -26,7 +26,9 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
 
   bool _loading = true;
   bool _enabled = true;
+  bool _keep = true;
   bool _cardTaps = false;
+  ({String text, bool fromSession, DateTime at})? _lastCard;
   bool _doubleTapForMusic = false;
   bool _settingDoubleTap = false;
   GestureAction _shortcut = GestureAction.firmware;
@@ -59,6 +61,8 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
 
   Future<void> _load() async {
     final enabled = await _nowPlaying.isEnabled();
+    final keep = await _nowPlaying.isKeepEnabled();
+    final lastCard = await NowPlayingService.lastCard();
     final cardTaps = await _nowPlaying.isCardTapsEnabled();
     final doubleTap = await DoubleTapShortcutService.singleton.isEnabled();
     final shortcut = await TempleGestureConfig.singleton
@@ -66,6 +70,8 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
     if (!mounted) return;
     setState(() {
       _enabled = enabled;
+      _keep = keep;
+      _lastCard = lastCard;
       _cardTaps = cardTaps;
       _doubleTapForMusic = doubleTap;
       _shortcut = shortcut;
@@ -89,17 +95,50 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
         children: [
           SwitchListTile(
             value: _enabled,
-            title: const Text('Show the track when it changes'),
+            title: const Text('Show what is playing'),
             subtitle: const Text(
-              'Title, artist, where in the track, playing or paused, for a '
-              'few seconds. Spotify and any player that shows controls in '
-              'its notification.',
+              'Title, artist, where in the track, playing or paused. '
+              'Spotify and any player that shows controls in its '
+              'notification.',
             ),
             onChanged: (value) async {
               await _nowPlaying.setEnabled(value);
               if (mounted) setState(() => _enabled = value);
             },
           ),
+          RadioGroup<bool>(
+            groupValue: _keep,
+            onChanged: (keep) async {
+              if (keep == null) return;
+              await _nowPlaying.setKeepEnabled(keep);
+              if (mounted) setState(() => _keep = keep);
+            },
+            child: Column(
+              children: [
+                RadioListTile<bool>(
+                  value: true,
+                  enabled: _enabled,
+                  title: const Text('Keep on the lens while playing'),
+                  subtitle: Text(
+                    'Redrawn at each track and pause, the progress every '
+                    '${NowPlayingService.refreshEvery.inSeconds} s. Down '
+                    'after ${NowPlayingService.pausedFor.inSeconds} s of '
+                    'pause or on a double tap. It steps aside for '
+                    'directions, the assistant and notifications, and '
+                    'comes back after them.',
+                  ),
+                ),
+                RadioListTile<bool>(
+                  value: false,
+                  enabled: _enabled,
+                  title: Text(
+                      'Show for ${NowPlayingService.showFor.inSeconds} s'),
+                  subtitle: const Text('At each new track only.'),
+                ),
+              ],
+            ),
+          ),
+          if (_lastCard case final card?) _lastCardTile(card),
           const Divider(),
           _heading('From the temples'),
           SwitchListTile(
@@ -215,6 +254,20 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+
+  /// What the last card said, as sent: when the lens shows less, the
+  /// difference is on the glasses' side.
+  Widget _lastCardTile(({String text, bool fromSession, DateTime at}) card) {
+    final time = TimeOfDay.fromDateTime(card.at).format(context);
+    final source = card.fromSession
+        ? "from the player's media session"
+        : 'from its notification alone: the media session could not be read';
+    return ListTile(
+      title: const Text('Last card sent'),
+      subtitle: Text('${card.text}\n\n$time, $source'),
+      isThreeLine: true,
+    );
   }
 
   Widget _heading(String text) => Padding(

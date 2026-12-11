@@ -5,15 +5,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notification_listener_service/notification_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
+import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/media_session.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
+
+/// The status line in whichever language the service loaded.
+String _on(LensText state) =>
+    LensText.playbackOn.fill({'state': state.text, 'source': 'Spotify'});
 
 /// The glasses' text screen, as the service sees it.
 class _Lens implements NowPlayingLens {
   int version = 0;
   bool directions = false;
   final shown = <String>[];
+  final still = <bool>[];
   var closes = 0;
+
+  @override
+  int contentVersion = 0;
+
+  @override
+  Duration quietFor = const Duration(minutes: 1);
+
+  @override
+  bool othersHolding = false;
+
+  /// Something else drew on the lens: a notification, an answer.
+  void other() {
+    version++;
+    contentVersion++;
+    quietFor = Duration.zero;
+  }
 
   @override
   int get textVersion => version;
@@ -30,9 +53,11 @@ class _Lens implements NowPlayingLens {
   Future<bool> displayEnabled() async => display;
 
   @override
-  Future<void> show(String text) async {
+  Future<void> show(String text, {bool still = false}) async {
     version++;
+    contentVersion++;
     shown.add(text);
+    this.still.add(still);
   }
 
   @override
@@ -104,10 +129,10 @@ void main() {
     });
   });
 
-  group('On the lens', () {
+  group('On the lens for 8 s', () {
     setUp(() {
       TestWidgetsFlutterBinding.ensureInitialized();
-      SharedPreferences.setMockInitialValues({'experimental_features': true});
+      SharedPreferences.setMockInitialValues({'experimental_features': true, 'now_playing_keep': false});
     });
 
     const showFor = Duration(seconds: 8);
@@ -173,12 +198,14 @@ void main() {
         expect(lens.shown, hasLength(1));
 
         // Written by the interface isolate.
-        SharedPreferences.setMockInitialValues({'experimental_features': true, 'now_playing_enabled': false});
+        SharedPreferences.setMockInitialValues(
+            {'experimental_features': true, 'now_playing_enabled': false, 'now_playing_keep': false});
         unawaited(service.handle(_spotify('Bonobo', 'Kerala')));
         async.elapse(const Duration(seconds: 10));
         expect(lens.shown, hasLength(1));
 
-        SharedPreferences.setMockInitialValues({'experimental_features': true, 'now_playing_enabled': true});
+        SharedPreferences.setMockInitialValues(
+            {'experimental_features': true, 'now_playing_enabled': true, 'now_playing_keep': false});
         unawaited(service.handle(_spotify('Bonobo', 'Kerala')));
         async.elapse(const Duration(seconds: 1));
         expect(lens.shown, hasLength(2), reason: 'and back on');
@@ -302,6 +329,258 @@ void main() {
         unawaited(service.handle(_spotify('A', 'One')));
         async.elapse(const Duration(seconds: 5));
         expect(lens.shown, hasLength(1));
+      });
+    });
+  });
+
+  group('Kept on the lens while playing', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({'experimental_features': true});
+    });
+
+    const every = NowPlayingService.refreshEvery;
+
+    MediaSessionInfo spotify(
+      String title, {
+      MediaPlayback playback = MediaPlayback.playing,
+      Duration position = const Duration(seconds: 30),
+    }) =>
+        MediaSessionInfo(
+          package: 'com.spotify.music',
+          title: title,
+          artist: 'One',
+          duration: const Duration(minutes: 3),
+          position: position,
+          playback: playback,
+        );
+
+    ServiceNotificationEvent paused(String title) => ServiceNotificationEvent(
+          id: 7,
+          packageName: 'com.spotify.music',
+          title: title,
+          content: 'One',
+          onGoing: false,
+        );
+
+    test('by default, sent still, and nothing closes it while it plays', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens,
+            session: (_) async => spotify('A'));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.flushMicrotasks();
+        expect(lens.shown, hasLength(1));
+        expect(lens.still, [true]);
+        expect(lens.shown.single.split('\n'), [
+          'A',
+          'One',
+          allOf(startsWith('0:30 '), endsWith(' 3:00')),
+          _on(LensText.playing),
+        ]);
+
+        async.elapse(const Duration(minutes: 5));
+        expect(lens.closes, 0);
+        expect(lens.shown, hasLength(1),
+            reason: 'the same card is not drawn again');
+        unawaited(service.reset());
+      });
+    });
+
+    test('the progress is redrawn at the next refresh once it moved', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        var position = const Duration(seconds: 30);
+        final service = NowPlayingService.test(lens,
+            session: (_) async => spotify('A', position: position));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.flushMicrotasks();
+
+        position = const Duration(seconds: 45);
+        async.elapse(every);
+        expect(lens.shown, hasLength(2));
+        expect(lens.shown.last, contains('0:45 '));
+        expect(lens.still.last, isTrue);
+        unawaited(service.reset());
+      });
+    });
+
+    test('a pause redraws it at once, and takes it down 30 s later', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        var session = spotify('A');
+        final service = NowPlayingService.test(lens,
+            now: () => DateTime(2026, 12, 11).add(async.elapsed),
+            session: (_) async => session);
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 5));
+
+        session = spotify('A', playback: MediaPlayback.paused);
+        unawaited(service.handle(paused('A')));
+        async.flushMicrotasks();
+        expect(lens.shown, hasLength(2));
+        expect(lens.shown.last, endsWith(_on(LensText.paused)));
+
+        // The player rewrites its notification: nothing new to say.
+        unawaited(service.handle(paused('A')));
+        async.elapse(NowPlayingService.pausedFor - const Duration(seconds: 1));
+        expect(lens.shown, hasLength(2));
+        expect(lens.closes, 0);
+        async.elapse(const Duration(seconds: 2));
+        expect(lens.closes, 1);
+
+        // Played again: back on the lens.
+        session = spotify('A');
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.flushMicrotasks();
+        expect(lens.shown, hasLength(3));
+        expect(lens.shown.last, endsWith(_on(LensText.playing)));
+        unawaited(service.reset());
+      });
+    });
+
+    test('a new track redraws it at once', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        var session = spotify('A');
+        final service = NowPlayingService.test(lens,
+            now: () => DateTime(2026, 12, 11).add(async.elapsed),
+            session: (_) async => session);
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 5));
+        session = spotify('B');
+        unawaited(service.handle(_spotify('B', 'One')));
+        async.flushMicrotasks();
+        expect(lens.shown, hasLength(2));
+        expect(lens.shown.last, startsWith('B\n'));
+        expect(lens.closes, 0);
+        unawaited(service.reset());
+      });
+    });
+
+    test('a double tap closes it until the next track', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        var session = spotify('A');
+        final service = NowPlayingService.test(lens,
+            now: () => DateTime(2026, 12, 11).add(async.elapsed),
+            session: (_) async => session);
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(seconds: 5));
+
+        // F5 00 on the card: the glasses closed it themselves.
+        unawaited(service.handleGesture(GlassSide.right, 0x00));
+        async.flushMicrotasks();
+        expect(service.cardOnLens, isFalse);
+        session = spotify('A', position: const Duration(minutes: 1));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.elapse(const Duration(minutes: 1));
+        expect(lens.shown, hasLength(1), reason: 'not back, not refreshed');
+        expect(lens.closes, 0, reason: 'nothing left to close');
+
+        session = spotify('B');
+        unawaited(service.handle(_spotify('B', 'One')));
+        async.flushMicrotasks();
+        expect(lens.shown, hasLength(2));
+        unawaited(service.reset());
+      });
+    });
+
+    test('steps aside for anything else, back once the lens is quiet', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens,
+            session: (_) async => spotify('A'));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.flushMicrotasks();
+
+        lens.other(); // a notification, an answer
+        expect(service.cardOnLens, isFalse);
+        async.elapse(every);
+        expect(lens.shown, hasLength(1), reason: 'never over it');
+        expect(lens.closes, 0, reason: 'and never closing it');
+
+        // A question waits for its answer without sending anything.
+        lens
+          ..quietFor = const Duration(minutes: 1)
+          ..othersHolding = true;
+        async.elapse(every);
+        expect(lens.shown, hasLength(1));
+
+        lens.othersHolding = false;
+        async.elapse(every);
+        expect(lens.shown, hasLength(2));
+        expect(lens.still.last, isTrue);
+        expect(service.cardOnLens, isTrue);
+        unawaited(service.reset());
+      });
+    });
+
+    test('never over directions, back after the trip', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens,
+            session: (_) async => spotify('A'));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.flushMicrotasks();
+
+        lens.directions = true;
+        unawaited(service.yieldToDirections());
+        async.flushMicrotasks();
+        expect(lens.closes, 1);
+        async.elapse(const Duration(minutes: 2));
+        expect(lens.shown, hasLength(1));
+        expect(lens.closes, 1, reason: 'the navigation screen is left alone');
+
+        lens.directions = false;
+        async.elapse(every);
+        expect(lens.shown, hasLength(2));
+        unawaited(service.reset());
+      });
+    });
+
+    test('the player stops: the card comes down', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        var session = spotify('A');
+        final service = NowPlayingService.test(lens,
+            session: (_) async => session);
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.flushMicrotasks();
+        session = spotify('A', playback: MediaPlayback.stopped);
+        async.elapse(every);
+        expect(lens.closes, 1);
+        expect(service.isKept, isFalse);
+      });
+    });
+
+    test('switched to 8 s: the kept card comes down at the next refresh', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens,
+            session: (_) async => spotify('A'));
+        unawaited(service.handle(_spotify('A', 'One')));
+        async.flushMicrotasks();
+        SharedPreferences.setMockInitialValues(
+            {'experimental_features': true, 'now_playing_keep': false});
+        async.elapse(every);
+        expect(lens.closes, 1);
+        expect(service.isKept, isFalse);
+      });
+    });
+
+    test('without a readable session, shown for 8 s as before', () {
+      fakeAsync((async) {
+        final lens = _Lens();
+        final service = NowPlayingService.test(lens);
+        unawaited(service.handle(_spotify('Redbone', 'Childish Gambino')));
+        async.flushMicrotasks();
+        expect(lens.still, [false]);
+        expect(lens.shown.single.split('\n'),
+            ['Redbone', 'Childish Gambino', _on(LensText.playing)]);
+        async.elapse(NowPlayingService.showFor);
+        expect(lens.closes, 1);
+        expect(service.isKept, isFalse);
       });
     });
   });

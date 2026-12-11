@@ -13,7 +13,8 @@ import 'package:g1_extended/models/temple_gestures.dart';
 ///   shortcut is set on the glasses. Its action is chosen in settings
 ///   (`gesture_double_tap_shortcut`).
 /// - A single tap while the now-playing card is on the lens. The card is a
-///   text page the phone sent with status 0x30, then 0x40: on such a page
+///   text page the phone sent with status 0x30, then 0x50 while it is kept
+///   or 0x40 when it shows for eight seconds: on such a page
 ///   the temple that was touched reports the tap (F5 01) and the glasses do
 ///   nothing else with it. So on the card, left is the previous track and
 ///   right the next. With status 0x70 or 0x71 the taps would no longer be

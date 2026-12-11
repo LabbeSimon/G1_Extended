@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/models/media_session.dart';
 import 'package:g1_extended/models/now_playing_card.dart';
@@ -167,6 +168,97 @@ void main() {
           longest: hour), '0:03:12');
       expect(NowPlayingCard.formatTime(hour), '1:02:07');
       expect(NowPlayingCard.formatTime(const Duration(seconds: 7)), '0:07');
+    });
+  });
+
+  group('Spotify as it reports, in French', () {
+    setUp(() => LensStrings.use(LensLanguage.french));
+    tearDown(() => LensStrings.use(LensLanguage.english));
+
+    const watson = MediaSessionInfo(
+      package: 'com.spotify.music',
+      title:
+          'Je te laisserai des mots (Version acoustique enregistrée à Montréal)',
+      artist: 'Patrick Watson',
+      album: 'Wooden Arms',
+      duration: Duration(minutes: 2, seconds: 41),
+      position: Duration(seconds: 3),
+      playback: MediaPlayback.playing,
+    );
+
+    test('every line: title over two, artist, progress, state', () {
+      final lines =
+          NowPlayingCard.lines(watson, width: 472, source: 'Spotify');
+      expect(lines, [
+        'Je te laisserai des mots (Version acoustique',
+        'enregistrée à Montréal)',
+        'Patrick Watson',
+        allOf(startsWith('0:03 -o-'), endsWith('- 2:41')),
+        'Lecture sur Spotify',
+      ]);
+      expectFits(lines, 472);
+    });
+
+    test('no artist: the rest is all there', () {
+      final lines = NowPlayingCard.lines(
+        const MediaSessionInfo(
+          package: 'com.spotify.music',
+          title: 'Redbone',
+          duration: Duration(minutes: 5, seconds: 27),
+          position: Duration(minutes: 1, seconds: 23),
+          playback: MediaPlayback.paused,
+        ),
+        width: 472,
+        source: 'Spotify',
+      );
+      expect(lines, [
+        'Redbone',
+        allOf(startsWith('1:23 '), endsWith(' 5:27')),
+        'En pause sur Spotify',
+      ]);
+    });
+
+    test('no duration: no bar, the rest is all there', () {
+      final lines = NowPlayingCard.lines(
+        const MediaSessionInfo(
+          package: 'com.spotify.music',
+          title: 'Redbone',
+          artist: 'Childish Gambino',
+          position: Duration(minutes: 1, seconds: 23),
+          playback: MediaPlayback.playing,
+        ),
+        width: 472,
+        source: 'Spotify',
+      );
+      expect(lines, ['Redbone', 'Childish Gambino', 'Lecture sur Spotify']);
+    });
+
+    test('from the notification alone: title, artist, state', () {
+      final lines = NowPlayingCard.lines(
+        const MediaSessionInfo(
+          package: 'com.spotify.music',
+          title: 'Redbone',
+          artist: 'Childish Gambino',
+          playback: MediaPlayback.playing,
+        ),
+        width: 472,
+        source: 'Spotify',
+      );
+      expect(lines, ['Redbone', 'Childish Gambino', 'Lecture sur Spotify']);
+    });
+
+    test('kept: one still message carries every line, after the opener', () {
+      final card = NowPlayingCard.build(watson, width: 472, source: 'Spotify')!;
+      final pages = TextMessage(card, still: true).constructPages();
+      expect(pages, hasLength(1), reason: 'one page, never two');
+      expect(pages.single, hasLength(1), reason: 'one packet');
+      final packet = pages.single.single;
+      expect(packet[4], TextStatus.still);
+
+      final emulator = LensEmulator();
+      emulator.consume(TextMessage.opener());
+      emulator.consume(packet);
+      expect(emulator.state.text.split('\n'), card.split('\n'));
     });
   });
 
