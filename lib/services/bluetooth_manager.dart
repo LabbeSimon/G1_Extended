@@ -31,6 +31,7 @@ import 'package:g1_extended/services/widget_panel.dart';
 import 'package:g1_extended/services/world_clocks.dart';
 import 'package:g1_extended/models/g1/notification.dart';
 import 'package:g1_extended/models/g1/text.dart';
+import 'package:g1_extended/models/g1/text_screen.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_service.dart';
@@ -964,6 +965,22 @@ class BluetoothManager {
 
   static const int _writeAttempts = 3;
 
+  /// Whether the text screen is known to be up, from what was sent and what
+  /// the glasses reported since: a text that may find it closed goes after
+  /// [TextMessage.opener].
+  final TextScreenTracker textScreen = TextScreenTracker();
+
+  /// Sends [TextMessage.opener] when the text screen may be closed, so that
+  /// the page sent next is drawn rather than the firmware's listening page.
+  /// The router waits for the right temple's answer to it, which is what
+  /// the next page needs: sent before that answer, the page is drawn on the
+  /// right lens and the left one keeps the listening page (verified in
+  /// emulation of the firmware 1.6.6).
+  Future<void> _openTextScreen() async {
+    if (textScreen.isUp) return;
+    await sendCommandToGlasses(TextMessage.opener());
+  }
+
   late final TempleRouter _router = TempleRouter(
     write: (side, frame) =>
         _writeTo(side == GlassSide.left ? leftGlass : rightGlass, frame),
@@ -997,6 +1014,7 @@ class BluetoothManager {
     LensEmulator.mirror.consume(command);
 
     final result = await _router.send(command);
+    textScreen.sent(command, ok: result.ok);
 
     if (result.outOfStep) {
       // One temple has the new content and the other has the old. Flag it so
@@ -1079,6 +1097,7 @@ class BluetoothManager {
     for (int i = 0; i < pages.length; i++) {
       // Abort if newer text has been queued
       if (cancelVersion != null && _priorityTextVersion != cancelVersion) return;
+      if (i == 0) await _openTextScreen();
       // A page can take several packets; they go out back to back, and the
       // pause is between pages.
       for (final packet in pages[i]) {
@@ -1113,7 +1132,9 @@ class BluetoothManager {
         text,
         width: LensTextWidth.current,
       );
-      for (final packet in textMsg.constructStreamingText()) {
+      final packets = textMsg.constructStreamingText();
+      await _openTextScreen();
+      for (final packet in packets) {
         await sendCommandToGlasses(packet);
       }
     } else {
@@ -1638,6 +1659,7 @@ class BluetoothManager {
 
   Future<void> _disconnectFromGlassesNow({bool stopService = true}) async {
     debugPrint('Disconnecting from glasses');
+    textScreen.reset();
 
     try {
       await leftGlass?.disconnect();

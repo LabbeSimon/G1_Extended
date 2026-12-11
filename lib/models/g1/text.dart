@@ -171,6 +171,23 @@ class TextMessage {
     ];
   }
 
+  /// What goes ahead of a text that may find the text screen closed: one
+  /// packet, a blank line kept up ([TextStatus.showing]), under its own
+  /// number. See TextScreenTracker for when it is needed.
+  ///
+  /// Verified in emulation of the firmware 1.6.6 and of the one of
+  /// 2024-11-14: the message that opens the screen is not drawn, the lenses
+  /// show the firmware's "Even AI listening…" page instead; the next one,
+  /// sent once the right temple has answered, is drawn on both lenses. A
+  /// blank opener is the shortest message that does it, whatever the page
+  /// after it carries.
+  static List<int> opener() => SendResultPacket(
+        command: Commands.SEND_RESULT,
+        seq: _nextSeq(),
+        screenStatus: TextStatus.showing,
+        data: const [0x20],
+      ).build();
+
   /// One page, with the screen-status byte named rather than assumed.
   ///
   /// The Debug screen sends the same sentence with each of

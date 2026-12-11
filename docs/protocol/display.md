@@ -55,6 +55,20 @@ length field, text = write length − 9.
   `4E C9 seq total index` for the last, from one temple after its next
   redraw (about 70 ms).
 - **Silent mode** closes the text screen as soon as it opens.
+- **The message that opens the screen is not drawn.** Verified in emulation
+  of the firmware 1.6.6 and of the one of 2024-11-14, with the frames this
+  app builds: when both temples receive it (left, then right 0.12 to 0.7 s
+  later, or right first), both lenses show the firmware's own "Even AI
+  listening… / Release to Finish Recording" page and keep it until the next
+  `0x4E` message, which is drawn on both. Waiting for the left temple's
+  answer changes nothing. With a second or more between the two writes,
+  the left temple has closed its screen by the time the right one opens:
+  the text shows on the right lens alone. On the 2024-11-14 firmware a
+  first message with `0x40` opens nothing at all (`F5 00`, screen `00`).
+  So when the screen may be closed, this app first sends a blank `0x30`
+  message of one packet, waits for the right temple's answer, then the
+  text; a text that follows another still up goes straight
+  (`TextScreenTracker`). Not yet checked on a pair of glasses.
 
 ## 3. How text is laid out
 

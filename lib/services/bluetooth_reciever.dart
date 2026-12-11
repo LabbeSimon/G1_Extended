@@ -319,6 +319,8 @@ class BluetoothReciever {
             .record(side.name, event.code, value: event.value);
         // Silent mode and wear, which say why a later F5 00 closed the lens.
         GlassesState.instance.onEvent(event.code);
+        // Most events can close the text screen or put another in its place.
+        BluetoothManager.singleton.textScreen.event(event.code);
 
         final caseBattery = CaseBatteryParser.fromStateChange(data);
         if (caseBattery != null) {
