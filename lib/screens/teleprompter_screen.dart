@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/lens_screen.dart';
 import 'package:g1_extended/models/g1/teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
@@ -97,10 +98,10 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
     super.dispose();
   }
 
-  void _notify(String message) {
+  void _notify(String message, {SnackBarAction? action}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+        .showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   Future<void> _start() async {
@@ -142,7 +143,8 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
     }
   }
 
-  Future<void> _startNative() async {
+  Future<void> _startNative({bool closeCurrent = false}) async {
+    if (_glasses != null) return;
     final script = _script.text;
     if (!GlassesText.canDisplay(script)) {
       _notify(
@@ -166,10 +168,34 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
         // The official app opens the glasses microphone in this mode only.
         ScrollMode.voice => TeleprompterMode.voiceFollow,
       },
+      closeCurrent: closeCurrent,
     );
-    if (!started) {
-      _notify('The glasses did not open their teleprompter. '
-          'Turn off "Glasses teleprompter" to use text pages.');
+    if (started != TeleprompterStart.started) {
+      final blocking = glasses.blockingScreen;
+      final closeAndStart = blocking == null
+          ? null
+          : SnackBarAction(
+              label: 'Close it',
+              onPressed: () => _startNative(closeCurrent: true),
+            );
+      switch (started) {
+        case TeleprompterStart.busy:
+          _notify(
+              'The glasses are showing ${LensScreen.describe(blocking!)}. '
+              'Close it to start the teleprompter.',
+              action: closeAndStart);
+        case TeleprompterStart.refused:
+          _notify(
+              blocking == null
+                  ? 'The glasses did not open their teleprompter.'
+                  : 'The glasses did not open their teleprompter: they '
+                      'are showing ${LensScreen.describe(blocking)}.',
+              action: closeAndStart);
+        case TeleprompterStart.failed:
+        case TeleprompterStart.started:
+          _notify('The glasses did not open their teleprompter. '
+              'Turn off "Glasses teleprompter" to use text pages.');
+      }
       return;
     }
 

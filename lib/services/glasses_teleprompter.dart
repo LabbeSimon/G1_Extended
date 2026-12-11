@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:g1_extended/models/g1/glass.dart';
+import 'package:g1_extended/models/g1/glasses_settings.dart';
+import 'package:g1_extended/models/g1/lens_screen.dart';
 import 'package:g1_extended/models/g1/teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
+import 'package:g1_extended/services/lens_screen_reader.dart';
 
 /// What a teleprompter session needs from the radio: write to one temple and
 /// wait for the answer that [accept] recognises.
@@ -59,6 +62,22 @@ class BluetoothTeleprompterLink implements TeleprompterLink {
   }
 }
 
+/// How [GlassesTeleprompter.start] went.
+enum TeleprompterStart {
+  started,
+
+  /// Another screen holds the lens ([GlassesTeleprompter.blockingScreen]);
+  /// nothing was sent. Starting again with `closeCurrent` closes it first.
+  busy,
+
+  /// The glasses dropped the start: the left temple took it, the right one
+  /// never opened the screen.
+  refused,
+
+  /// Not connected, nothing to show, or a frame went unanswered.
+  failed,
+}
+
 /// Runs the glasses' own teleprompter, which scrolls a script on the lens
 /// instead of redrawing it page by page through the text command.
 ///
@@ -104,6 +123,7 @@ class GlassesTeleprompter {
   List<String> _lines = const [];
   TeleprompterMode _mode = TeleprompterMode.manual;
   int _seq = 0;
+  int _dashboardSeq = 0;
   int _top = 0;
   bool _running = false;
   bool _scrollAnimates = true;
@@ -128,14 +148,34 @@ class GlassesTeleprompter {
   bool get isRunning => _running;
   int get lineCount => _lines.length;
 
-  /// Puts the first screen up. Returns false when the glasses refused it.
-  Future<bool> start(
+  /// The screen that kept the last [start] from opening, if it said.
+  int? blockingScreen;
+
+  /// Puts the first screen up.
+  ///
+  /// Analysed in the firmware 1.6.6, `09 01` only opens the teleprompter on
+  /// a lens at rest, or over the dashboard once `56 … 08 00` has been sent.
+  /// Over anything else (a notification, a text, navigation…) it is dropped
+  /// in silence: the left temple still answers 00, the right one keeps its
+  /// answer until some screen opens, and the start state stays behind on
+  /// the glasses, where `18` does not reach it. So the lens is asked first
+  /// (`39`), and a start the right temple never answers is undone with
+  /// `09 05` sent to it.
+  ///
+  /// With [closeCurrent], whatever holds the lens is closed with `18` first.
+  Future<TeleprompterStart> start(
     List<String> lines, {
     TeleprompterMode mode = TeleprompterMode.manual,
     int countdownSeconds = 0,
+    bool closeCurrent = false,
   }) async {
-    if (_running || lines.isEmpty || !_link.isConnected) return false;
+    if (_running || lines.isEmpty || !_link.isConnected) {
+      return TeleprompterStart.failed;
+    }
     await active?.stop();
+    blockingScreen = null;
+
+    if (!await _makeRoom(closeCurrent)) return TeleprompterStart.busy;
 
     _lines = List.unmodifiable(lines);
     _mode = mode;
@@ -155,16 +195,38 @@ class GlassesTeleprompter {
         text: packets[i],
         countdownSeconds: countdownSeconds,
       );
-      final ok = await _toBoth(
-        frame,
-        TeleprompterProtocol.subStart,
-        leftTimeout: _startTimeout,
-        rightTimeout: _startTimeout,
-      );
-      if (!ok) {
+      bool answers(List<int> reply) =>
+          TeleprompterProtocol.answers(reply, TeleprompterProtocol.subStart);
+
+      final left = await _link.exchange(GlassSide.left, frame,
+          accept: answers, timeout: _startTimeout);
+      if (left == null || !TeleprompterProtocol.accepted(left)) {
         debugPrint('GlassesTeleprompter: start packet ${i + 1} refused');
-        return false;
+        return TeleprompterStart.failed;
       }
+      final right = await _link.exchange(GlassSide.right, frame,
+          accept: answers, timeout: _startTimeout);
+      if (right != null && TeleprompterProtocol.accepted(right)) continue;
+
+      // Only the last packet waits for the screen on the right temple;
+      // the others are answered at once.
+      if (right != null || i < packets.length - 1) {
+        debugPrint('GlassesTeleprompter: start packet ${i + 1} refused');
+        return TeleprompterStart.failed;
+      }
+      final screen = await readLensScreen(_link);
+      if (screen == LensScreen.teleprompter) {
+        // Its answer was lost, not the screen.
+        break;
+      }
+      debugPrint('GlassesTeleprompter: start dropped, lens on $screen');
+      await _link.exchange(GlassSide.right, TeleprompterProtocol.stop(_seq++),
+          accept: (reply) =>
+              TeleprompterProtocol.answers(reply, TeleprompterProtocol.subStop),
+          timeout: _rightTimeout);
+      blockingScreen =
+          screen == null || LensScreen.isFree(screen) ? null : screen;
+      return TeleprompterStart.refused;
     }
 
     // The official app restarts the sequence once the glasses took the whole
@@ -178,7 +240,48 @@ class GlassesTeleprompter {
     _heartbeatsLost = 0;
     _heartbeat = Timer.periodic(heartbeatInterval, (_) => _beat());
     _tapSubscription = _taps.listen(_onTap);
-    return true;
+    return TeleprompterStart.started;
+  }
+
+  /// Clears the lens for the start, or says what holds it. True when the
+  /// start may go: a lens at rest, one the glasses could not say anything
+  /// about (the start's own answer tells), or the dashboard, which the
+  /// official app leaves with `56 … 08 00`.
+  Future<bool> _makeRoom(bool closeCurrent) async {
+    var screen = await readLensScreen(_link);
+    if (screen == null || LensScreen.isFree(screen)) return true;
+
+    if (screen == LensScreen.dashboard) {
+      final frame = LensScreen.leaveDashboard(_dashboardSeq++);
+      for (final side in GlassSide.values) {
+        final reply = await _link.exchange(side, frame,
+            accept: LensScreen.leftDashboard, timeout: _rightTimeout);
+        if (reply == null) break;
+      }
+      // Taken or not, the start's own answer says whether it opened.
+      return true;
+    }
+
+    if (screen == LensScreen.teleprompter) {
+      // Left by a run that never stopped it; only the right temple acts on
+      // `09 05`.
+      await _link.exchange(GlassSide.right, TeleprompterProtocol.stop(_seq++),
+          accept: (reply) =>
+              TeleprompterProtocol.answers(reply, TeleprompterProtocol.subStop),
+          timeout: _rightTimeout);
+      screen = await awaitFreeLens(_link);
+    } else if (closeCurrent) {
+      for (final side in GlassSide.values) {
+        await _link.exchange(side, ClearScreen.buildCommand(),
+            accept: (reply) => reply.isNotEmpty,
+            timeout: const Duration(milliseconds: 500));
+      }
+      screen = await awaitFreeLens(_link);
+    }
+
+    if (screen == null || LensScreen.isFree(screen)) return true;
+    blockingScreen = screen;
+    return false;
   }
 
   /// Shows the screen whose first line is [line]. Requests made while a
