@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 
 import 'package:g1_extended/screens/settings/home_assistant_screen.dart';
 import 'package:g1_extended/screens/settings/voice_settings_screen.dart';
+import 'package:g1_extended/services/aicore.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/dictation_service.dart';
 import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
 import 'package:g1_extended/theme/app_theme.dart';
 
-/// Chooses who answers the glasses: Claude directly, or Home Assistant.
+/// Chooses who answers the glasses: Claude directly, Gemini Nano on the
+/// phone through AICore, or Home Assistant.
 class AssistantScreen extends StatefulWidget {
   const AssistantScreen({super.key});
 
@@ -36,12 +38,51 @@ class _AssistantScreenState extends State<AssistantScreen> {
   bool _testing = false;
   String? _testResult;
 
+  AiCoreStatus? _aiStatus;
+  bool _downloading = false;
+  int _downloaded = 0;
+  int _downloadTotal = 0;
+  String? _downloadError;
+  bool _claudeFallback = false;
+
   @override
   void initState() {
     super.initState();
     _load();
     _loadSpeech();
     _loadHouse();
+    _loadAiCore();
+  }
+
+  /// Whether Gemini Nano can answer on this phone.
+  Future<void> _loadAiCore() async {
+    final status = await AiCore.instance.status();
+    if (!mounted) return;
+    setState(() => _aiStatus = status);
+  }
+
+  /// Has Android fetch the model, showing how far it got.
+  Future<void> _downloadModel() async {
+    setState(() {
+      _downloading = true;
+      _downloaded = 0;
+      _downloadTotal = 0;
+      _downloadError = null;
+    });
+    try {
+      await AiCore.instance.download(onProgress: (downloaded, total) {
+        if (!mounted) return;
+        setState(() {
+          _downloaded = downloaded;
+          _downloadTotal = total;
+        });
+      });
+    } on AiCoreException catch (e) {
+      if (mounted) setState(() => _downloadError = e.problem.lensText);
+    }
+    if (!mounted) return;
+    setState(() => _downloading = false);
+    await _loadAiCore();
   }
 
   /// Whether a question can be understood at all: the glasses microphone
@@ -87,9 +128,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _prompt.text = await _assistant.prompt();
     final haAgent = await _assistant.haAgent();
     final hadCredentials = await _assistant.hasCredentials();
+    final claudeFallback = await _assistant.claudeFallback();
     if (!mounted) return;
     setState(() {
       _enabled = enabled;
+      _claudeFallback = claudeFallback;
       _hadCredentials = hadCredentials;
       _provider = provider;
       _haAgent = haAgent;
@@ -114,8 +157,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
       if (mounted) setState(() => _enabled = true);
     }
   }
-
-  bool get _isClaude => _provider == AssistantProvider.claude;
 
   Future<void> _test() async {
     await _save();
@@ -152,6 +193,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
         : 'Only the text of your question is sent, never the audio. With the '
             'phone microphone, Android\'s own recogniser turns it into text, '
             'and it may use the network.';
+    final onDeviceSpeech = _glassesMic
+        ? 'Your question is recorded, then turned into text on the phone by '
+            'the offline model.'
+        : 'With the phone microphone, Android\'s own recogniser turns your '
+            'question into text, and it may use the network.';
+    final whenRefused = _claudeFallback
+        ? 'Claude then answers instead, and the question goes to Anthropic '
+            'with your key.'
+        : 'Turn on the Claude option above to have Claude answer then.';
 
     return Scaffold(
       appBar: AppBar(
@@ -217,6 +267,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   label: Text('Claude'),
                 ),
                 ButtonSegment(
+                  value: AssistantProvider.onDevice,
+                  label: Text('On device'),
+                ),
+                ButtonSegment(
                   value: AssistantProvider.homeAssistant,
                   label: Text('Home Assistant'),
                 ),
@@ -225,7 +279,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
               onSelectionChanged: (s) => setState(() => _provider = s.first),
             ),
           ),
-          if (_isClaude) ..._claudeFields() else ..._houseFields(),
+          ...switch (_provider) {
+            AssistantProvider.claude => _claudeFields(),
+            AssistantProvider.onDevice => _onDeviceFields(),
+            AssistantProvider.homeAssistant => _houseFields(),
+          },
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: OutlinedButton.icon(
@@ -255,18 +313,29 @@ class _AssistantScreenState extends State<AssistantScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             child: Text(
-              _isClaude
-                  ? 'Claude runs on Anthropic\'s servers. Your question and '
+              switch (_provider) {
+                AssistantProvider.claude =>
+                  'Claude runs on Anthropic\'s servers. Your question and '
                       'the system prompt are sent to api.anthropic.com with '
                       'the key you paste; nothing is sent until you add one, '
                       'and there is no account or sign-in — only your key.\n\n'
-                      '$speech Choose Home Assistant to keep everything on a '
-                      'machine you own.'
-                  : 'Your question goes to your own Home Assistant, to the '
+                      '$speech Choose On device to keep everything on the '
+                      'phone, or Home Assistant for a machine you own.',
+                AssistantProvider.onDevice =>
+                  'Gemini Nano runs on this phone, inside Android\'s AICore: '
+                      'your question and its answer never leave it. No key, '
+                      'no account, and it works offline once the model is '
+                      'downloaded — by Android, from Google.\n\n'
+                      'Android lets it answer only while this app is on '
+                      'screen; with the phone in a pocket it may refuse. '
+                      '$whenRefused\n\n$onDeviceSpeech',
+                AssistantProvider.homeAssistant =>
+                  'Your question goes to your own Home Assistant, to the '
                       'agent chosen above, and to nothing else. What that '
                       'agent does with it — answer on its own, or ask a model '
                       'you added to Home Assistant — is set up over there.\n\n'
                       '$speech',
+              },
               style: const TextStyle(fontSize: 12),
             ),
           ),
@@ -304,21 +373,117 @@ class _AssistantScreenState extends State<AssistantScreen> {
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-          child: TextField(
-            controller: _prompt,
-            maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'System prompt',
-              helperText: 'Tone and manner. The size of the lens and your '
-                  'dictation language are always added to it.',
-              helperMaxLines: 3,
-              border: OutlineInputBorder(),
-            ),
+        _promptField(),
+      ];
+
+  /// Tone and manner, shared by Claude and the on-device model.
+  Widget _promptField() => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        child: TextField(
+          controller: _prompt,
+          maxLines: 4,
+          decoration: const InputDecoration(
+            labelText: 'System prompt',
+            helperText: 'Tone and manner. The size of the lens and your '
+                'dictation language are always added to it.',
+            helperMaxLines: 3,
+            border: OutlineInputBorder(),
           ),
         ),
-      ];
+      );
+
+  List<Widget> _onDeviceFields() {
+    final status = _aiStatus;
+    final (icon, title, subtitle) = switch (status) {
+      null => (Icons.hourglass_empty, 'Checking AICore…', ''),
+      AiCoreStatus.available => (
+          Icons.check_circle_outline,
+          'Gemini Nano is ready',
+          'Answers on the phone, offline, with no key.',
+        ),
+      AiCoreStatus.downloadable => (
+          Icons.download_outlined,
+          'Gemini Nano is not downloaded yet',
+          'A one-time download, done by Android. Keep the app open while '
+              'it runs.',
+        ),
+      AiCoreStatus.downloading => (
+          Icons.downloading,
+          'Gemini Nano is downloading',
+          'Android is fetching the model. Check again in a moment.',
+        ),
+      AiCoreStatus.unavailable => (
+          Icons.block,
+          'Not available on this phone',
+          'AICore runs Gemini Nano on recent phones only (Pixel 9 and '
+              'later, Galaxy S25 and later…), with Android and AICore up '
+              'to date and the bootloader locked.',
+        ),
+    };
+    final total = _downloadTotal;
+    String megabytes(int bytes) => '${(bytes / 1e6).round()}';
+
+    return [
+      ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: subtitle.isEmpty ? null : Text(subtitle),
+        trailing: IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: 'Check again',
+          onPressed: _downloading ? null : _loadAiCore,
+        ),
+      ),
+      if (status == AiCoreStatus.downloadable || _downloading)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: _downloading
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LinearProgressIndicator(
+                      value: total > 0
+                          ? (_downloaded / total).clamp(0.0, 1.0)
+                          : null,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      total > 0
+                          ? '${megabytes(_downloaded)} of '
+                              '${megabytes(total)} MB'
+                          : 'Starting the download…',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ],
+                )
+              : FilledButton.icon(
+                  onPressed: _downloadModel,
+                  icon: const Icon(Icons.download),
+                  label: const Text('Download model'),
+                ),
+        ),
+      if (_downloadError != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text(_downloadError!, style: const TextStyle(fontSize: 12)),
+        ),
+      SwitchListTile(
+        value: _claudeFallback,
+        title: const Text('Use Claude when AICore can\'t answer'),
+        subtitle: Text(_apiKey.text.trim().isEmpty
+            ? 'Paste a Claude key under Claude first. Off, the lens says why '
+                'AICore did not answer.'
+            : 'App in the background, model missing, AICore busy: the '
+                'question then goes to Claude, with your key.'),
+        onChanged: (value) async {
+          await _assistant.setClaudeFallback(value);
+          if (mounted) setState(() => _claudeFallback = value);
+        },
+      ),
+      _promptField(),
+    ];
+  }
 
   List<Widget> _houseFields() {
     if (!_houseReady) {
