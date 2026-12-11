@@ -59,8 +59,23 @@ class _GlassesCaptionsCleanup implements CaptionsCleanup {
 /// So the session is noted on disk before the glasses are touched and
 /// struck off once its close was written; [recover], run on every
 /// connection, closes what a session that is no longer running left open.
+///
+/// The app runs two isolates that each hold a link to the glasses: the
+/// interface and the background service. Each one recovers on its own
+/// connections, and only the interface knows a session is running; so the
+/// session also notes, every few seconds, that it is alive, and a note
+/// younger than [aliveWindow] is left alone. Without it, the background
+/// service reconnecting in the middle of captions closed their microphone
+/// and their screen.
 abstract final class CaptionsLease {
   static const String pendingKey = 'live_captions_open';
+  static const String aliveKey = 'live_captions_alive_at';
+
+  /// How long after its last [touch] a session counts as running.
+  static const Duration aliveWindow = Duration(seconds: 20);
+
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
 
   /// A captions session of this run is still open: what it opened is its
   /// own, and nothing is closed behind its back.
@@ -71,17 +86,30 @@ abstract final class CaptionsLease {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(pendingKey, true);
+      await prefs.setInt(aliveKey, clock().millisecondsSinceEpoch);
     } catch (e) {
       debugPrint('CaptionsLease: could not note the session: $e');
+    }
+  }
+
+  /// The session is still running: called every few seconds while it is.
+  static Future<void> touch() async {
+    if (!_held) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(aliveKey, clock().millisecondsSinceEpoch);
+    } catch (e) {
+      debugPrint('CaptionsLease: could not note the session alive: $e');
     }
   }
 
   /// The session ended. [closed]: its close reached the glasses.
   static Future<void> release({required bool closed}) async {
     _held = false;
-    if (!closed) return;
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(aliveKey);
+      if (!closed) return;
       await prefs.remove(pendingKey);
     } catch (e) {
       debugPrint('CaptionsLease: could not strike the session off: $e');
@@ -94,7 +122,18 @@ abstract final class CaptionsLease {
     if (_held) return;
     try {
       final prefs = await SharedPreferences.getInstance();
+      try {
+        // Written by the other isolate: this one's copy may be stale.
+        await prefs.reload();
+      } catch (_) {}
       if (prefs.getBool(pendingKey) != true) return;
+      final alive = prefs.getInt(aliveKey);
+      if (alive != null &&
+          clock().difference(DateTime.fromMillisecondsSinceEpoch(alive)) <
+              aliveWindow) {
+        debugPrint('CaptionsLease: a session is running, left alone');
+        return;
+      }
 
       final glasses = cleanup ?? _GlassesCaptionsCleanup();
       debugPrint('CaptionsLease: closing what a cut-short session left');

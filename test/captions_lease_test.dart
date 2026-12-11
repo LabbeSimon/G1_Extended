@@ -67,6 +67,32 @@ void main() {
     await CaptionsLease.release(closed: true);
   });
 
+  test('a session running in the other isolate is left alone', () async {
+    // The interface holds the session; the background service reconnects.
+    SharedPreferences.setMockInitialValues({
+      CaptionsLease.pendingKey: true,
+      CaptionsLease.aliveKey:
+          DateTime.now().subtract(const Duration(seconds: 5)).millisecondsSinceEpoch,
+    });
+
+    await CaptionsLease.recover(cleanup: glasses);
+
+    expect(glasses.done, isEmpty);
+    expect(await _pending(), isTrue);
+  });
+
+  test('a session whose app died long ago is closed', () async {
+    SharedPreferences.setMockInitialValues({
+      CaptionsLease.pendingKey: true,
+      CaptionsLease.aliveKey:
+          DateTime.now().subtract(const Duration(minutes: 1)).millisecondsSinceEpoch,
+    });
+
+    await CaptionsLease.recover(cleanup: glasses);
+
+    expect(glasses.done, ['0E 00', '39', '18']);
+  });
+
   test('a screen opened since is not closed', () async {
     SharedPreferences.setMockInitialValues({CaptionsLease.pendingKey: true});
     glasses.showing = LensScreen.navigation;
