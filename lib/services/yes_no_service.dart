@@ -347,6 +347,13 @@ class _GlassesVoice {
   bool _stopped = false;
   bool _micOpen = false;
 
+  /// When the last packet arrived. The open microphone streams even
+  /// silence, so a stream that stops after it was heard is a microphone
+  /// closed under the question — an Even AI screen ending, a quick note
+  /// taking it — and the phone takes over then too, not only at the start.
+  DateTime? _lastAudio;
+  bool _handedOver = false;
+
   /// Hands over to the phone, once.
   void _giveUp(String why) {
     if (_heard || _stopped) return;
@@ -417,6 +424,21 @@ class _GlassesVoice {
     if (decoder == null) return;
     final packets = await _receiver.voiceCollector.takePackets();
     if (_stopped) return;
+    final now = DateTime.now();
+    if (packets.isNotEmpty) {
+      _lastAudio = now;
+    } else {
+      final last = _lastAudio;
+      if (_heard &&
+          !_handedOver &&
+          last != null &&
+          now.difference(last) > _firstAudioWithin) {
+        _handedOver = true;
+        debugPrint('YesNo: the glasses microphone went quiet');
+        unawaited(onSilent());
+        return;
+      }
+    }
 
     try {
       var ended = false;
