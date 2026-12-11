@@ -194,7 +194,14 @@ class FeedbackOutbox {
   /// Tries every waiting message, [rejected] ones included only when
   /// [includeRejected] is set (a manual retry). Stops at the first one that
   /// cannot go out: if the network is down, it is down for all of them.
-  Future<({int sent, int left})> flush({bool includeRejected = false}) =>
+  ///
+  /// With [auto], the quiet retry, a message that has already failed
+  /// [maxAutoAttempts] times is skipped: it waits for a manual retry, even
+  /// when another message is due.
+  Future<({int sent, int left})> flush({
+    bool includeRejected = false,
+    bool auto = false,
+  }) =>
       _lock.protect(() async {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setInt(
@@ -203,6 +210,7 @@ class FeedbackOutbox {
         var sent = 0;
         for (final entry in await entries()) {
           if (entry.rejected && !includeRejected) continue;
+          if (auto && entry.attempts >= maxAutoAttempts) continue;
           final result = await _attempt(entry.payload.id);
           if (result == FeedbackSendResult.sent) sent++;
           if (result == FeedbackSendResult.queued) break;
@@ -226,7 +234,7 @@ class FeedbackOutbox {
             retryInterval) {
       return;
     }
-    await flush();
+    await flush(auto: true);
   }
 
   /// One attempt for the entry [id]; updates or removes it. Lock held.

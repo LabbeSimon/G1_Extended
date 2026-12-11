@@ -246,6 +246,29 @@ void main() {
       expect(await outbox.entries(), isEmpty);
     });
 
+    test('flushIfDue leaves alone a message past its automatic attempts',
+        () async {
+      offline = true;
+      await outbox.submit(payload(uuid(1), 'given up'));
+      for (var i = 1; i < FeedbackOutbox.maxAutoAttempts; i++) {
+        await outbox.flush();
+      }
+      expect((await outbox.entries()).single.attempts,
+          FeedbackOutbox.maxAutoAttempts);
+      await outbox.submit(payload(uuid(2), 'fresh'));
+
+      offline = false;
+      requests.clear();
+      await outbox.flushIfDue(
+          now: DateTime.now().add(const Duration(hours: 2)));
+
+      final posted = requests
+          .where((r) => r.method == 'POST')
+          .map((r) => (jsonDecode(r.body) as Map)['message']);
+      expect(posted, ['fresh']);
+      expect((await outbox.entries()).single.payload.id, uuid(1));
+    });
+
     test('flushIfDue does nothing with an empty outbox', () async {
       await outbox.flushIfDue();
       expect(requests, isEmpty);
