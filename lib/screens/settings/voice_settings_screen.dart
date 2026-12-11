@@ -272,10 +272,11 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Text(
-              'Hold the temple that starts Even AI and speak: the app '
-              'records while you hold and transcribes when you let go. A '
-              'hold on the other temple records the glasses\' own quick '
-              'note, which the app fetches and turns into a note.\n\n'
+              'Hold the left temple and ask: the app records while you '
+              'hold, transcribes when you let go and sends the question to '
+              'the assistant. Hold the right temple to dictate a note: the '
+              'glasses record it, and the app fetches it, transcribes it '
+              'and files it under Notes and Dictation.\n\n'
               'Single taps only reach the app on its own text pages (an '
               'answer, a question, the music card, the teleprompter). On '
               'the dashboard, a notification or the idle lens the glasses '

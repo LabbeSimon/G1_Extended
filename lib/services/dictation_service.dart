@@ -13,6 +13,7 @@ import 'package:g1_extended/services/home_assistant_service.dart';
 import 'package:g1_extended/services/notes_library.dart';
 import 'package:g1_extended/services/voice_command_runner.dart';
 import 'package:g1_extended/services/voice_commands.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 /// A single piece of dictated text, kept on the device.
 class Dictation {
@@ -58,15 +59,107 @@ class Dictation {
 
 enum DictationSource { glasses, phone }
 
-/// Receives recognised speech and does the two useful things with it:
-/// shows it on the glasses so the wearer can confirm what was heard, and
-/// keeps it in a local history they can read back on the phone.
-///
-/// This is where the AI assistant used to sit. Everything now stays on device.
+/// Where a question from the left temple's hold goes.
+sealed class QuestionRoute {
+  const QuestionRoute();
+}
+
+/// Something the phone does itself: reply, dial, the forecast, the house.
+class QuestionCommand extends QuestionRoute {
+  const QuestionCommand(this.command);
+  final VoiceCommandMatch command;
+}
+
+/// The assistant chosen in the settings: Claude, AICore or Home Assistant.
+class QuestionForAssistant extends QuestionRoute {
+  const QuestionForAssistant();
+}
+
+/// Home Assistant's conversation agent, connected with the assistant off.
+class QuestionForHouse extends QuestionRoute {
+  const QuestionForHouse();
+}
+
+/// Nobody to ask: the lens says so and the question is kept.
+class QuestionWithNoAssistant extends QuestionRoute {
+  const QuestionWithNoAssistant();
+}
+
+/// Asks an assistant [question]; [progress] and [isCurrent] as in
+/// [AssistantService.ask].
+typedef AskAssistant = Future<AssistantResult> Function(
+  String question,
+  void Function(String lensText) progress,
+  bool Function() isCurrent,
+);
+
+/// What [DictationService] reaches outside itself for. Replaced in tests,
+/// so where a transcript goes can be checked without glasses, a network or
+/// a key.
+@visibleForTesting
+class DictationOutlets {
+  const DictationOutlets({
+    this.assistantConfigured = _assistantConfigured,
+    this.houseConfigured = _houseConfigured,
+    this.askAssistant = _askAssistant,
+    this.askHouse = _askHouse,
+    this.runCommand = _runCommand,
+    this.showText = _showText,
+    this.closeLens = _closeLens,
+  });
+
+  final Future<bool> Function() assistantConfigured;
+  final Future<bool> Function() houseConfigured;
+  final AskAssistant askAssistant;
+  final AskAssistant askHouse;
+  final Future<String> Function(VoiceCommandMatch command) runCommand;
+  final Future<void> Function(String text) showText;
+  final Future<void> Function() closeLens;
+
+  static Future<bool> _assistantConfigured() =>
+      AssistantService.singleton.isConfigured();
+
+  static Future<bool> _houseConfigured() =>
+      HomeAssistantService.singleton.isConfigured();
+
+  static Future<AssistantResult> _askAssistant(String question,
+          void Function(String) progress, bool Function() isCurrent) =>
+      AssistantService.singleton
+          .ask(question, onProgress: progress, isCurrent: isCurrent);
+
+  static Future<AssistantResult> _askHouse(String question,
+          void Function(String) progress, bool Function() isCurrent) =>
+      AssistantService.singleton.askHomeAssistant(question,
+          onProgress: progress, isCurrent: isCurrent);
+
+  static Future<String> _runCommand(VoiceCommandMatch command) =>
+      VoiceCommandRunner.singleton.run(command);
+
+  static Future<void> _showText(String text) =>
+      BluetoothManager.singleton.sendPriorityText(text);
+
+  static Future<void> _closeLens() async {
+    if (!await EvenAiScreen.singleton.close()) {
+      // The lens still shows the AI screen or the text: no session to end
+      // (a text sent outside one, which status 0 does not close), or one
+      // that would not end. `18` closes either.
+      await BluetoothManager.singleton
+          .sendCommandToGlasses(ClearScreen.buildCommand());
+    }
+  }
+}
+
+/// Receives recognised speech and sends it where the gesture meant it to
+/// go: the left temple's hold asks the assistant, the right temple's
+/// QuickNote becomes a note. Either way it is kept in a local history the
+/// wearer can read back on the phone.
 class DictationService {
   DictationService._internal();
   static final DictationService singleton = DictationService._internal();
   factory DictationService() => singleton;
+
+  @visibleForTesting
+  DictationOutlets outlets = const DictationOutlets();
 
   static const String _boxName = 'dictations';
 
@@ -96,14 +189,15 @@ class DictationService {
   /// Emits every new dictation as it is captured.
   Stream<Dictation> get stream => _controller.stream;
 
-  /// Handles a finished transcript: display it, then remember it.
+  /// Handles a finished transcript.
   ///
-  /// When an assistant is configured, the transcript is a question
-  /// rather than a note, and the answer is what reaches the lens.
+  /// The hold that captured it decides where it goes: the left temple's
+  /// (the live capture, and the wake word) asks the assistant; the right
+  /// temple's, the firmware's QuickNote fetched afterwards, is a note
+  /// ([saveAsNote]) and never reaches an assistant.
   Future<void> record(
     String text, {
     DictationSource source = DictationSource.glasses,
-    bool showOnGlasses = true,
     bool saveAsNote = false,
     String? recordingId,
     bool interactive = true,
@@ -126,45 +220,56 @@ class DictationService {
       return;
     }
 
-    // Anything the phone can do itself is done here rather than sent to a
-    // model: it is faster, works without a network, and replying to a message
-    // is not something a model could do at all.
-    final command = VoiceCommands.parse(trimmed);
-    if (command != null && await _isActionable(command)) {
-      await _runCommand(command);
-      return;
+    switch (await routeQuestion(trimmed)) {
+      case QuestionCommand(:final command):
+        await _runCommand(command);
+      case QuestionForAssistant():
+        await _askAndShow(
+            trimmed, source, recordingId, outlets.askAssistant);
+      case QuestionForHouse():
+        await _askAndShow(trimmed, source, recordingId, outlets.askHouse);
+      case QuestionWithNoAssistant():
+        // Nobody to ask. The lens says so rather than showing the words
+        // back, which looked like the hold had done its job; the question
+        // is kept, so nothing said is lost.
+        await _show(LensText.noAssistant.text, clearAfter: interactive);
+        await _remember(Dictation(
+          text: trimmed,
+          capturedAt: DateTime.now(),
+          source: source,
+          recordingId: recordingId,
+        ));
+    }
+  }
+
+  /// Where a question goes. The left temple's hold always asks.
+  ///
+  /// Only what the phone does itself, and a model could not, is done here
+  /// without one: reply to a message, dial, the forecast it already has,
+  /// clearing the lens, the house when it is connected. A phrase that
+  /// starts like a note ("note que…", "remember…") is a question like any
+  /// other: notes are the right temple's.
+  @visibleForTesting
+  Future<QuestionRoute> routeQuestion(String text) async {
+    final command = VoiceCommands.parse(text);
+    if (command != null &&
+        command.kind != VoiceCommandKind.note &&
+        await _isActionable(command)) {
+      return QuestionCommand(command);
     }
 
-    if (await AssistantService.singleton.isConfigured()) {
-      await _askAssistant(trimmed, source);
-      return;
+    // Claude, AICore or Home Assistant, as chosen in the settings.
+    if (await outlets.assistantConfigured()) {
+      return const QuestionForAssistant();
     }
 
     // Home Assistant's conversation agent is a general assistant, not a
     // switch panel: with an LLM behind it, it answers a question as readily
-    // as it turns off a lamp. Reaching it only through the imperative
-    // triggers above — "allume", "turn off", "is the" — threw that away.
-    // Every actual question fell straight past it to be shown as plain
-    // text, which is exactly what "the assistant does nothing" looks like
-    // from the outside when a house is the only thing configured.
-    if (await HomeAssistantService.singleton.isConfigured()) {
-      await _askHouse(trimmed, source);
-      return;
-    }
+    // as it turns off a lamp. Connected with the assistant off, it is the
+    // one asked rather than nobody.
+    if (await outlets.houseConfigured()) return const QuestionForHouse();
 
-    final entry = Dictation(
-      text: trimmed,
-      capturedAt: DateTime.now(),
-      source: source,
-      recordingId: recordingId,
-    );
-
-    if (showOnGlasses) {
-      await _show(trimmed, clearAfter: interactive);
-    }
-
-    await _persist(entry);
-    if (!_controller.isClosed) _controller.add(entry);
+    return const QuestionWithNoAssistant();
   }
 
   Future<void> _saveAsNote(
@@ -173,7 +278,7 @@ class DictationService {
     String? recordingId,
     bool interactive = true,
   ]) async {
-    final note = await NotesLibrary.singleton.create(
+    await NotesLibrary.singleton.create(
       title: 'Note',
       body: text,
       // A slot if one is going spare; never at the cost of evicting
@@ -181,22 +286,25 @@ class DictationService {
       pinIfPossible: true,
     );
 
-    // Confirmation on the lens, saying where it went. "Noted" alone would
-    // leave the wearer unsure whether it reached the glasses' slots or only
-    // the phone — which decides whether they can call it back up later.
-    final where = note.pinnedSlot != null
-        ? LensText.notedInSlot.fill({'slot': note.pinnedSlot})
-        : LensText.notedOnPhone.text;
     // A note fetched in the background was not asked for at this moment:
     // closing the lens after it could end whatever the wearer is doing.
-    await _show('$where\n$text', clearAfter: interactive);
+    // Its text page closes by itself (status 0x40).
+    await _show(noteConfirmation(text), clearAfter: interactive);
 
-    await _persist(Dictation(
+    await _remember(Dictation(
       text: text,
       capturedAt: DateTime.now(),
       source: source,
       recordingId: recordingId,
     ));
+  }
+
+  /// "Note saved", then the start of the note: two lines of it at most.
+  @visibleForTesting
+  static String noteConfirmation(String text) {
+    final start = LensLayout.fit(text,
+        width: LensZone.screen.width, maxLines: LensZone.screen.lines);
+    return '${LensText.noteSaved.text}\n$start';
   }
 
   /// Whether a recognised command can actually be carried out.
@@ -207,50 +315,21 @@ class DictationService {
   /// it — than answered with a setup instruction nobody asked for.
   Future<bool> _isActionable(VoiceCommandMatch command) async {
     if (command.kind != VoiceCommandKind.house) return true;
-    return HomeAssistantService.singleton.isConfigured();
+    return outlets.houseConfigured();
   }
 
   Future<void> _runCommand(VoiceCommandMatch command) async {
-    final outcome = await VoiceCommandRunner.singleton.run(command);
+    final outcome = await outlets.runCommand(command);
     if (outcome.isEmpty) return;
 
     await _show(outcome);
 
-    await _persist(Dictation(
+    await _remember(Dictation(
       text: outcome,
       capturedAt: DateTime.now(),
       source: DictationSource.glasses,
     ));
   }
-
-  /// Sends the transcript on and shows the answer.
-  ///
-  /// The question goes up on the lens first: a local model can take several
-  /// seconds, and a display that stays blank looks like the touchpad did not
-  /// register the press.
-  Future<void> _askAssistant(String question, DictationSource source) =>
-      _askAndShow(question, source, (progress, isCurrent) async {
-        final result = await AssistantService.singleton
-            .ask(question, onProgress: progress, isCurrent: isCurrent);
-        return switch (result) {
-          AssistantAnswer(:final text) => text,
-          AssistantFailure(:final reason) => reason,
-        };
-      });
-
-  Future<void> _askHouse(String question, DictationSource source) =>
-      _askAndShow(question, source, (progress, isCurrent) async {
-        // The same path the assistant takes: Claude when Home Assistant
-        // has it, and the thread kept for a follow-up.
-        final result = await AssistantService.singleton.askHomeAssistant(
-            question,
-            onProgress: progress,
-            isCurrent: isCurrent);
-        return switch (result) {
-          AssistantAnswer(:final text) => text,
-          AssistantFailure(:final reason) => reason,
-        };
-      });
 
   /// Bumped by every capture the wearer starts. An answer that arrives for
   /// an older one is kept in the history but not shown: it would land in
@@ -289,7 +368,7 @@ class DictationService {
   Future<void> _show(String text, {bool clearAfter = true}) async {
     final token = ++_displayToken;
     try {
-      await BluetoothManager.singleton.sendPriorityText(text);
+      await outlets.showText(text);
     } catch (e) {
       debugPrint('DictationService: could not display on glasses: $e');
       return;
@@ -300,24 +379,23 @@ class DictationService {
   }
 
   void _scheduleClose(int token, Duration after) {
+    final close = outlets.closeLens;
     Future.delayed(after, () async {
       // A newer message, or a new question, took the lens meanwhile.
       if (token != _displayToken) return;
       try {
-        if (!await EvenAiScreen.singleton.close()) {
-          // The lens still shows the AI screen or the text: no session to
-          // end (a text sent outside one, which status 0 does not close),
-          // or one that would not end. `18` closes either.
-          await BluetoothManager.singleton
-              .sendCommandToGlasses(ClearScreen.buildCommand());
-        }
+        await close();
       } catch (e) {
         debugPrint('DictationService: could not close the lens: $e');
       }
     });
   }
 
-  /// Shows the question on the lens, waits for [answer], shows the reply.
+  /// Shows the question on the lens, asks [ask], shows the reply.
+  ///
+  /// The question goes up first: a local model can take several seconds,
+  /// and a display that stays blank looks like the touchpad did not
+  /// register the press.
   ///
   /// Shared by both assistants: which one is asked changes where the
   /// sentence goes, not what the wearer sees happen. The failure text is
@@ -326,15 +404,13 @@ class DictationService {
   /// return leaves them tapping the temple again.
   ///
   /// The assistant may stop to ask the wearer a yes/no question; once they
-  /// have answered, [answer] reports a line saying what was heard, which
+  /// have answered, [ask] reports a line saying what was heard, which
   /// stays up — not closed — while the assistant carries on.
   Future<void> _askAndShow(
     String question,
     DictationSource source,
-    Future<String> Function(
-      void Function(String lensText) progress,
-      bool Function() isCurrent,
-    ) answer,
+    String? recordingId,
+    AskAssistant ask,
   ) async {
     final session = _session;
 
@@ -346,13 +422,18 @@ class DictationService {
       if (session == _session) unawaited(_show(lensText, clearAfter: false));
     }
 
-    final text = await answer(progress, () => session == _session);
+    final result = await ask(question, progress, () => session == _session);
+    final text = switch (result) {
+      AssistantAnswer(:final text) => text,
+      AssistantFailure(:final reason) => reason,
+    };
     if (session == _session) await _show(text);
 
-    await _persist(Dictation(
+    await _remember(Dictation(
       text: '$question\n$text',
       capturedAt: DateTime.now(),
       source: source,
+      recordingId: recordingId,
     ));
   }
 
@@ -369,6 +450,12 @@ class DictationService {
   Future<void> clearHistory() async {
     final box = await _openBox();
     await box.clear();
+  }
+
+  /// Keeps [entry] and tells whoever watches the history.
+  Future<void> _remember(Dictation entry) async {
+    await _persist(entry);
+    if (!_controller.isClosed) _controller.add(entry);
   }
 
   Future<void> _persist(Dictation entry) async {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/services/experimental_features.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/screens/settings/about_screen.dart';
 import 'package:g1_extended/screens/settings/assistant_screen.dart';
@@ -35,6 +36,8 @@ class GlassesSettingsPage extends StatefulWidget {
 }
 
 class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
+  /// Music stays out of the list until it works on real glasses.
+  bool _experimental = false;
   bool _isGlassesDisplayEnabled = true;
   G1BatteryStatus _batteryStatus = G1BatteryStatus(lastUpdated: DateTime.now());
   StreamSubscription<G1BatteryStatus>? _batterySubscription;
@@ -46,6 +49,9 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
   void initState() {
     super.initState();
     _loadGlassesDisplayPreference();
+    ExperimentalFeatures.isEnabled().then((on) {
+      if (mounted) setState(() => _experimental = on);
+    });
     if (BluetoothManager.singleton.isConnected) {
       BluetoothManager.singleton.requestBatteryInfo().ignore();
     }
@@ -380,6 +386,7 @@ class _GlassesSettingsPageState extends State<GlassesSettingsPage> {
         subtitle: 'Which apps reach the lens.',
         builder: (_) => const NotificationSettingsPage(),
       ),
+      if (_experimental)
       _SettingsEntry(
         pixels: PixelArtwork.waveform,
         title: 'Music',

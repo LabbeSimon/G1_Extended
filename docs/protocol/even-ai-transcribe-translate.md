@@ -306,6 +306,7 @@ Everything in this section is [analysed] unless marked otherwise.
 - Left arm: starts Even AI. If both arms are connected to the phone, the left arm sends `F5 17`, and the right arm then opens its microphone by itself and streams `F1`: no `0E` is needed (a `0E 01` is accepted and changes nothing). Otherwise nothing is sent and the microphone is not opened.
 - Left release: `F5 18` from the left arm. **The release does not close the microphone.** It stays open while the Even AI screen is up, and that screen can reopen it when it refreshes, until its 20 s watchdog (no `54`/`55`/`56`), an exit, or a `0E 00`. Exact moment of each refresh: [not established].
 - Older Even AI flow: the right arm sends `F5 18` and closes the microphone when it ends.
+- This app: left long press = a question for the assistant (live `F1` capture, transcribed on the release); right long press = a dictated note (the QuickNote, downloaded through `21` / `1E`, transcribed and filed as a note, never sent to the assistant). The right long press cannot be taken live: it sends nothing until the recording is in flash.
 
 # 6. Feature exit / start coordination (0x18, 0x50, 0x51) (certain unless noted)
 

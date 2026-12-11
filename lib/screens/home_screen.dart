@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:g1_extended/services/experimental_features.dart';
 import 'package:g1_extended/models/dashboard/dashboard.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/models/g1/case_battery.dart';
@@ -133,6 +134,9 @@ class _HomeScreenState extends State<HomeScreen>
     WidgetsBinding.instance.addObserver(this);
     _loadInstalledExtensions();
     _loadAssistant();
+    ExperimentalFeatures.isEnabled().then((on) {
+      if (mounted) setState(() => _experimental = on);
+    });
 
     _clock = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) setState(() => _now = DateTime.now());
@@ -784,6 +788,10 @@ class _HomeScreenState extends State<HomeScreen>
     });
   }
 
+  /// Live captions stay off the home screen until they work on real
+  /// glasses; see [ExperimentalFeatures].
+  bool _experimental = false;
+
   Future<void> _loadInstalledExtensions() async {
     final installed = await ExtensionsService.singleton.installed();
     if (mounted) setState(() => _installedExtensions = installed.length);
@@ -796,11 +804,12 @@ class _HomeScreenState extends State<HomeScreen>
         label: 'Quick note',
         builder: (_) => const QuickNoteScreen(),
       ),
-      _Action(
-        pixels: PixelArtwork.captions,
-        label: 'Live captions',
-        builder: (_) => const LiveCaptionsScreen(),
-      ),
+      if (_experimental)
+        _Action(
+          pixels: PixelArtwork.captions,
+          label: 'Live captions',
+          builder: (_) => const LiveCaptionsScreen(),
+        ),
       _Action(
         pixels: PixelArtwork.list,
         label: 'Teleprompter',

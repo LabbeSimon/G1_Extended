@@ -2,6 +2,7 @@ import 'package:android_package_manager/android_package_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 
+import 'package:g1_extended/services/experimental_features.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/navigation_service.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
@@ -30,6 +31,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   bool _navigation = true;
   bool _nativeNavigation = true;
   bool _nowPlaying = true;
+  bool _experimental = false;
   bool _noteSlot = true;
 
   @override
@@ -44,6 +46,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     _nativeNavigation =
         await NavigationService.singleton.isNativeEnabled();
     _nowPlaying = await NowPlayingService.singleton.isEnabled();
+    _experimental = await ExperimentalFeatures.isEnabled();
     _noteSlot = await BluetoothManager().isNotificationNoteSlotEnabled();
 
     try {
@@ -122,6 +125,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
+                if (_experimental) ...[
                 SwitchListTile(
                   value: _navigation,
                   title: const Text('Turn-by-turn directions'),
@@ -162,6 +166,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                     if (mounted) setState(() => _nowPlaying = value);
                   },
                 ),
+                ],
                 SwitchListTile(
                   value: _noteSlot,
                   title: const Text('Last notification as a note'),
