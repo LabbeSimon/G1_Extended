@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:g1_extended/main.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/update_service.dart';
 import 'package:g1_extended/services/speedometer_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
@@ -304,6 +305,13 @@ class BluetoothBackgroundService {
       await initHiveForThisIsolate();
     } catch (e) {
       debugPrint('BluetoothBackgroundService: storage unavailable: $e');
+    }
+    // This isolate lays out what the glasses show, the assistant's answers
+    // and questions included: it needs the width the wearer chose.
+    try {
+      await LensTextWidth.load();
+    } catch (e) {
+      debugPrint('BluetoothBackgroundService: no lens width: $e');
     }
 
     // Initialize Bluetooth Manager and Receiver with error handling

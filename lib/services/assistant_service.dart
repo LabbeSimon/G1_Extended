@@ -380,6 +380,8 @@ class AssistantService {
   }) async {
     final trimmed = question.trim();
     if (trimmed.isEmpty) return const AssistantFailure('Nothing was heard');
+    // Set on the app's screens, perhaps in another isolate than this one.
+    await LensTextWidth.load();
 
     return switch (await provider()) {
       AssistantProvider.claude => _askClaude(trimmed, onProgress),

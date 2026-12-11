@@ -88,7 +88,7 @@ class YesNoService {
     String question, {
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    final width = LensTextWidth.current;
+    final width = await LensTextWidth.load();
     final text = GlassesText.prepare(question);
     if (!YesNoPrompt.fitsWhole(text, width: width)) {
       debugPrint('YesNo: question too long for the lens, not asked');

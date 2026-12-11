@@ -25,9 +25,21 @@ abstract final class LensTextWidth {
   /// What the sender should use right now.
   static int get current => _cached;
 
-  /// Reads the stored width into the cache. Call once at startup.
+  /// Reads the stored width into the cache: at startup in each isolate,
+  /// and again before a question or an answer is laid out.
+  ///
+  /// Re-read from storage, not from this isolate's copy: the width is set
+  /// in the app's screens, and the background service that holds the
+  /// glasses — where a dictation is answered — is another isolate. It never
+  /// loaded the width at all, and laid every question out for forty
+  /// columns whatever was chosen.
   static Future<int> load() async {
     final prefs = await SharedPreferences.getInstance();
+    try {
+      await prefs.reload();
+    } catch (_) {
+      // The copy already in memory is still the best guess.
+    }
     final stored = prefs.getInt(_key);
     _cached = _sane(stored) ? stored! : TextMessage.charsPerLine;
     return _cached;
