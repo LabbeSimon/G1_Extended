@@ -1,8 +1,8 @@
 // ignore_for_file: non_constant_identifier_names
 
-import 'dart:math';
 import 'dart:typed_data';
 import 'package:g1_extended/models/g1/hash_commands.dart';
+import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
 /// The glasses' language ids for their translation screen, as the official
@@ -103,29 +103,38 @@ class Translate {
       {int width = LensLayout.captionWidth}) {
     final lines =
         LensLayout.wrap(text.replaceAll(RegExp(r'\s+'), ' ').trim(), width);
-    final kept = lines.length > maxLines
+    var kept = lines.length > maxLines
         ? lines.sublist(lines.length - maxLines)
         : lines;
+    // The screen appends every packet to a 480-byte area with no bound
+    // (analysed in firmware 1.6.6): the oldest lines go first.
+    while (kept.length > 1 &&
+        HashCommands.encode(kept.join('\r')).length >
+            TextMessage.maxMessageBytes) {
+      kept = kept.sublist(1);
+    }
     return kept.join('\r');
   }
 
   /// `cmd seq count index newScreen posHi posLo` then the text. A new screen
   /// value of 0 redraws the whole area, so the position stays 0.
+  ///
+  /// Never more than [TextMessage.maxMessageBytes] in all, the packets cut
+  /// between two characters, for the same reasons as 0x4E.
   static List<Uint8List> _textFrames(int command, int seq, String text) {
-    final bytes = HashCommands.encode(text);
-    final count = max(1, (bytes.length + _chunk - 1) ~/ _chunk);
+    final chunks =
+        TextMessage.utf8Chunks(TextMessage.utf8Capped(text), size: _chunk);
     return [
-      for (var i = 0; i < count; i++)
+      for (var i = 0; i < chunks.length; i++)
         Uint8List.fromList([
           command,
           seq & 0xFF,
-          count,
+          chunks.length,
           i,
           0x00,
           0x00,
           0x00,
-          ...bytes.sublist(min(i * _chunk, bytes.length),
-              min((i + 1) * _chunk, bytes.length)),
+          ...chunks[i],
         ]),
     ];
   }

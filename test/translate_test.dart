@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/models/g1/translate.dart';
 import 'package:g1_extended/utils/lens_font.dart';
 
@@ -43,6 +44,25 @@ void main() {
     expect([for (final f in frames) f[3]], [0, 1, 2]);
     expect([for (final f in frames) f.length - 7], [193, 193, 14]);
     expect(frames.first.sublist(4, 7), [0, 0, 0], reason: 'full redraw');
+  });
+
+  test('the screen never gets more than it survives, cut between characters',
+      () {
+    // Every packet is appended to a 480-byte area with no bound (analysed
+    // in firmware 1.6.6).
+    final frames = frFromEn().buildTranslatedCommand('été ' * 300);
+    final total = frames.fold<int>(0, (sum, f) => sum + f.length - 7);
+    expect(total, lessThanOrEqualTo(TextMessage.maxMessageBytes));
+    for (final frame in frames) {
+      expect(() => utf8.decode(frame.sublist(7)), returnsNormally);
+    }
+  });
+
+  test('a caption in a wide script drops its oldest lines to stay small', () {
+    final laid = Translate.layout('你好世界' * 100);
+    expect(utf8.encode(laid).length,
+        lessThanOrEqualTo(TextMessage.maxMessageBytes));
+    expect(laid.endsWith('界'), isTrue);
   });
 
   test('a caption is wrapped and only its last five lines are kept', () {

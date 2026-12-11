@@ -79,7 +79,6 @@ class TextMessage {
 
   /// [text] as UTF-8, `#` commands neutralized (see [HashCommands]), cut
   /// to [limit] bytes between two characters.
-  @visibleForTesting
   static List<int> utf8Capped(String text, {int limit = maxMessageBytes}) {
     final bytes = HashCommands.encode(text);
     if (bytes.length <= limit) return bytes;
@@ -108,7 +107,6 @@ class TextMessage {
   /// Analysed in firmware 1.6.6: its UTF-8 decoder reads a cut sequence as a
   /// different, drawable character ("À", "₀"), so a packet boundary inside
   /// a character could show one.
-  @visibleForTesting
   static List<List<int>> utf8Chunks(List<int> bytes,
       {int size = packetTextBytes}) {
     final chunks = <List<int>>[];
