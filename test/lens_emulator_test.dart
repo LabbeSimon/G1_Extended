@@ -255,22 +255,27 @@ void main() {
   });
 
   group('Framebuffer', () {
-    test("the text column is the firmware's 472 pixels, centred", () {
-      expect(LensFramebuffer.textLeft, 52);
-      expect(LensFramebuffer.textLeft + LensFramebuffer.textWidth, 524);
+    test("the firmware's frame buffer and its text box", () {
+      // Analysed in firmware 1.6.6, verified in emulation: 640 by 200,
+      // Even AI text from x 120 to 592, from y 32.
+      expect(LensFramebuffer.width, 640);
+      expect(LensFramebuffer.height, 200);
+      expect(LensFramebuffer.textLeft, 120);
+      expect(LensFramebuffer.textLeft + LensFramebuffer.textWidth, 592);
+      expect(LensFramebuffer.originY, 32);
     });
 
     test('a filled row is seen, and its position is known', () {
-      final frame = LensFramebuffer()..fillRect(0, 10, 576, 1);
+      final frame = LensFramebuffer()..fillRect(0, 40, 576, 1);
 
       expect(frame.lit, 576);
-      expect(frame.lastLitRow, 10);
+      expect(frame.lastLitRow, 40);
       expect(frame.spillsOutsideTextColumn, isTrue);
     });
 
     test('drawing inside the text column does not count as spill', () {
       final frame = LensFramebuffer()
-        ..fillRect(LensFramebuffer.textLeft, 0, LensFramebuffer.textWidth, 4);
+        ..fillRect(LensFramebuffer.textLeft, 32, LensFramebuffer.textWidth, 4);
 
       expect(frame.spillsOutsideTextColumn, isFalse);
     });
