@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/models/yes_no.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
@@ -380,11 +381,11 @@ void main() {
       await lease.lower();
       expect(glasses.degrees, HeadUpAngleLease.defaultQuestionAngle);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), 30);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNotNull);
 
       await lease.restore();
       expect(glasses.degrees, 30);
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), isNull);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNull);
     });
 
     test('an angle already low enough is not touched', () async {
@@ -393,6 +394,36 @@ void main() {
       await lease.lower();
       await lease.restore();
       expect(glasses.writes, isEmpty);
+    });
+
+    test('the level byte comes back with the angle, not 01', () async {
+      final glasses = _FakeAngle(30, level: 2);
+      final lease = HeadUpAngleLease(control: glasses);
+      await lease.lower();
+      expect(glasses.level, 1);
+      await lease.restore();
+      expect((glasses.degrees, glasses.level), (30, 2));
+
+      // The same after a crash, from the note on disk.
+      final again = _FakeAngle(40, level: 0);
+      await HeadUpAngleLease(control: again).lower();
+      await HeadUpAngleLease.recover(control: again);
+      expect((again.degrees, again.level), (40, 0));
+    });
+
+    test('a level the glasses will not report: the angle is not touched',
+        () async {
+      final glasses = _FakeAngle(30, level: null);
+      await HeadUpAngleLease(control: glasses).lower();
+      expect(glasses.writes, isEmpty);
+    });
+
+    test('a note left by an older version is still restored', () async {
+      SharedPreferences.setMockInitialValues(
+          {HeadUpAngleLease.pendingKey: 35});
+      final glasses = _FakeAngle(12);
+      await HeadUpAngleLease.recover(control: glasses);
+      expect((glasses.degrees, glasses.level), (35, 1));
     });
 
     test('an angle the glasses will not report is not touched', () async {
@@ -410,7 +441,7 @@ void main() {
       await HeadUpAngleLease.recover(control: glasses);
       expect(glasses.degrees, 40);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), isNull);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNull);
     });
 
     test('the next question trusts the note on disk, not the lowered angle',
@@ -430,7 +461,7 @@ void main() {
       glasses.reachable = false;
       await lease.restore();
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), 30);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNotNull);
     });
 
     test('watching the head lowers the angle, and stopping restores it',
@@ -767,20 +798,23 @@ class _FakeChannel implements YesNoChannel {
 }
 
 class _FakeAngle implements HeadUpAngleControl {
-  _FakeAngle(this.degrees);
+  _FakeAngle(this.degrees, {this.level = 1});
 
   int? degrees;
+  int? level;
   bool reachable = true;
   final writes = <int>[];
 
   @override
-  Future<int?> read() async => degrees;
+  Future<HeadUpAngle?> read() async =>
+      degrees == null ? null : HeadUpAngle(degrees!, level: level);
 
   @override
-  Future<bool> write(int value) async {
+  Future<bool> write(HeadUpAngle value) async {
     if (!reachable) return false;
-    writes.add(value);
-    degrees = value;
+    writes.add(value.degrees);
+    degrees = value.degrees;
+    level = value.level;
     return true;
   }
 }

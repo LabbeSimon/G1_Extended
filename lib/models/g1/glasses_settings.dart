@@ -92,25 +92,34 @@ class HeadUpAngle {
 
   final int degrees;
 
-  const HeadUpAngle(this.degrees);
+  /// The second byte of `0B`, 0 to 2. Analysed in the firmware 1.6.6, it
+  /// moves the threshold (about −3.5° at 0, none at 1, +7° at 2) and is
+  /// saved in flash with the angle. Null when the glasses did not say; 1,
+  /// the factory value, is then what is written.
+  final int? level;
 
-  /// `0B <angle> 01` — send to the right arm.
+  const HeadUpAngle(this.degrees, {this.level});
+
+  static const int defaultLevel = 0x01;
+
+  /// `0B <angle> <level>` — send to the right arm.
   Uint8List buildSetCommand() => Uint8List.fromList([
         SettingsCommands.setHeadUpAngle,
         degrees.clamp(0, maxDegrees),
-        0x01,
+        level ?? defaultLevel,
       ]);
 
   static Uint8List buildGetCommand() =>
       Uint8List.fromList([SettingsCommands.getHeadUpAngle]);
 
-  /// Response is `32 <status> <angle> <level>`: the official app reads the
-  /// angle at byte 2 and a small level (0 to 2) at byte 3.
+  /// Response is `32 <status> <angle> <level>`: the angle at byte 2 and
+  /// the level of [level] at byte 3 (analysed in the firmware 1.6.6).
   static HeadUpAngle? parseResponse(List<int> data) {
     if (data.length < 3 || data[0] != SettingsCommands.getHeadUpAngle) {
       return null;
     }
-    return HeadUpAngle(data[2].clamp(0, maxDegrees));
+    final level = data.length > 3 && data[3] <= 2 ? data[3] : null;
+    return HeadUpAngle(data[2].clamp(0, maxDegrees), level: level);
   }
 }
 

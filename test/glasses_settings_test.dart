@@ -43,6 +43,13 @@ void main() {
           HeadUpAngle.maxDegrees);
     });
 
+    test('keeps the level byte, read and written', () {
+      final read = HeadUpAngle.parseResponse([0x32, 0x6D, 0x1E, 0x02]);
+      expect(read?.level, 2);
+      expect(read?.buildSetCommand(), [0x0B, 30, 0x02]);
+      expect(HeadUpAngle.parseResponse([0x32, 0x6D, 0x1E])?.level, isNull);
+    });
+
     test('reads the angle at byte 2, as the official app does', () {
       expect(HeadUpAngle.parseResponse([0x32, 0xC9, 0x1E, 0x01])?.degrees, 30);
     });

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/g1/glass.dart';
+import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/head_gestures.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
@@ -476,12 +477,13 @@ class _FakeAngle implements HeadUpAngleControl {
   final writes = <int>[];
 
   @override
-  Future<int?> read() async => degrees;
+  Future<HeadUpAngle?> read() async =>
+      degrees == null ? null : HeadUpAngle(degrees!, level: 1);
 
   @override
-  Future<bool> write(int value) async {
-    writes.add(value);
-    degrees = value;
+  Future<bool> write(HeadUpAngle value) async {
+    writes.add(value.degrees);
+    degrees = value.degrees;
     return true;
   }
 }
