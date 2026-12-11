@@ -17,11 +17,13 @@ import 'package:g1_extended/services/voice_data_collector.dart';
 import 'package:g1_extended/services/voice_recordings.dart';
 import 'package:g1_extended/services/yes_no_service.dart';
 import 'package:g1_extended/utils/lc3.dart';
+import 'package:g1_extended/utils/speech_endpoint.dart';
 import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'package:g1_extended/services/vosk_model_manager.dart';
+import 'package:g1_extended/services/wake_word_service.dart';
 
 export 'package:g1_extended/services/voice_data_collector.dart';
 
@@ -204,6 +206,7 @@ class BluetoothReciever {
     // Update _isListening based on status if needed, e.g., 'listening', 'notListening', 'done'
     if (status == 'done' || status == 'notListening') {
       _isListening = false;
+      unawaited(WakeWordService.singleton.resume());
     } else if (status == 'listening') {
       _isListening = true;
     }
@@ -383,6 +386,11 @@ class BluetoothReciever {
   /// True while a touchpad-initiated capture is running.
   bool _isCapturing = false;
 
+  /// Whether the running capture listens through the glasses microphone.
+  /// Fixed when it starts: the wake word's always does, whatever the hold's
+  /// setting, and a setting changed meanwhile must not switch the ending.
+  bool _captureOnGlasses = true;
+
   /// A voice note was announced during the capture; its list is asked for
   /// again once the capture ends.
   bool _noteListDeferred = false;
@@ -415,7 +423,8 @@ class BluetoothReciever {
 
     final bt = BluetoothManager();
 
-    if (await _useGlassesMicrophone()) {
+    _captureOnGlasses = await _useGlassesMicrophone();
+    if (_captureOnGlasses) {
       debugPrint('[$side] Capturing through the glasses microphone');
       voiceCollector.reset();
       voiceCollector.isRecording = true;
@@ -423,6 +432,9 @@ class BluetoothReciever {
       debugPrint('[$side] Capturing through the phone microphone');
       if (!_speechEnabled) await _initSpeech();
       if (_speechEnabled) {
+        // The wake word listens on the same microphone; resumed when the
+        // recogniser is done (_onSpeechStatus).
+        await WakeWordService.singleton.pause();
         _startListening();
       } else {
         debugPrint('[$side] Platform recogniser unavailable, capture aborted');
@@ -458,7 +470,7 @@ class BluetoothReciever {
     _holdWatchdog?.cancel();
     _holdWatchdog = null;
     debugPrint('[$side] Capture cancelled');
-    if (await _useGlassesMicrophone()) {
+    if (_captureOnGlasses) {
       voiceCollector.isRecording = false;
       voiceCollector.reset();
     } else {
@@ -484,7 +496,7 @@ class BluetoothReciever {
 
     final bt = BluetoothManager();
 
-    if (!await _useGlassesMicrophone()) {
+    if (!_captureOnGlasses) {
       // The platform recogniser reports its own result through _onSpeechResult.
       _stopListening();
       await bt.setMicrophone(false);
@@ -839,6 +851,89 @@ class BluetoothReciever {
 
     // Recordings are fetched one at a time; ask whether more are waiting.
     await requestVoiceNoteList();
+  }
+
+  /// The wake word was heard on the phone: the question a left hold asks,
+  /// through the glasses microphone, ended by a pause instead of a release.
+  ///
+  /// The lens says it is listening (a held text page, on which the glasses
+  /// do open their microphone), the question is recorded until the wearer
+  /// stops talking ([SpeechEndpoint]), and from there it is the hold's
+  /// path: kept, decoded, transcribed, asked. A double tap ends it as it
+  /// ends a hold. Returns once the answer is handled, false without doing
+  /// anything when the glasses or their microphone are taken.
+  Future<bool> askAfterWakeWord() async {
+    final bt = BluetoothManager();
+    if (_isCapturing ||
+        voiceCollector.isRecording ||
+        YesNoService.instance.isAsking ||
+        !bt.isConnected) {
+      debugPrint('[wake] Glasses busy or away, wake word not acted on');
+      return false;
+    }
+    _isCapturing = true;
+    _captureOnGlasses = true;
+    DictationService.singleton.beginSession();
+    await LensStrings.load();
+
+    voiceCollector.reset();
+    voiceCollector.isRecording = true;
+    try {
+      // Sent whole before the microphone opens, with no reading pause: the
+      // two would otherwise share the link.
+      await bt.sendPriorityText(LensText.wakeWordListening.text,
+          hold: true, delay: Duration.zero);
+    } catch (e) {
+      debugPrint('[wake] Could not show the listening page: $e');
+    }
+    if (!_isCapturing) return true;
+    await bt.setMicrophone(true);
+    debugPrint('[wake] Listening for the question on the glasses');
+
+    final endpoint = SpeechEndpoint();
+    final decoder = Lc3LiveDecoder();
+    // Wall-clock limits as well as the endpoint's, which only counts audio
+    // that arrived: a microphone that never streams, or stops, must not
+    // keep the capture open.
+    final clock = Stopwatch()..start();
+    final hardLimit = endpoint.maxLength + const Duration(seconds: 3);
+    int? last;
+    var outcome = EndpointState.listening;
+    try {
+      while (_isCapturing && outcome == EndpointState.listening) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (!_isCapturing) break;
+        if (clock.elapsed >= hardLimit) break;
+        final packets = await voiceCollector.packetsAfter(last);
+        if (packets.isEmpty) {
+          // Nothing in three seconds: the hold's ending says the glasses
+          // sent no sound.
+          if (last == null && clock.elapsed >= const Duration(seconds: 3)) {
+            break;
+          }
+          continue;
+        }
+        last = packets.last.index;
+        final pcm = await decoder.decode(packets);
+        if (pcm.isNotEmpty) outcome = endpoint.add(pcm);
+      }
+    } catch (e) {
+      debugPrint('[wake] Endpoint watch failed: $e');
+    } finally {
+      decoder.close();
+    }
+
+    if (!_isCapturing) return true; // Ended meanwhile, by a double tap.
+    debugPrint('[wake] Question over: ${outcome.name}, '
+        '${endpoint.elapsedMs} ms of audio');
+    if (outcome == EndpointState.nothingSaid) {
+      await _cancelDictation(GlassSide.left);
+      await DictationService.singleton
+          .showOnLens(LensText.wakeWordNothingHeard.text);
+      return true;
+    }
+    await _finishDictation(GlassSide.left);
+    return true;
   }
 
   /// Writes captured audio to disk exactly as it arrived, before anything

@@ -1,21 +1,22 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:g1_extended/services/dictation_service.dart';
-import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/services/voice_input_service.dart';
+import 'package:g1_extended/services/wake_word_microphone.dart';
 import 'package:g1_extended/services/wake_word_service.dart';
 
-/// Wires the hands-free path together:
+/// The interface isolate's share of the hands-free path.
 ///
-///   wake word heard -> record -> transcribe on device -> show and store
-///
-/// Each stage is a service that knows nothing about the others; this is the
-/// only place that decides how they connect. The touchpad path in
-/// [BluetoothReciever] is deliberately separate — it is triggered by hardware
-/// and does not go through the wake word.
-class VoicePipeline {
+/// The wake word itself listens in the background service's isolate
+/// ([WakeWordKeeper]), which holds the glasses and outlives the app's
+/// screens. What only this isolate can do is start the microphone
+/// foreground service that listening needs: Android 14 allows it only
+/// while the app is on screen. So it is started here at launch and at
+/// every return to the foreground, and then kept, when the wake word is on.
+class VoicePipeline with WidgetsBindingObserver {
   VoicePipeline._internal();
   static final VoicePipeline singleton = VoicePipeline._internal();
   factory VoicePipeline() => singleton;
@@ -23,11 +24,7 @@ class VoicePipeline {
   final WakeWordService _wakeWord = WakeWordService.singleton;
   final VoiceInputService _input = VoiceInputService.singleton;
 
-  StreamSubscription<VoiceInputState>? _inputSubscription;
   bool _started = false;
-
-  /// How long to keep recording after the wake word before giving up.
-  static const Duration _maxUtterance = Duration(seconds: 15);
 
   Future<void> start() async {
     if (_started) return;
@@ -35,65 +32,62 @@ class VoicePipeline {
 
     await _input.initialize();
 
-    // initialize() no longer touches the model, so this is cheap and cannot
-    // take the app down with it.
+    // initialize() does not touch the model, so this is cheap and cannot
+    // take the app down with it. Nothing listens in this isolate.
     await _wakeWord.initialize();
 
-    _wakeWord.setOnWakeWordDetected((confidence, source) {
-      debugPrint('VoicePipeline: wake word from $source ($confidence)');
-      unawaited(_capture());
+    WidgetsBinding.instance.addObserver(this);
+
+    // Stop in the notification turns the wake word off; the background
+    // service does the same, this covers the moments it is not running.
+    WakeWordMicrophone.singleton.stopped.listen((reason) {
+      if (reason == 'user') unawaited(_wakeWord.setMode(WakeWordMode.off));
     });
 
-    _inputSubscription = _input.stateStream.listen(_onInputState);
-
-    // Not awaited, and after the first frames.
-    //
-    // Resuming means handing a forty megabyte model to a native loader,
-    // which is slow at best and fatal at worst. Blocking start-up on it
-    // would trade a wake word that does not listen for an app that does not
-    // open — and the guards inside decline outright when the moment is
-    // wrong.
+    // After the first frames: the start is refused until the activity is
+    // on screen.
     unawaited(Future.delayed(
       const Duration(seconds: 3),
-      _wakeWord.resumeIfEnabled,
+      ensureMicrophoneService,
     ));
   }
 
   Future<void> stop() async {
     _started = false;
-    await _inputSubscription?.cancel();
-    _inputSubscription = null;
-    await _wakeWord.stopListening();
+    WidgetsBinding.instance.removeObserver(this);
   }
 
-  Future<void> _capture() async {
-    final started = await _input.startRecording(maxDuration: _maxUtterance);
-    if (!started) {
-      debugPrint('VoicePipeline: could not start recording');
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ensureMicrophoneService());
     }
   }
 
-  Future<void> _onInputState(VoiceInputState state) async {
-    if (state.status != VoiceInputStatus.complete) return;
-
-    final audio = state.audioData;
-    if (audio == null || audio.isEmpty) {
-      debugPrint('VoicePipeline: capture produced no audio');
-      return;
-    }
-
-    // The phone path already produced text through the platform recogniser;
-    // only the glasses path hands us raw PCM that still needs transcribing.
-    if (state.source != VoiceInputSource.glasses) return;
-
+  /// Starts the microphone service when the wake word is on, stops it when
+  /// it is off. Null when off; otherwise what Android answered.
+  static Future<MicrophoneStart?> ensureMicrophoneService() async {
+    final microphone = WakeWordMicrophone.singleton;
     try {
-      final text =
-          await SpeechRecognitionService.singleton.transcribeBytes(audio);
-      await DictationService.singleton.record(text);
-    } on SpeechModelMissingException catch (e) {
-      debugPrint('VoicePipeline: $e');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      if (WakeWordMode.from(prefs) == WakeWordMode.off) {
+        if (await microphone.isRunning()) await microphone.stop();
+        return null;
+      }
+      if (!await Permission.microphone.isGranted) {
+        return MicrophoneStart.noPermission;
+      }
+      final result = await microphone.start(
+        title: 'Wake word',
+        text: 'Starting',
+        stopLabel: 'Stop',
+      );
+      debugPrint('VoicePipeline: microphone service ${result.name}');
+      return result;
     } catch (e) {
-      debugPrint('VoicePipeline: transcription failed: $e');
+      debugPrint('VoicePipeline: microphone service unavailable: $e');
+      return MicrophoneStart.refused;
     }
   }
 }

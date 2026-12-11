@@ -87,7 +87,7 @@ class WakeWordService {
 
     // Load settings from preferences
     final prefs = await SharedPreferences.getInstance();
-    _isEnabled = prefs.getBool('wake_word_enabled') ?? false;
+    _isEnabled = WakeWordMode.from(prefs) != WakeWordMode.off;
     // The default follows the installed model, because a wake word absent
     // from that model's lexicon can never be returned by it — the feature
     // would look configured and simply never fire.
@@ -339,37 +339,45 @@ class WakeWordService {
     _onWakeWordDetected = callback;
   }
 
-  /// Enable or disable wake word detection
-  Future<void> setEnabled(bool enabled) async {
-    _isEnabled = enabled;
+  /// When the wake word listens: never, whenever the glasses are
+  /// connected, or only while they are worn.
+  ///
+  /// The listening itself happens in the background service's isolate
+  /// ([WakeWordKeeper]), the one holding the glasses, so that it goes on
+  /// with the app closed. This only records the choice, and stops any
+  /// listening in this isolate when it is off.
+  Future<void> setMode(WakeWordMode mode) async {
+    _isEnabled = mode != WakeWordMode.off;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('wake_word_enabled', enabled);
-
-    debugPrint('WakeWordService: Enabled set to $enabled');
-
-    if (enabled) {
-      // Downloads the shared model on first use.
-      if (await _ensureModel(allowDownload: true)) {
-        await startListening();
-      } else {
-        _eventController.add(
-          WakeWordEvent(
-            type: WakeWordEventType.error,
-            error: 'Speech model not available. Please try again.',
-          ),
-        );
-      }
-    } else {
-      await stopListening();
-    }
+    await WakeWordMode.save(prefs, mode);
+    debugPrint('WakeWordService: mode set to ${mode.name}');
+    if (!_isEnabled) await stopListening();
   }
 
-  /// Resumes listening after a restart, if it was left on.
-  ///
-  /// initialize() reads the preferences and deliberately does not load the
-  /// model — but nothing else did either, so the switch came back showing
-  /// "on" over a service that had stopped listening the moment the app was
-  /// closed. Enabled and deaf, with nothing to say why.
+  /// Reads the settings again, as another isolate may have changed them,
+  /// and rebuilds the recogniser if the word changed while listening.
+  Future<WakeWordMode> refreshSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final mode = WakeWordMode.from(prefs);
+    _isEnabled = mode != WakeWordMode.off;
+    _sensitivity = prefs.getDouble('wake_word_sensitivity') ?? _sensitivity;
+    final word = prefs.getString('wake_word');
+    if (word != null && word != _wakeWord) {
+      _wakeWord = word;
+      if (_isListening) {
+        await stopListening();
+        await startListening();
+      }
+    }
+    return mode;
+  }
+
+  /// Listening, or paused by a question or a capture that will resume it.
+  bool get isArmed => _isListening;
+
+  /// Gets the model ready to listen, without downloading it. False, with
+  /// an error event, when it should not or cannot be loaded now.
   ///
   /// Three refusals, all of them better than the alternative:
   ///
@@ -383,10 +391,11 @@ class WakeWordService {
   ///
   /// Nor when the previous load never returned. That marker exists exactly
   /// so a bad model kills the app once rather than every time.
-  Future<void> resumeIfEnabled() async {
-    if (!_isEnabled) return;
-
+  Future<bool> prepare() async {
     final models = VoskModelManager.singleton;
+    // The language may have been changed in another isolate.
+    await models.loadSelection();
+    if (_model != null && _armedModelId == models.model.id) return true;
     if (!await models.isModelInstalled()) {
       debugPrint('WakeWordService: enabled, but no model on the device');
       _eventController.add(WakeWordEvent(
@@ -394,28 +403,25 @@ class WakeWordService {
         error: 'The speech model is not downloaded, so the wake word cannot '
             'listen. Open Voice settings to fetch it.',
       ));
-      return;
+      return false;
     }
 
     if (models.suspectedBadModel) {
       debugPrint('WakeWordService: refusing a model that killed us before');
-      return;
+      return false;
     }
 
     final memory = await MemoryState.read();
     if (memory != null && memory.speechModelIsRisky) {
-      debugPrint('WakeWordService: too little memory to load at start-up');
+      debugPrint('WakeWordService: too little memory to load the model');
       _eventController.add(WakeWordEvent(
         type: WakeWordEventType.error,
         error: 'Not enough free memory to start the wake word right now.',
       ));
-      return;
+      return false;
     }
 
-    debugPrint('WakeWordService: resuming after restart');
-    if (await _ensureModel(allowDownload: false)) {
-      await startListening();
-    }
+    return _ensureModel(allowDownload: false);
   }
 
   /// Set the wake word (default: "computer")
@@ -584,6 +590,7 @@ class WakeWordService {
 
   /// Delete the downloaded model to free space.
   Future<void> deleteModel() async {
+    await setMode(WakeWordMode.off);
     await stopListening();
     _recognizer = null;
     _model = null;
@@ -608,6 +615,37 @@ class WakeWordService {
     _recognizer = null;
     _model = null;
     _eventController.close();
+  }
+}
+
+/// When the wake word listens, on the phone microphone.
+enum WakeWordMode {
+  off,
+
+  /// Whenever the glasses are connected.
+  always,
+
+  /// Only while the glasses judge themselves worn (an estimate, see
+  /// [WearState]): no listening while they lie on a desk or in the case.
+  worn;
+
+  static const String key = 'wake_word_mode';
+  static const String _legacyKey = 'wake_word_enabled';
+
+  /// The saved mode. An install from before the modes had a switch: on
+  /// becomes [worn], the frugal one.
+  static WakeWordMode from(SharedPreferences prefs) {
+    final saved = prefs.getString(key);
+    for (final mode in values) {
+      if (mode.name == saved) return mode;
+    }
+    return (prefs.getBool(_legacyKey) ?? false) ? worn : off;
+  }
+
+  static Future<void> save(SharedPreferences prefs, WakeWordMode mode) async {
+    await prefs.setString(key, mode.name);
+    // Kept in step for anything that still reads the switch.
+    await prefs.setBool(_legacyKey, mode != off);
   }
 }
 

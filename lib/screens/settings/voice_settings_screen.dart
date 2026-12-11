@@ -1,9 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/speech_model.dart';
 import 'package:g1_extended/services/dictation_service.dart';
+import 'package:g1_extended/services/ha_speech_to_text.dart';
+import 'package:g1_extended/services/home_assistant_service.dart';
+import 'package:g1_extended/services/voice_pipeline.dart';
 import 'package:g1_extended/services/vosk_model_manager.dart';
+import 'package:g1_extended/services/wake_word_keeper.dart';
+import 'package:g1_extended/services/wake_word_microphone.dart';
 import 'package:g1_extended/services/wake_word_vocabulary.dart';
 import 'package:g1_extended/services/voice_input_service.dart';
 import 'package:g1_extended/services/wake_word_service.dart';
@@ -23,7 +31,14 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
   final VoskModelManager _models = VoskModelManager.singleton;
 
   bool _loading = true;
-  bool _wakeWordEnabled = false;
+  WakeWordMode _wakeWordMode = WakeWordMode.off;
+  String? _wakeWordStatus;
+  Timer? _statusTimer;
+  SpeechEngine _engine = SpeechEngine.vosk;
+  bool _houseConfigured = false;
+  List<String> _providers = const [];
+  String? _provider;
+  SpeechRunReport? _lastRun;
   double _sensitivity = 0.5;
   String _wakeWordValue = 'computer';
   bool _useGlassesMic = true;
@@ -40,6 +55,30 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
     _models.downloadProgress.listen((value) {
       if (mounted) setState(() => _downloadProgress = value);
     });
+    // What the background service last did: listening or why not, and
+    // which engine heard the last question.
+    unawaited(_refreshStatus());
+    _statusTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_refreshStatus());
+    });
+  }
+
+  @override
+  void dispose() {
+    _statusTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshStatus() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final status = prefs.getString(WakeWordKeeper.statusKey);
+    final lastRun = await SpeechRunReport.load();
+    if (!mounted) return;
+    setState(() {
+      _wakeWordStatus = status;
+      _lastRun = lastRun;
+    });
   }
 
   Future<void> _load() async {
@@ -50,11 +89,19 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
     final glassesMic = await DictationService.usesGlassesMicrophone();
     final installed = await _models.isModelInstalled();
     final size = installed ? await _wakeWord.getModelSize() : 0;
+    final prefs = await SharedPreferences.getInstance();
+    final mode = WakeWordMode.from(prefs);
+    final engine = await SpeechEngine.chosen();
+    final houseConfigured = await HomeAssistantService.singleton.isConfigured();
+    final provider = prefs.getString(HaSpeechToText.providerKey);
 
     if (!mounted) return;
     setState(() {
       _model = _models.model;
-      _wakeWordEnabled = _wakeWord.isEnabled;
+      _wakeWordMode = mode;
+      _engine = engine;
+      _houseConfigured = houseConfigured;
+      _provider = provider;
       _sensitivity = _wakeWord.sensitivity;
       _wakeWordValue = _wakeWord.wakeWord;
       _useGlassesMic = glassesMic;
@@ -80,9 +127,66 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
     // Turn detection off across the change. It is holding a recogniser built
     // from the previous model, and the model it would need is very likely not
     // downloaded yet.
-    if (_wakeWord.isEnabled) await _wakeWord.setEnabled(false);
+    if (_wakeWord.isEnabled) await _setWakeWordMode(WakeWordMode.off);
 
     await _load();
+  }
+
+  Future<void> _setEngine(SpeechEngine engine) async {
+    await SpeechEngine.choose(engine);
+    HaSpeechToText.singleton.forget();
+    if (mounted) setState(() => _engine = engine);
+    if (engine == SpeechEngine.homeAssistant) await _loadProviders();
+  }
+
+  Future<void> _loadProviders() async {
+    final list = await HaSpeechToText.singleton.providers();
+    if (!mounted) return;
+    setState(() => _providers = list);
+    if (list.isEmpty) {
+      _notify('Home Assistant listed no speech-to-text engine. Check the '
+          'address and token in Settings > Home Assistant, and that an '
+          'engine such as Whisper is set up there.');
+    }
+  }
+
+  Future<void> _setProvider(String? entityId) async {
+    await HaSpeechToText.chooseProvider(entityId);
+    HaSpeechToText.singleton.forget();
+    if (mounted) setState(() => _provider = entityId);
+  }
+
+  /// Chooses when the wake word listens, and starts or stops the
+  /// microphone service accordingly: from here, while the app is on
+  /// screen, the only moment Android allows the start.
+  Future<void> _setWakeWordMode(WakeWordMode mode) async {
+    if (mode != WakeWordMode.off &&
+        !await Permission.microphone.request().isGranted) {
+      _notify('The wake word needs the microphone permission.');
+      return;
+    }
+    await _wakeWord.setMode(mode);
+    if (mounted) setState(() => _wakeWordMode = mode);
+    final result = await VoicePipeline.ensureMicrophoneService();
+    switch (result) {
+      case null:
+      case MicrophoneStart.started:
+        break;
+      case MicrophoneStart.notVisible:
+        _notify('Android starts the wake word only while the app is open: '
+            'it will start next time it is.');
+      case MicrophoneStart.noPermission:
+        _notify('The wake word needs the microphone permission.');
+      case MicrophoneStart.refused:
+        _notify('Android refused to start the wake word.');
+    }
+    await _refreshStatus();
+  }
+
+  void _notify(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _setWakeWord(String word) async {
@@ -112,13 +216,13 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
   }
 
   Future<void> _deleteModel() async {
-    await _wakeWord.setEnabled(false);
     await _wakeWord.deleteModel();
+    await VoicePipeline.ensureMicrophoneService();
     if (!mounted) return;
     setState(() {
       _modelInstalled = false;
       _modelBytes = 0;
-      _wakeWordEnabled = false;
+      _wakeWordMode = WakeWordMode.off;
     });
   }
 
@@ -145,9 +249,10 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
             padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Text(
               'With the glasses microphone, what you say is recorded first, '
-              'then turned into text on the phone by the offline model below '
-              'once you let go of the touchpad. The recording is kept and '
-              'the audio never leaves the phone. The phone microphone uses '
+              'then turned into text once you let go of the touchpad: on '
+              'the phone by the offline model below, or by your own Home '
+              'Assistant if chosen under Speech recognition. The recording '
+              'is kept on the phone. The phone microphone uses '
               'Android\'s own recogniser instead: live, nothing recorded, '
               'sometimes more accurate, and it may use the network.',
               style: TextStyle(fontSize: 12),
@@ -198,6 +303,74 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
             ),
             const Divider(),
           ],
+          _header('Speech recognition'),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              'What turns the glasses\' audio into text, for questions, '
+              'notes and the final text of live captions. Home Assistant '
+              'sends the audio to your own Home Assistant, to the '
+              'speech-to-text engine set up there (Whisper, for instance), '
+              'and nowhere else. If it cannot answer within a few seconds '
+              '(no network, an error), the offline model answers instead, '
+              'and the log says so. Yes / no questions and the wake word '
+              'always use the offline model: faster, and on the phone.',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+          RadioGroup<SpeechEngine>(
+            groupValue: _engine,
+            onChanged: (value) => _setEngine(value ?? SpeechEngine.vosk),
+            child: Column(
+              children: [
+                const RadioListTile<SpeechEngine>(
+                  value: SpeechEngine.vosk,
+                  title: Text('Offline model (Vosk)'),
+                  subtitle: Text('On the phone. Nothing leaves it.'),
+                ),
+                RadioListTile<SpeechEngine>(
+                  value: SpeechEngine.homeAssistant,
+                  enabled: _houseConfigured,
+                  title: const Text('Home Assistant (Whisper)'),
+                  subtitle: Text(_houseConfigured
+                      ? 'More accurate. The audio goes to your Home '
+                          'Assistant; the offline model is the fallback.'
+                      : 'Connect Home Assistant first, in Settings > '
+                          'Home Assistant.'),
+                ),
+              ],
+            ),
+          ),
+          if (_engine == SpeechEngine.homeAssistant)
+            ListTile(
+              title: const Text('Speech-to-text engine'),
+              subtitle: Text(_provider ??
+                  (_providers.isEmpty
+                      ? 'The first one Home Assistant lists'
+                      : 'The first one: ${_providers.first}')),
+              trailing: PopupMenuButton<String>(
+                icon: const Icon(Icons.expand_more),
+                tooltip: 'Choose',
+                onOpened: () {
+                  if (_providers.isEmpty) unawaited(_loadProviders());
+                },
+                onSelected: (value) =>
+                    _setProvider(value.isEmpty ? null : value),
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: '', child: Text('First listed')),
+                  for (final id in _providers)
+                    PopupMenuItem(value: id, child: Text(id)),
+                ],
+              ),
+            ),
+          if (_lastRun != null)
+            ListTile(
+              dense: true,
+              title: const Text('Last transcription'),
+              subtitle: Text(_describeRun(_lastRun!)),
+            ),
+          const Divider(),
+
           _header('Offline speech model'),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -287,21 +460,54 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
           const Divider(),
 
           _header('Wake word'),
-          SwitchListTile(
-            value: _wakeWordEnabled,
-            onChanged: _modelInstalled
-                ? (value) async {
-                    await _wakeWord.setEnabled(value);
-                    if (mounted) setState(() => _wakeWordEnabled = value);
-                  }
-                : null,
-            title: const Text('Listen for a wake word'),
-            // The subtitle reports what the recognizer was genuinely built
-            // with, not what the preferences wish. The failure mode this
-            // guards against had no symptom: a word the armed grammar did
-            // not contain was simply never produced, with nothing anywhere
-            // saying so.
-            subtitle: Text(_wakeWordSubtitle()),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              'Say the wake word, then your question, with the phone in '
+              'your pocket and the app closed: the phone microphone listens '
+              'for the word only, with the offline model, and the question '
+              'is then heard by the glasses, as with a left hold. Android '
+              'shows a notification, with Stop, while it may listen, and '
+              'listening pauses when the glasses are disconnected. Android '
+              'starts it only while the app is open: after the phone '
+              'restarts, open the app once. Battery: about 1 to 2 % an hour '
+              'while listening (an estimate).',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+          RadioGroup<WakeWordMode>(
+            groupValue: _wakeWordMode,
+            onChanged: (value) {
+              if (value != null) _setWakeWordMode(value);
+            },
+            child: Column(
+              children: [
+                const RadioListTile<WakeWordMode>(
+                  value: WakeWordMode.off,
+                  title: Text('Off'),
+                ),
+                RadioListTile<WakeWordMode>(
+                  value: WakeWordMode.worn,
+                  enabled: _modelInstalled,
+                  title: const Text('Only when the glasses are worn'),
+                  subtitle: const Text('As the glasses estimate it. Saves '
+                      'battery while they lie on a desk.'),
+                ),
+                RadioListTile<WakeWordMode>(
+                  value: WakeWordMode.always,
+                  enabled: _modelInstalled,
+                  title: const Text('Always'),
+                  subtitle: const Text('Whenever the glasses are connected.'),
+                ),
+              ],
+            ),
+          ),
+          // What the background service genuinely does, not what the
+          // preferences wish: a word the armed grammar did not contain was
+          // once simply never produced, with nothing saying so.
+          ListTile(
+            dense: true,
+            title: Text(_wakeWordSubtitle()),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -328,7 +534,7 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
               style: TextStyle(fontSize: 12),
             ),
           ),
-          if (_wakeWordEnabled) ...[
+          if (_wakeWordMode != WakeWordMode.off) ...[
             ListTile(
               title: const Text('Sensitivity'),
               subtitle: Slider(
@@ -346,12 +552,25 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
 
   String _wakeWordSubtitle() {
     if (!_modelInstalled) return 'Download the offline model first.';
-    final armed = _wakeWord.armedDescription;
-    if (_wakeWordEnabled && armed != null) return 'Listening for $armed.';
-    if (_wakeWordEnabled) {
-      return 'Enabled but not listening — check the microphone permission.';
+    if (_wakeWordMode == WakeWordMode.off) {
+      return 'Say "$_wakeWordValue" to ask a question.';
     }
-    return 'Say "$_wakeWordValue" to start dictating.';
+    return _wakeWordStatus ??
+        'Starts once the glasses are connected through the app.';
+  }
+
+  String _describeRun(SpeechRunReport run) {
+    final seconds = (run.millis / 1000).toStringAsFixed(1);
+    final audio = (run.audioMillis / 1000).toStringAsFixed(1);
+    final when = TimeOfDay.fromDateTime(run.at).format(context);
+    final engine = run.engine == SpeechEngine.homeAssistant
+        ? 'Home Assistant'
+        : 'Offline model';
+    final fallback = run.fallbackReason == null
+        ? ''
+        : '\nHome Assistant failed (${run.fallbackReason}), so the offline '
+            'model answered.';
+    return '$engine at $when: $seconds s for $audio s of audio.$fallback';
   }
 
   Widget _header(String text) => Padding(

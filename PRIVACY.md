@@ -6,9 +6,11 @@
 
 This app has no account and no analytics. It does not collect, store or
 transmit personal data on its own. Nothing you say, read or display on your
-glasses ever leaves your phone. The one thing that reaches a server run by
-the maintainer is a feedback message you write and send yourself (see
-[Feedback](#feedback)).
+glasses leaves your phone, except to services you set up yourself: your
+assistant, and your own Home Assistant, which can also transcribe what you
+say if you choose it (see [Audio](#audio)). The one thing that reaches a
+server run by the maintainer is a feedback message you write and send
+yourself (see [Feedback](#feedback)).
 
 ## What the app can access, and why
 
@@ -19,7 +21,7 @@ named, on your device, and none of it is uploaded anywhere.
 |---|---|---|
 | Bluetooth | Pairing and talking to the glasses | No |
 | Location | Android requires it to scan for Bluetooth devices, the weather widget needs a rough position, and the optional speed readout reads GPS | Only a coordinate rounded to ~1 km, for the weather. Never for speed |
-| Microphone | Dictation, live captions and the optional wake word | No |
+| Microphone | Dictation, live captions and the optional wake word | Only to your own Home Assistant, if you choose it for speech recognition. Never the wake word's listening |
 | Notification access | Mirroring your phone notifications onto the glasses | No |
 | Calendar | Showing the day's agenda on the glasses | No |
 
@@ -104,7 +106,12 @@ chose and only while the glasses are connected, or, with live updates on, one
 WebSocket connection subscribed to those entities alone; and, if you
 chose Home Assistant as the assistant, every question you ask the assistant,
 followed, when it asks you to confirm something, by your "oui" or "non" (or
-"yes" or "no") in the same conversation. Plain `http`
+"yes" or "no") in the same conversation. And, only if you choose "Home
+Assistant (Whisper)" under Settings > Voice > Speech recognition, **the
+audio** of what you say through the glasses (questions, dictated notes, and
+each finished sentence of live captions), sent to the speech-to-text engine
+of that Home Assistant (`/api/stt/…`) to be turned into text there; see
+[Audio](#audio). Plain `http`
 works on a local network; `https` additionally keeps your access token off
 the wire, which is worth doing.
 
@@ -177,8 +184,28 @@ locked — otherwise the readout would freeze the moment you pocket the phone.
 
 ## Audio
 
-Speech is recognised on your device, and **the audio is now kept on your
-phone** — this changed, and it changed deliberately.
+Speech is recognised on your device by default, and **the audio is kept on
+your phone** — this changed, and it changed deliberately.
+
+**Home Assistant speech recognition, off by default.** In Settings > Voice >
+Speech recognition you can choose "Home Assistant (Whisper)". Then the audio
+of what the glasses hear for a question, a dictated note or a sentence of
+live captions is sent to **your own Home Assistant**, at the address and
+with the token you entered, and to the speech-to-text engine you have set up
+there (Whisper running on your own machine, for instance); the text comes
+back to the phone. It goes nowhere else from the app. What that engine does
+with it is up to how you set up your Home Assistant: an engine that is
+itself a cloud service would send it on. If your Home Assistant cannot be
+reached or does not answer within a few seconds, the offline model on the
+phone transcribes instead, and the log says so. Yes / no answers and the
+wake word are always recognised on the phone.
+
+**The wake word, off by default.** When it is on, the phone microphone
+listens for one word, recognised by the offline model on the phone; nothing
+it hears is recorded, kept or sent. Android shows a notification, with a
+Stop button, for as long as it may listen, and listening stops when the
+glasses disconnect. After the word, the question itself is heard by the
+glasses' microphone, exactly like a question asked by holding the temple.
 
 It used to be discarded the moment a transcript existed. That sounded
 protective and was in fact destructive: every failure downstream — no speech
@@ -195,10 +222,12 @@ recogniser is Android's, which may use the network. Concretely:
 
 - Recordings live in the app's own private storage, in
   `voice_recordings/`, readable by no other app.
-- **Nothing is uploaded, ever.** No recording leaves the phone unless you
-  send it yourself with the export button, which hands the file to Android's
-  share sheet and lets you choose where it goes. We operate no server and
-  there is nowhere for it to go on its own.
+- **Recordings are never uploaded.** No recording file leaves the phone
+  unless you send it yourself with the export button, which hands the file
+  to Android's share sheet and lets you choose where it goes. We operate no
+  server and there is nowhere for it to go on its own. (With Home Assistant
+  chosen for speech recognition, the audio is sent to your Home Assistant
+  for transcription, as described above; the file stays on the phone.)
 - They are listed on the Recordings screen, where you can play, export or
   delete any of them, individually.
 - The folder is capped at 512 MB; past that, the oldest are dropped, and the

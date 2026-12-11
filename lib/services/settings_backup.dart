@@ -71,6 +71,9 @@ class SettingsBackup {
     'home_assistant_note_states',
     'home_assistant_note_read_at',
     'home_assistant_note_log',
+    // What the wake word and the last transcription did on this phone.
+    'wake_word_status',
+    'speech_last_run',
   ];
 
   /// Hive boxes worth carrying: user content and user filters.

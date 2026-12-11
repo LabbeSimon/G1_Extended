@@ -1,0 +1,28 @@
+name: wake_word_microphone
+description: >-
+  Holds the microphone foreground service G1 Extended needs to listen for its
+  wake word with the app closed. Android only.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.4
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+# A plugin, like media_sessions, so that the channel exists in every engine:
+# the interface starts the service (Android allows it only while the app is
+# on screen), and the background service's engine, which listens, asks
+# whether it still runs and hears when the notification's Stop ends it.
+#
+# No Dart here: the app talks to the channel itself
+# (lib/services/wake_word_microphone.dart).
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: fr.simonlabbe.wake_word_microphone
+        pluginClass: WakeWordMicrophonePlugin

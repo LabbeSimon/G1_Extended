@@ -75,6 +75,8 @@ enum LensText {
   transcriptionFailed(LensZone.screen),
   noteSaved(LensZone.line),
   noAssistant(LensZone.page),
+  wakeWordListening(LensZone.screen),
+  wakeWordNothingHeard(LensZone.screen),
 
   // Live captions.
   captionsNoAudio(LensZone.caption),
@@ -306,6 +308,8 @@ const Map<LensText, String> _english = {
   LensText.noteSaved: 'Note saved',
   LensText.noAssistant: 'No assistant set up: Settings > Assistant.\n'
       'Your question is kept in Dictation.',
+  LensText.wakeWordListening: 'Listening...\nAsk your question.',
+  LensText.wakeWordNothingHeard: 'Nothing heard.\nSay the wake word again.',
   LensText.captionsNoAudio: 'No sound from the glasses microphone. '
       'Stop the captions on the phone and start them again.',
   LensText.captionsNothingHeard:
@@ -448,6 +452,9 @@ const Map<LensText, String> _french = {
   LensText.noteSaved: 'Note enregistrée',
   LensText.noAssistant: 'Aucun assistant configuré : Settings > Assistant.\n'
       'Votre question est gardée dans Dictation.',
+  LensText.wakeWordListening: 'Je vous écoute...\nPosez votre question.',
+  LensText.wakeWordNothingHeard:
+      'Rien entendu.\nRedites le mot d\'éveil.',
   LensText.captionsNoAudio: 'Aucun son du micro des lunettes. '
       'Arrêtez les sous-titres sur le téléphone, puis relancez-les.',
   LensText.captionsNothingHeard:

@@ -1,0 +1,40 @@
+// The same shape as media_sessions: a plain Android library in Java, no
+// Kotlin plugin, so it does not have to agree with the app's Kotlin version.
+group 'fr.simonlabbe.wake_word_microphone'
+version '0.1.0'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'fr.simonlabbe.wake_word_microphone'
+
+    compileSdkVersion 34
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        // Notification channels need 26, the app's own minimum.
+        minSdkVersion 26
+    }
+}

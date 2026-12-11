@@ -81,14 +81,20 @@ still an independent project, not made or endorsed by Even Realities.
 
 **Voice**
 - Recorded first, transcribed after: hold the touchpad, speak, let go, and the
-  recording is turned into text on the phone by the offline Vosk model. The
-  phone-microphone option uses Android's live recogniser instead
-- Optional wake word
+  recording is turned into text on the phone by the offline Vosk model, or,
+  if you choose it, by the speech-to-text engine of your own Home Assistant
+  (Whisper, for instance), with Vosk as the fallback. The phone-microphone
+  option uses Android's live recogniser instead
+- Optional wake word, also with the app closed: the phone listens for one
+  word on the device, then the glasses hear the question. Android shows a
+  notification with Stop while it may listen; it pauses when the glasses
+  disconnect, and can be limited to when they are worn
 - **The audio is kept.** A recording reaches your phone's storage before it is
   transcribed, so a missing speech model or a word the recogniser did not know
   costs you a transcript, never the recording. Play, export or delete any of
   them on the Recordings screen
-- This app never uploads audio
+- This app uploads no audio, except to your own Home Assistant when you choose
+  it for speech recognition
 
 **Gestures**
 - Long press on the **left** temple: a question for the assistant. The app

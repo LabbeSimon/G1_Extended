@@ -69,6 +69,21 @@ class VoiceDataCollector {
     }
   }
 
+  /// The packets buffered after the one at [index] (all of them for null),
+  /// in order, left in the buffer: for a listener that watches the stream
+  /// while the whole of it is kept for later, as the wake word's question.
+  Future<List<VoicePacket>> packetsAfter(int? index) async {
+    await m.acquire();
+    try {
+      return [
+        for (final packet in _packets())
+          if (index == null || packet.index > index) packet,
+      ];
+    } finally {
+      m.release();
+    }
+  }
+
   /// Everything buffered as one block of codec bytes, emptying the buffer.
   Future<List<int>> getAllDataAndReset() async => _join(await takePackets());
 

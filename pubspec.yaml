@@ -34,6 +34,10 @@ dependencies:
   # GenAI Prompt API), an assistant that needs no key and no network.
   aicore:
     path: packages/aicore
+  # Also ours: the microphone foreground service the wake word needs to
+  # listen with the app closed (Android 14's rules, see the package).
+  wake_word_microphone:
+    path: packages/wake_word_microphone
 
   # --- Credentials ---
   # Back after being removed with the account system. An assistant endpoint

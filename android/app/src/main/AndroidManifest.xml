@@ -20,6 +20,12 @@
          readout that stops when the screen locks is worthless. The reading is
          turned into a number on the phone; no position is ever transmitted. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Only for the wake word with the app closed, off by default: the
+         phone microphone, heard by the offline model on the phone. Android
+         lets an app record from the background only through a foreground
+         service of type microphone started while the app is on screen;
+         see packages/wake_word_microphone. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Lets the update button hand a downloaded APK to the system
          installer. The system still confirms every install itself. -->
@@ -48,8 +54,10 @@
          is restricted by Google Play to clock and calendar apps. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Downloading the offline speech model, and the weather forecast.
-         These are the only two things this app ever fetches. -->
+    <!-- Downloading the offline speech model, the weather forecast, and
+         whatever the user points the app at themselves: their assistant,
+         their Home Assistant (which may also transcribe their questions,
+         when chosen in Settings > Voice). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -107,6 +115,16 @@
         <service
             android:name="id.flutter.flutter_background_service.BackgroundService"
             android:foregroundServiceType="connectedDevice|location" />
+
+        <!-- The wake word with the app closed. Its own service, not a type
+             added to the one above: that one is restarted from the
+             background (on connection, by its watchdog), where Android 14
+             refuses a microphone type with a SecurityException. This one is
+             only ever started while the app is on screen. -->
+        <service
+            android:name="fr.simonlabbe.wake_word_microphone.MicrophoneService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <service
             android:label="notifications"

@@ -6,6 +6,7 @@ import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/update_service.dart';
 import 'package:g1_extended/services/speedometer_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
+import 'package:g1_extended/services/wake_word_keeper.dart';
 import 'package:g1_extended/utils/battery_optimization_helper.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
@@ -345,6 +346,12 @@ class BluetoothBackgroundService {
     // Start connection monitoring timer - check every 60 seconds
     _startConnectionMonitorTimer();
 
+    // The wake word, here rather than in the interface: this isolate holds
+    // the glasses and goes on with the app closed. It listens only while
+    // the microphone service the interface started is up, and only with
+    // the glasses connected (and worn, if so chosen).
+    unawaited(WakeWordKeeper.singleton.start());
+
     // Commands arriving from the home screen widget.
     //
     // The tap itself ran on a throwaway isolate that could do no more than
@@ -370,6 +377,7 @@ class BluetoothBackgroundService {
     // Listen for service stop
     service.on('stop').listen((event) async {
       debugPrint('BluetoothBackgroundService: Received stop command');
+      await WakeWordKeeper.singleton.stop();
       await handleStop(
         release: () async => _bluetoothManager?.releaseGlasses(),
         stopSelf: service.stopSelf,
