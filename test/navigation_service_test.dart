@@ -538,6 +538,21 @@ void main() {
       });
     });
 
+    test('a removal right behind an update is not undone by it', () {
+      fakeAsync((async) {
+        final rig = _Rig(async);
+        rig.post(_maps(1, '200 m', 'Rue X'));
+        async.flushMicrotasks();
+        // The next update reads the settings again, and waits for it.
+        async.elapse(NavigationService.settingsFreshFor);
+        rig.post(_maps(1, '150 m', 'Rue X'));
+        rig.end();
+        async.elapse(const Duration(seconds: 2));
+        expect(rig.service.isNavigating, isFalse);
+        expect(rig.native.isOpen, isFalse);
+      });
+    });
+
     test('arrival is announced, and the screen closes a moment after', () {
       fakeAsync((async) {
         final rig = _Rig(async);

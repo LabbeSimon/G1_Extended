@@ -260,7 +260,20 @@ class NavigationService {
   /// Called whether or not the glasses are connected: a trip that ends
   /// while they are away must still end, and one under way when they come
   /// back is shown by the keeper.
-  Future<bool> handle(ServiceNotificationEvent notification) async {
+  ///
+  /// One at a time, in the order they arrive: the receiver does not wait
+  /// for one before passing the next, and an update held up by a reload of
+  /// the settings would otherwise land after a newer one, or bring a trip
+  /// back to life after its removal.
+  Future<bool> handle(ServiceNotificationEvent notification) {
+    final result = _handling.then((_) => _handleNow(notification));
+    _handling = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<void> _handling = Future.value();
+
+  Future<bool> _handleNow(ServiceNotificationEvent notification) async {
     // Raw material for the debug screen's capture, recorded for every
     // notification from a navigation app — including the ones isNavigation
     // rejects, because "it does not detect the instructions" is exactly a
@@ -309,7 +322,8 @@ class NavigationService {
     _expiry?.cancel();
     _expiry = Timer(staleAfter, () => unawaited(_endTrip()));
     _keeper ??= Timer.periodic(tick, (_) => unawaited(_keep()));
-    await _keep();
+    // Not awaited: the next notification must not queue behind a send.
+    unawaited(_keep());
     return true;
   }
 
