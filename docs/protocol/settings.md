@@ -257,6 +257,7 @@ The official app has no `#p` (see [transport.md](transport.md), section 15). Thi
 - Sides: L then R, sequentially (R is asked only after L answered or timed out), same frame on both, plain `request` with the default 500 ms timeout each. Result = pair (L status, R status). Used by the feature coordinator and Even AI before starting a feature. [certain]
 - Reply: `[0x39, 0x05, 0x00, seq, 0x01, status]` (reference-doc capture: `39 05 00 5f 01 00`). Shorter than 6 bytes or timeout => unknown (null). [certain]
 - status (byte 5): 0x00 none (idle), 0x04 ANCS, 0x05 notification, 0x06 dashboard, 0x07 disturb (silent mode), 0x09 teleprompter ("prompt"), 0x0A navigation, 0x0B translation, 0x0C quick note, 0xFF error; any other value (0x01-0x03, 0x08, 0x0D-0xFE) => unknown (null). [certain]
+- Firmware 1.6.6 (analysed): byte 5 is the id of the screen shown on that temple, 0 at rest and 0xFF only when bytes 1-2 do not hold the frame's length; 0x01 means a function just ended with the head up and the lens waits for it to go down, and counts as rest. Full list of ids and why this is the only reliable way to know what the lens shows: section 8 of [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md).
 
 ## 0x26 sub 0x08 - updateVoiceWakeupSwitchStatus (voice wake-up for Even AI)
 - Frame (6 bytes): `[0x26, 0x06, 0x00, seq, 0x08, flag]`. Bytes 1-2 are the frame length written as a 16-bit little-endian value (6, 0). seq = a dedicated counter (counter E) taken modulo 255, incremented after every attempt. [certain]

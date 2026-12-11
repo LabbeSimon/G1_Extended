@@ -1,7 +1,8 @@
 # Teleprompter (official Even app 1.6.5)
 
 Analysed in the official app (its `Proto`, `Telepromt` and `LayoutConfigs`
-classes). Every fact below is **[certain]** unless marked.
+classes). Every fact below is **[certain]** unless marked. The last section
+covers the glasses side, analysed in the firmware 1.6.6.
 
 ## Shared sequence counter
 
@@ -97,3 +98,91 @@ in the app enum - NOT the wire value), speed (double), isBluetoothControl,
 countdownSeconds (int), visionWidth (int, presets 192..472 step 28, default
 472), isLoop. Status enum: AUTO_WORKING 0, MANUAL_WORKING 1, AI_WORKING 2,
 NOT_WORKING 3.
+
+## On the glasses (analysed in the firmware 1.6.6)
+
+What follows comes from the glasses firmware 1.6.6, not from the app. The
+right temple is the one that runs the screens; the left one follows it.
+
+### Who answers, and when
+
+- The left temple answers `09 01` / `03` / `07` / `02` and `24` at once,
+  before anything is drawn. The right temple keeps its answer and sends it
+  when the teleprompter screen is redrawn: **the answer that counts is the
+  right one's**. It holds one answer at a time; a newer one replaces it.
+- Packets 1..T-1 of a multi-packet screen are answered at once by both
+  temples; only the last one waits for the screen.
+- Byte 9 of the answer: 00 = taken, 01 = packets out of order. A frame whose
+  bytes 1-2 do not hold its length, or an unknown sub-command (0, 4, 6, 8
+  and up), gets no answer at all.
+- `09 05` is acted on by the right temple only (both echo it at once). Sent
+  to the left alone it does nothing.
+- `24` that changes nothing on the screen gets no answer from the right
+  temple (nothing is redrawn).
+- `25` is answered by both temples, at once, **whatever the lens shows**,
+  teleprompter or not. It only feeds the stop counter below; it proves
+  nothing about the screen.
+- The 8 bytes closing the last packet are a 64-bit timestamp, only logged;
+  zeros are fine.
+
+### When `09 01` opens the screen
+
+- Only on a lens at rest (`39` answers 0 or 1), or over the dashboard once
+  `56 06 00 seq 08 00` has been sent (the official app's
+  exitDashboardWhileBeAwake).
+- Over anything else (notification, text `4E`, Even AI, navigation,
+  translation…) the request is **dropped in silence**: the left temple still
+  answers 00, the right one never answers, and the start state stays behind
+  on both temples. `18` does not clear it once the lens is at rest; `09 05`
+  to the right temple does.
+- `09 01` while the teleprompter already runs is taken as a new screen
+  (mode and countdown ignored).
+
+### Timers
+
+| What | Duration |
+|---|---|
+| Countdown | byte 9 seconds less 350 ms; byte 9 = 1 goes straight to the text |
+| Stop counter, armed at the opening | about 10 s after the countdown with no `25` and no screen |
+| Stop counter, re-armed by every `25` and every screen | about 19-20 s |
+| Then | "Teleprompt stopped due to app disconnection" for 8 s, then the screen closes |
+
+The counter runs on the right temple only, while the teleprompter runs,
+**paused or not**. The 2 s heartbeat leaves a wide margin. Nothing is sent
+to the phone when it runs out.
+
+### What closes it, and what takes its place
+
+| Event | Effect | Sent to the phone |
+|---|---|---|
+| `09 05` to the right temple | closed | - |
+| `18` (to the temple that gets it) | closed | - |
+| Double tap | closed | `F5 00` |
+| Taken off more than 60 s, silent mode (within 1 s) | closed | `F5 00` |
+| Stop counter runs out | message, closed 8 s later | nothing |
+| Notification (when `4F` enabled them), text `4E`, Even AI (`54 01 01/03`) | take the lens; the teleprompter disappears, the right temple stops answering screens, `25` is still answered; no way back to it was found | nothing |
+| Head up | no dashboard while the teleprompter runs (`F5 02` is still sent) | `F5 02` |
+| Single tap | nothing on the glasses | `F5 01` |
+| Long press | ignored | - |
+
+Other function screens (navigation, translation, QuickNote…) are refused
+while it runs.
+
+### Is it still there?
+
+Only two answers tell: the right temple answering a screen (it does so only
+while the teleprompter runs), and `39` sent to the right temple answering 9
+(see [settings.md](settings.md)). `25` does not.
+
+### What this app does
+
+- Asks the right temple what the lens shows (`39`) before `09 01`; leaves
+  the dashboard with `56 … 08 00`; stops a teleprompter left by an earlier
+  run with `09 05`; otherwise says which screen holds the lens and offers to
+  close it with `18` on both temples.
+- A start the left temple took and the right one never answered is checked
+  with `39`: still not the teleprompter, it is undone with `09 05` to the
+  right temple.
+- Sends `25` to the right temple every 2 s, then `39`; the session ends when
+  the lens shows something else, and after 10 beats in a row without an
+  answer.
