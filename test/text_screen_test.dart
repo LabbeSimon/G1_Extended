@@ -44,6 +44,29 @@ void main() {
       expect(tracker.isUp, isFalse);
     });
 
+    test('a still text stays up', () {
+      tracker.sent(page('a', TextStatus.still), ok: true);
+      now = now.add(const Duration(minutes: 5));
+      expect(tracker.isUp, isTrue);
+    });
+
+    test('counts what goes on the lens, not reads or the heartbeat', () {
+      expect(tracker.contentVersion, 0);
+      expect(tracker.lastContentAt, isNull);
+      tracker.sent(page('a', TextStatus.still), ok: true);
+      expect(tracker.contentVersion, 1);
+      expect(tracker.lastContentAt, now);
+
+      now = now.add(const Duration(seconds: 20));
+      tracker.sent([0x25, 0x06, 0x00, 0x01, 0x04, 0x01], ok: true);
+      tracker.sent(LensScreen.query(3), ok: true);
+      expect(tracker.contentVersion, 1);
+
+      tracker.sent([0x4B, 0x01, 0x01, 0x00, 0x7B, 0x7D], ok: true);
+      expect(tracker.contentVersion, 2, reason: 'a notification');
+      expect(tracker.lastContentAt, now);
+    });
+
     test('a text kept up stays up', () {
       tracker.sent(page('a', TextStatus.showing), ok: true);
       now = now.add(const Duration(minutes: 5));

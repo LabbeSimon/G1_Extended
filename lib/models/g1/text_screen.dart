@@ -45,6 +45,23 @@ class TextScreenTracker {
   /// (charging, batteries, automatic brightness).
   static const Set<int> _harmlessEvents = {0x01, 0x09, 0x0A, 0x0E, 0x0F, 0x12};
 
+  int _contentVersion = 0;
+  DateTime? _contentAt;
+
+  /// Counts the frames that put something on the lens or may take it from
+  /// a text: every `4E` message, notifications, images, navigation, the
+  /// dashboard. Whoever drew last reads it back after drawing; a different
+  /// count later means something else has been on the lens since.
+  int get contentVersion => _contentVersion;
+
+  /// When the last of those was sent; null before the first.
+  DateTime? get lastContentAt => _contentAt;
+
+  void _content() {
+    _contentVersion++;
+    _contentAt = _clock();
+  }
+
   bool get isUp {
     if (_upSince == null) return false;
     final closesAt = _closesAt;
@@ -61,6 +78,7 @@ class TextScreenTracker {
     final command = frame[0];
     if (command == Commands.SEND_RESULT) {
       if (!TextMessage.endsPage(frame)) return;
+      _content();
       final status = frame.length > 4 ? frame[4] & 0xF0 : 0;
       if (!ok || status < TextStatus.showing || status == _networkError) {
         _down();
@@ -73,6 +91,7 @@ class TextScreenTracker {
       return;
     }
     if (_leavesTextAlone(frame)) return;
+    _content();
     _down();
   }
 
