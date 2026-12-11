@@ -37,8 +37,14 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
   bool _attachTech = false;
   FeedbackTechInfo _tech = const FeedbackTechInfo();
 
+  /// The id this message goes out under. Taken from the draft when the
+  /// form reopens one, so the same text sent twice is still one message.
+  String _id = const Uuid().v4();
+
   bool _tried = false;
   bool _sending = false;
+
+  /// True once the message is in the outbox: it is no longer a draft.
   bool _submitted = false;
   List<OutboxEntry> _waiting = const [];
 
@@ -62,7 +68,10 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
     setState(() {
       _type = draft.type;
       _rating = draft.rating;
-      if (_message.text.isEmpty) _message.text = draft.message;
+      if (_message.text.isEmpty) {
+        _message.text = draft.message;
+        if (draft.id != null) _id = draft.id!;
+      }
       if (_email.text.isEmpty) _email.text = draft.email;
       _tech = tech;
       _waiting = waiting;
@@ -74,6 +83,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
     // Whatever was typed and not sent is still there next time.
     if (!_submitted) {
       FeedbackDraft(
+        id: _id,
         type: _type,
         message: _message.text,
         rating: _rating,
@@ -85,8 +95,13 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
     super.dispose();
   }
 
+  int get _messageLength => FeedbackPayload.messageLength(_message.text);
+
+  /// Shown once Send was tried, or as soon as the message is too long.
   String? get _messageError =>
-      _tried ? FeedbackPayload.messageError(_message.text) : null;
+      _tried || _messageLength > FeedbackPayload.maxMessageLength
+          ? FeedbackPayload.messageError(_message.text)
+          : null;
   String? get _emailError => FeedbackPayload.emailError(_email.text);
 
   FeedbackPayload _preview() => FeedbackPayload(
@@ -109,7 +124,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
     final FeedbackPayload payload;
     try {
       payload = FeedbackPayload.fromForm(
-        id: const Uuid().v4(),
+        id: _id,
         type: _type,
         message: _message.text,
         rating: _rating,
@@ -127,17 +142,23 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
 
     final FeedbackSendResult result;
     try {
-      result = await FeedbackOutbox.singleton.submit(payload);
+      result = await FeedbackOutbox.singleton.submit(
+        payload,
+        // Stored: from here the message is safe in the outbox, whatever the
+        // network does. Leaving the form while it is sent must not keep it
+        // as a draft too, or reopening the form would offer to send it
+        // again.
+        onQueued: () async {
+          _submitted = true;
+          await FeedbackDraft.clear();
+          await FeedbackInvite.markDone();
+        },
+      );
     } on FeedbackOutboxFull catch (e) {
       if (mounted) setState(() => _sending = false);
       _snack('$e Send or delete those first.');
       return;
     }
-
-    // From here the message is safe in the outbox, whatever happened.
-    _submitted = true;
-    await FeedbackDraft.clear();
-    await FeedbackInvite.markDone();
 
     switch (result) {
       case FeedbackSendResult.sent:
@@ -161,6 +182,10 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
         if (!mounted) return;
         _message.clear();
         _email.clear();
+        // The refused one is kept below; whatever is typed next is a new
+        // message, with an id of its own.
+        _id = const Uuid().v4();
+        _submitted = false;
         setState(() {
           _sending = false;
           _tried = false;
@@ -228,9 +253,16 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
             controller: _message,
             minLines: 5,
             maxLines: 12,
-            maxLength: FeedbackPayload.maxMessageLength,
+            // No maxLength: it counts what looks like one character, and an
+            // emoji made of several code points counted once there and
+            // several times by the check before sending. The counter is
+            // the check's own count.
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(
+              counterText: '$_messageLength/${FeedbackPayload.maxMessageLength}',
+              counterStyle: _messageLength > FeedbackPayload.maxMessageLength
+                  ? TextStyle(color: theme.colorScheme.error)
+                  : null,
               labelText: 'Message',
               hintText: switch (_type) {
                 FeedbackType.feature => 'What should the app do?',

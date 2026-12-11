@@ -81,6 +81,46 @@ void main() {
       sequence.reset();
       expect(sequence.place(3), 3);
     });
+
+    // Packets every 100 ms, then [lost] packets that never arrive while the
+    // glasses keep numbering them, then the stream carries on.
+    for (final lost in [127, 130, 255, 300]) {
+      test('carries on after $lost lost packets instead of calling the rest '
+          'late', () {
+        var now = Duration.zero;
+        final sequence = PacketSequence(clock: () => now);
+        final places = <int>[];
+        for (var n = 0; n < 50 + lost + 300; n++) {
+          now += const Duration(milliseconds: 100);
+          if (n >= 50 && n < 50 + lost) continue;
+          places.add(sequence.place(n & 0xFF));
+        }
+
+        // Every packet after the gap is ahead of the one before it.
+        for (var i = 1; i < places.length; i++) {
+          expect(places[i], greaterThan(places[i - 1]), reason: 'packet $i');
+        }
+        // Up to 255 lost the gap is measured exactly; beyond, 256 short.
+        final jump = lost + 1;
+        expect(places[50] - places[49],
+            jump <= 256 ? jump : (jump - 1) % 256 + 1);
+
+        final stream = Lc3StreamDecoder(_FakeDecoder());
+        stream.addPackets(
+            [for (final index in places) VoicePacket(index, _packet(1))]);
+        expect(stream.droppedPackets, 0);
+      });
+    }
+
+    test('a packet behind the newest is still late while packets flow', () {
+      var now = Duration.zero;
+      final sequence = PacketSequence(clock: () => now);
+      sequence.place(10);
+      now += const Duration(milliseconds: 100);
+      sequence.place(12);
+      now += const Duration(milliseconds: 100);
+      expect(sequence.place(11), 11);
+    });
   });
 
   group('Lc3StreamDecoder', () {

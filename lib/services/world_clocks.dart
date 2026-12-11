@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/note_slots.dart';
 
 /// One extra clock on the lens.
@@ -125,7 +126,7 @@ class WorldClocksService {
     }
     if (lines.isEmpty) return null;
 
-    return SlotContent(name: 'Clocks', text: lines.join('\n'));
+    return SlotContent(name: LensText.clocks.text, text: lines.join('\n'));
   }
 
   /// "Tokyo 21:32", with "+1" or "-1" appended when it is already tomorrow

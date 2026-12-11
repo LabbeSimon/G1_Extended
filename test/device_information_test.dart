@@ -62,6 +62,15 @@ void main() {
       );
     });
 
+    test('says which temple the serial number comes from', () {
+      expect(GlassesAdvertisement.shown(left: 'S100L', right: 'S100R'),
+          (label: 'Serial number · left', serial: 'S100L'));
+      expect(GlassesAdvertisement.shown(right: 'S100R'),
+          (label: 'Serial number · right', serial: 'S100R'));
+      expect(GlassesAdvertisement.shown(),
+          (label: 'Serial number', serial: null));
+    });
+
     test('names the pair like the official app', () {
       expect(GlassesAdvertisement.displayName('S100LCBC260009'),
           'Even G1 S100LCBC260009');

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
+import 'package:g1_extended/models/g1/lens_screen.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
@@ -54,13 +55,17 @@ class NativeNavigation {
   static const Duration exitTimeout = Duration(seconds: 3);
   static const Duration beatEvery = Duration(seconds: 1);
   static const Duration retryPause = Duration(milliseconds: 20);
+  static const Duration mapTimeout = Duration(milliseconds: 600);
 
   /// Heartbeats without a live answer before the screen counts as lost:
   /// the official app's twenty-second watchdog, at one beat a second.
   static const int watchdogBeats = 20;
 
   int _seq = 0;
-  int _beat = 0;
+  /// The counter carried by the heartbeat. The glasses answer with a copy
+  /// of it (analysed in firmware 1.6.6), and an answer of 0 is how they say
+  /// the screen is gone: starting at 0 ended every trip at its first beat.
+  int _beat = 1;
   int _silentBeats = 0;
   bool _open = false;
   bool _busy = false;
@@ -94,6 +99,8 @@ class NativeNavigation {
           _heartbeat?.cancel();
           _heartbeat = Timer.periodic(beatEvery, (_) => _tick());
           _wearer ??= _wearerEvents.listen(_onWearerEvent);
+          if (!await _screenIsUp()) return false;
+          await _sendBlankMaps();
         }
         final frame = NavigationProtocol.route(
           seq: _next(),
@@ -115,16 +122,88 @@ class NativeNavigation {
             timeout);
       });
 
-  /// Closes the navigation screen.
-  Future<void> close() {
-    _stopWatching();
-    return _serial(() async {
-      if (!_open) return;
-      _open = false;
-      if (!_link.isConnected) return;
-      // retryCount 5, 3 s, as the official navigateExit.
-      await _both(NavigationProtocol.exit(seq: _next()), 6, exitTimeout);
-    });
+  /// Closes the navigation screen, after whatever is already queued: an
+  /// opening still under way is closed too, and its heartbeat with it.
+  Future<void> close() => _serial(() async {
+        _stopWatching();
+        if (!_open) return;
+        _open = false;
+        if (!_link.isConnected) return;
+        // retryCount 5, 3 s, as the official navigateExit.
+        await _both(NavigationProtocol.exit(seq: _next()), 6, exitTimeout);
+      });
+
+  /// Sends both maps, blank: without them the glasses stay on their
+  /// waiting animation (see [NavigationProtocol.blankMaps]). Some 115
+  /// frames to each temple, so the heartbeat is kept up in between: the
+  /// glasses give up on a screen that has had none for ten seconds.
+  ///
+  /// Only the first and the last frame of each map are answered (see
+  /// [NavigationProtocol.mapFrameAnswered]); the others are written without
+  /// waiting. Waiting [mapTimeout] on each of them put up to two minutes
+  /// between the start and the first direction.
+  Future<void> _sendBlankMaps() async {
+    final frames = NavigationProtocol.blankMaps(_next);
+    final beat = Stopwatch()..start();
+    var refused = 0;
+    for (final frame in frames) {
+      if (!_open || !_link.isConnected) return;
+      final answered = NavigationProtocol.mapFrameAnswered(frame);
+      for (final side in [GlassSide.left, GlassSide.right]) {
+        if (!answered) {
+          if (!await _link.write(side, frame)) refused++;
+          continue;
+        }
+        final reply = await _link.exchange(
+          side,
+          frame,
+          accept: (reply) => NavigationProtocol.matches(reply, frame),
+          timeout: mapTimeout,
+        );
+        if (reply == null || !NavigationProtocol.mapTaken(reply, frame)) {
+          refused++;
+        }
+      }
+      if (beat.elapsed >= beatEvery) {
+        beat.reset();
+        await _link.exchange(
+          GlassSide.right,
+          NavigationProtocol.heartbeat(seq: _next(), beat: _beat),
+          accept: NavigationProtocol.isHeartbeatReply,
+          timeout: timeout,
+        );
+        _beat = nextBeat(_beat);
+      }
+    }
+    if (refused > 0) {
+      debugPrint('NativeNavigation: $refused map frames unanswered or refused');
+    }
+  }
+
+  /// Whether the glasses really show the navigation screen.
+  ///
+  /// A start made while another screen is up (a text, a teleprompter, a
+  /// translation) is acknowledged and dropped (analysed in firmware 1.6.6;
+  /// see [LensScreen]): without asking, this side would believe the screen
+  /// open and keep feeding one that is not there. Glasses that do not
+  /// answer the question are taken at their word.
+  Future<bool> _screenIsUp() async {
+    final shown = await _shownScreen();
+    if (shown == null || shown == LensScreen.navigation) return true;
+    _end(NavigationEnd.lost,
+        'start dropped, screen 0x${shown.toRadixString(16)} is up');
+    return false;
+  }
+
+  /// The screen the right temple shows, or null when it does not say.
+  Future<int?> _shownScreen() async {
+    final reply = await _link.exchange(
+      GlassSide.right,
+      LensScreen.query(_next()),
+      accept: LensScreen.answers,
+      timeout: timeout,
+    );
+    return LensScreen.parse(reply);
   }
 
   void _tick() {
@@ -153,7 +232,7 @@ class NativeNavigation {
       if (reply == null || !_open) return;
       if (NavigationProtocol.heartbeatSaysAlive(reply)) {
         _silentBeats = 0;
-        _beat = (_beat + 1) & 0xFF;
+        _beat = nextBeat(_beat);
       } else {
         _end(NavigationEnd.wearer, 'heartbeat says the screen is gone');
       }
@@ -189,6 +268,10 @@ class NativeNavigation {
   }
 
   int _next() => _seq = (_seq + 1) % 255;
+
+  /// 1 to 255 and round again, never 0.
+  @visibleForTesting
+  static int nextBeat(int beat) => beat % 255 + 1;
 
   /// L then R; the whole exchange again on failure, [attempts] times.
   Future<bool> _both(Uint8List frame, int attempts, Duration wait) async {

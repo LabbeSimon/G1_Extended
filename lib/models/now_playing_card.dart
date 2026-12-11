@@ -1,4 +1,7 @@
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/media_session.dart';
+import 'package:g1_extended/utils/lens_font.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 /// What is playing, laid out for one screen of the lens.
 ///
@@ -20,13 +23,14 @@ abstract final class NowPlayingCard {
   static const int maxLines = 5;
   static const int titleLines = 2;
 
-  /// Shortest bar worth drawing between the two times. Narrower than this,
-  /// the times alone say more.
+  /// Shortest bar worth drawing between the two times, in dashes.
+  /// Narrower than this, the times alone say more.
   static const int minBarLength = 6;
 
   static const String _ellipsis = '...';
 
-  /// The card's lines, each at most [width] characters, at most [maxLines].
+  /// The card's lines, each at most [width] pixels wide (see [LensFont]),
+  /// at most [maxLines].
   /// Empty when there is nothing to show.
   static List<String> lines(
     MediaSessionInfo session, {
@@ -67,19 +71,23 @@ abstract final class NowPlayingCard {
     return card.isEmpty ? null : card.join('\n');
   }
 
-  /// "Playing on Spotify", "Paused", or null when there is nothing to say.
+  /// "Playing on Spotify", "Paused", or null when there is nothing to say;
+  /// in the lens language ([LensText]).
   static String? statusLine(MediaPlayback playback, String? source) {
     final state = switch (playback) {
-      MediaPlayback.playing || MediaPlayback.buffering => 'Playing',
-      MediaPlayback.paused => 'Paused',
-      MediaPlayback.stopped => 'Stopped',
+      MediaPlayback.playing || MediaPlayback.buffering => LensText.playing.text,
+      MediaPlayback.paused => LensText.paused.text,
+      MediaPlayback.stopped => LensText.stopped.text,
       MediaPlayback.unknown => null,
     };
     if (state == null) return source;
-    return source == null ? state : '$state on $source';
+    return source == null
+        ? state
+        : LensText.playbackOn.fill({'state': state, 'source': source});
   }
 
-  /// `1:23 -----o------- 5:27`, or null when the player gave no duration
+  /// `1:23 -----o------- 5:27` in [width] pixels, or null when the player
+  /// gave no duration
   /// (a live stream has no end to measure against) or no position.
   ///
   /// The bar is drawn with one marker in a run of dashes rather than a filled
@@ -94,13 +102,24 @@ abstract final class NowPlayingCard {
     final left = formatTime(at, longest: duration);
     final right = formatTime(duration, longest: duration);
 
-    final barLength = width - left.length - right.length - 2;
+    // A dash and its gap are 10 pixels, as wide as the marker "o" and its
+    // gap: the bar keeps its length wherever the marker is.
+    const dash = 10;
+    final room = width - LensFont.measure('$left  $right');
+    final barLength = room ~/ dash;
     if (barLength < minBarLength) return _clip('$left / $right', width);
 
     final fraction = at.inMilliseconds / duration.inMilliseconds;
     final marker = (fraction * (barLength - 1)).round().clamp(0, barLength - 1);
     final bar = List.filled(barLength, '-')..[marker] = 'o';
-    return '$left ${bar.join()} $right';
+    var line = '$left ${bar.join()} $right';
+    // The gaps around the spaces differ by a pixel or two from the estimate.
+    while (!LensFont.fits(line, width) && bar.length > minBarLength) {
+      bar.removeLast();
+      if (marker >= bar.length) bar[bar.length - 1] = 'o';
+      line = '$left ${bar.join()} $right';
+    }
+    return line;
   }
 
   /// `3:07`, or `1:02:07` when the track runs past an hour. [longest] keeps
@@ -115,34 +134,10 @@ abstract final class NowPlayingCard {
     return '$hours:${minutes.toString().padLeft(2, '0')}:$seconds';
   }
 
-  /// Word-wraps [text] into at most [maxLines] lines of [width], the last one
-  /// ending in an ellipsis when something had to go.
+  /// Word-wraps [text] into at most [maxLines] lines of [width] pixels, the
+  /// last one ending in an ellipsis when something had to go.
   static List<String> _wrap(String text, int width, int maxLines) {
-    final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
-    final lines = <String>[];
-    var current = '';
-
-    for (var word in words) {
-      // A single word longer than the lens is cut, not allowed to overflow.
-      while (word.length > width) {
-        if (current.isNotEmpty) {
-          lines.add(current);
-          current = '';
-        }
-        lines.add(word.substring(0, width));
-        word = word.substring(width);
-      }
-      if (current.isEmpty) {
-        current = word;
-      } else if (current.length + 1 + word.length <= width) {
-        current = '$current $word';
-      } else {
-        lines.add(current);
-        current = word;
-      }
-    }
-    if (current.isNotEmpty) lines.add(current);
-
+    final lines = LensLayout.wrap(text.replaceAll(RegExp(r'\s+'), ' '), width);
     if (lines.length <= maxLines) return lines;
     final kept = lines.take(maxLines).toList();
     kept[maxLines - 1] = _clip('${kept[maxLines - 1]} ${lines[maxLines]}',
@@ -151,13 +146,16 @@ abstract final class NowPlayingCard {
     return kept;
   }
 
-  /// Cuts [text] to [width], ending in an ellipsis when it was too long or
-  /// when [force] says something after it was dropped.
+  /// Cuts [text] to [width] pixels, ending in an ellipsis when it was too
+  /// long or when [force] says something after it was dropped.
   static String _clip(String text, int width, {bool force = false}) {
-    if (!force && text.length <= width) return text;
-    final room = width - _ellipsis.length;
-    if (room <= 0) return text.substring(0, width.clamp(0, text.length));
-    final cut = text.length > room ? text.substring(0, room) : text;
-    return '${cut.trimRight()}$_ellipsis';
+    if (!force && LensFont.fits(text, width)) return text;
+    var runes = text.runes.toList();
+    while (runes.isNotEmpty &&
+        !LensFont.fits(
+            '${String.fromCharCodes(runes).trimRight()}$_ellipsis', width)) {
+      runes = runes.sublist(0, runes.length - 1);
+    }
+    return '${String.fromCharCodes(runes).trimRight()}$_ellipsis';
   }
 }

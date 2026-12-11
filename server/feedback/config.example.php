@@ -7,14 +7,15 @@
  * SMTP: the same group.rayor.fr account project.simonlabbe.fr/todo uses
  * (see /www/wwwroot/project.simonlabbe.fr/todo/config.php for the
  * password). Swap in a dedicated mailbox when one exists.
- * smtp_verify = false for the same reason as there: rayor.fr serves the
- * leaf certificate without its chain.
+ * smtp_verify = true: group.rayor.fr serves its full Let's Encrypt chain,
+ * so the certificate is checked and the password never goes to whoever
+ * answers on the way. Keep it on.
  */
 return [
     'smtp_host'      => 'group.rayor.fr',
     'smtp_port'      => 465,
     'smtp_secure'    => 'ssl',
-    'smtp_verify'    => false,
+    'smtp_verify'    => true,
     'smtp_user'      => 'CHANGE_ME@group.rayor.fr',
     'smtp_pass'      => 'CHANGE_ME',
 

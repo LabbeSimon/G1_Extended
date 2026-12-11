@@ -10,16 +10,16 @@ import 'package:g1_extended/services/lens_renderer.dart';
 /// The lens drawn as pixels, from the packets the app actually sent.
 ///
 /// [LensPreview] composes a plausible dashboard out of Flutter text at the
-/// optics' 640x200 proportions. This is the other thing: 576x136, one bit per
-/// pixel, fed by [LensEmulator] rather than by a parallel guess at what was
-/// sent. It can therefore be wrong in the ways the glasses are wrong — a line
-/// that runs past the text column, a page that needed two screens — which is
-/// the entire point of looking at it.
+/// optics' 640x200 proportions. This is the other thing: the glasses' own
+/// 640x200 frame buffer, one bit per pixel, fed by [LensEmulator] rather
+/// than by a parallel guess at what was sent, and drawn where the firmware
+/// draws (see [LensRenderer]). It can therefore be wrong in the ways the
+/// glasses are wrong — a line the glasses break again, a sixth line they
+/// drop — which is the entire point of looking at it.
 ///
 /// The glyphs are not the firmware's: Even Realities does not publish its
-/// font. Rendering with Flutter's own engine and thresholding the result to
-/// one bit keeps accents, and every script the phone can draw, honest —
-/// which hand-drawing a 5x7 table would not.
+/// font. The phone's font draws each character in the room the firmware
+/// gives it, thresholded to one bit.
 class LensPanel extends StatefulWidget {
   const LensPanel({
     super.key,
@@ -32,21 +32,11 @@ class LensPanel extends StatefulWidget {
   /// The line of chips underneath: page, status byte, what overflowed.
   final bool showReport;
 
-  /// Type size and leading that put five lines in 136 pixels, which is what
-  /// the firmware fits, and about forty characters in the 488 pixel text
-  /// column, which is what the community spec measures at 21 px.
-  /// Above this, the lens is more screen than window.
+  /// Above this share of lit pixels, the lens is more screen than window.
   ///
   /// Not a hard rule: a photograph legitimately fills the panel. It is a
   /// number to notice, the way a designer notices a wall of text.
   static const double inkWarningPercent = 20;
-
-  static const double fontSize = 21;
-
-  /// 21 x 1.28 is 26.88, and five of those sit inside 136 pixels with a
-  /// pixel to spare. 1.3 does not, by half a pixel — which is exactly the
-  /// kind of half-pixel that clips the fifth line on the wearer's face.
-  static const double lineHeight = 1.28;
 
   @override
   State<LensPanel> createState() => _LensPanelState();
@@ -136,13 +126,21 @@ class _LensPanelState extends State<LensPanel> {
     final chips = <Widget>[_chip(state.surface.name)];
 
     if (state.surface == LensSurface.text) {
-      chips.add(_chip('page ${state.page}/${state.maxPages}'));
+      if (!state.scrollBarHidden) {
+        chips.add(_chip('défilement ${state.scrollPercent} %'));
+      }
       chips.add(_chip(
         'status 0x${state.screenStatus.toRadixString(16).padLeft(2, '0')}',
       ));
     }
     if (state.surface == LensSurface.image && !state.imageComplete) {
       chips.add(_chip('incomplete'));
+    }
+    final nav = state.navigation;
+    if (state.surface == LensSurface.navigation &&
+        nav != null &&
+        !(nav.drawn && nav.routed)) {
+      chips.add(_chip(nav.drawn ? 'attente de la route' : 'attente des cartes'));
     }
     if (state.brightness != null) chips.add(_chip('lum ${state.brightness}'));
     if (state.silent) chips.add(_chip('silent'));
@@ -165,9 +163,17 @@ class _LensPanelState extends State<LensPanel> {
       if (frame.lastLitRow >= LensFramebuffer.height - 1) {
         chips.add(_chip('déborde en bas', warn: true));
       }
-      if (state.surface != LensSurface.image &&
+      if (frame.lostLines > 0) {
+        chips.add(_chip(
+          '${frame.lostLines} ligne${frame.lostLines > 1 ? 's' : ''} perdue'
+          '${frame.lostLines > 1 ? 's' : ''}',
+          warn: true,
+        ));
+      }
+      if (state.surface == LensSurface.text &&
+          (state.screenStatus & 0xF0) != 0x70 &&
           frame.spillsOutsideTextColumn) {
-        chips.add(_chip('hors colonne 488', warn: true));
+        chips.add(_chip('hors colonne 472', warn: true));
       }
     }
     final pane = state.paneTransfer;

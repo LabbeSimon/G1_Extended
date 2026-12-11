@@ -146,7 +146,7 @@ void main() {
       for (final text in trapped) {
         final message = TextMessage('${'word ' * 60}$text ${'more ' * 60}');
         expectClean(message.constructSendText(), 'text "$text"');
-        expectClean([message.constructStreamingText()], 'stream "$text"');
+        expectClean(message.constructStreamingText(), 'stream "$text"');
       }
     });
 

@@ -1,0 +1,5 @@
+# /etc/cron.d/g1-feedback — installed as is (root:root 644).
+# G1 Extended feedback, once a day: deletes the messages past their 12 months
+# and sweeps the short-lived folders, even when no message comes in.
+# The server's cron runs in UTC; 04:17 UTC is 05:17 or 06:17 in Paris.
+17 4 * * * www /www/server/php/83/bin/php /www/wwwroot/simonlabbe.fr/g1/feedback.php daily >/dev/null 2>>/www/private/simonlabbe.fr/g1-feedback/daily.log

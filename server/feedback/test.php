@@ -5,11 +5,15 @@
  *   sudo -u www php /www/private/simonlabbe.fr/g1-feedback/test.php
  *
  * Covers the proof of work (good, wrong nonce, raised difficulty, expired,
- * replayed), validation, the size limit, the honeypot and the rate limit.
+ * replayed), validation (control and bidi characters included), both size
+ * limits (the script's 8 KiB, Apache's 16 KiB on chunked bodies), the honeypot, the hourly
+ * limit and the daily limits per address and per network.
  * It reads config.php next to it to forge an expired challenge and to reset
  * its own rate-limit buckets, and removes every message it stored at the end.
  * The one valid message is mailed like any other: expect one mail titled
- * "[G1 feedback] Opinion - [endpoint test] please ignore".
+ * "[G1 feedback] Opinion - [endpoint test] please ignore". With --no-mail,
+ * today's mail counter is set to the cap for the run, then put back, so the
+ * message is stored without a mail.
  */
 declare(strict_types=1);
 
@@ -19,7 +23,12 @@ const URL = 'https://simonlabbe.fr/g1/feedback';
 const DIR = __DIR__;
 $cfg = require DIR . '/config.php';
 
-function http(string $method, string $url, ?string $body = null, string $type = 'application/json'): array
+// The endpoint's own limits and bucket names, without handling a request.
+define('G1FB_LIBRARY', true);
+require '/www/wwwroot/simonlabbe.fr/g1/feedback.php';
+
+function http(string $method, string $url, ?string $body = null, string $type = 'application/json',
+    bool $chunked = false): array
 {
     $ch = curl_init($url);
     curl_setopt_array($ch, [
@@ -31,7 +40,8 @@ function http(string $method, string $url, ?string $body = null, string $type = 
     ]);
     if ($body !== null) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ["Content-Type: $type"]);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ["Content-Type: $type"]
+            + ($chunked ? [1 => 'Transfer-Encoding: chunked'] : []));
     }
     $out = (string) curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -96,11 +106,22 @@ function solved(array $msg): array
  * Forget this machine's requests, so each block starts with a full quota.
  * Calling its own public name, the server arrives from its own public IP.
  */
+/** This machine's bucket file: calling its own name, it comes from its public IP. */
+function bucket(string $scope, bool $network = false): string
+{
+    return DIR . "/rate/$scope-" . g1fb_bucket(gethostbyname('simonlabbe.fr'), $network) . '.json';
+}
+
 function reset_rate(array $cfg): void
 {
-    $bucket = hash('sha256', ($cfg['ip_salt'] ?? 'g1fb') . '|' . inet_pton(gethostbyname('simonlabbe.fr')));
-    @unlink(DIR . "/rate/post-$bucket.json");
-    @unlink(DIR . "/rate/challenge-$bucket.json");
+    foreach (['post', 'challenge', 'day'] as $scope) @unlink(bucket($scope));
+    @unlink(bucket('net', true));
+}
+
+/** Fills a daily bucket as if $n messages had just been stored. */
+function fill_day(string $file, int $n): void
+{
+    file_put_contents($file, json_encode(array_fill(0, $n, time())));
 }
 
 $fail = 0;
@@ -113,6 +134,15 @@ function check(string $what, int $want, int $got): void
 }
 
 reset_rate($cfg);
+
+// --no-mail: today's counter at the cap while the test runs.
+$mailed = DIR . '/count/mailed-' . date('Y-m-d') . '.json';
+$mailedBefore = is_file($mailed) ? file_get_contents($mailed) : null;
+if (in_array('--no-mail', $argv, true)) {
+    $now = (int) (json_decode((string) $mailedBefore, true)['n'] ?? 0);
+    @mkdir(DIR . '/count', 0750);
+    file_put_contents($mailed, json_encode(['n' => max($now, G1FB_DAY_MAIL)]));
+}
 
 // 1. Challenge shape.
 $c = challenge();
@@ -161,10 +191,26 @@ reset_rate($cfg);
 check('empty message', 400, $code);
 [$code] = http('POST', URL, json_encode(solved(message(['email' => 'not an address']))));
 check('bad e-mail', 400, $code);
+[$code] = http('POST', URL, json_encode(solved(message(['email' => "\"\x1b]0;x\x07\"@example.com"]))));
+check('ESC and BEL in the e-mail', 400, $code);
+reset_rate($cfg);
+[$code] = http('POST', URL, json_encode(solved(message(['message' => "[endpoint test] \u{202E}gpj.exe"]))));
+check('RLO in the message', 400, $code);
+[$code] = http('POST', URL, json_encode(solved(message(['message' => "[endpoint test]\rover"]))));
+check('lone CR in the message', 400, $code);
+[$code] = http('POST', URL, json_encode(solved(message(['tech' => ['app' => "1\x1b[8m"]]))));
+check('ESC in tech', 400, $code);
+reset_rate($cfg);
 
 // 9. Too big, declared up front.
 [$code] = http('POST', URL, json_encode(message(['message' => str_repeat('x', 9000)])));
 check('body over 8 KiB', 413, $code);
+[$code] = http('POST', URL, json_encode(message(['message' => str_repeat('x', 9000)])), 'application/json', true);
+check('chunked body over 8 KiB', 413, $code);
+// Chunked past 16 KiB: Apache's LimitRequestBody stops the spooling and
+// PHP gets an empty body.
+[$code] = http('POST', URL, json_encode(message(['message' => str_repeat('x', 17000)])), 'application/json', true);
+check('chunked body over 16 KiB, cut by Apache', 400, $code);
 
 // 10. Honeypot: success on the surface, nothing stored.
 $trap = solved(message(['website' => 'http://spam.example']));
@@ -178,8 +224,21 @@ reset_rate($cfg);
 [$code] = http('POST', URL, 'message=hi', 'application/x-www-form-urlencoded');
 check('form-encoded body', 415, $code);
 
-// 12. Rate limit: the sixth post within the hour is refused.
-for ($i = 2; $i <= 5; $i++) http('POST', URL, '{}');
+// 12. Daily limits: a full bucket for this address, then for its /24.
+//     Refused (429), nothing stored, and the id freed for a later retry.
+reset_rate($cfg);
+foreach ([['day', false, G1FB_PER_IP_DAY, 'address'], ['net', true, G1FB_PER_NET_DAY, '/24']] as [$scope, $net, $n, $what]) {
+    fill_day(bucket($scope, $net), $n);
+    $m = solved(message());
+    $ids[] = $m['id'];
+    [$code] = http('POST', URL, json_encode($m));
+    check("daily limit of the $what full", 429, $code);
+    check("  id freed for a retry", 0, (int) is_file(DIR . '/ids/' . $m['id']));
+    reset_rate($cfg);
+}
+
+// 13. Rate limit: the sixth post within the hour is refused.
+for ($i = 1; $i <= 5; $i++) http('POST', URL, '{}');
 [$code] = http('POST', URL, '{}');
 check('6th post in an hour', 429, $code);
 
@@ -199,6 +258,9 @@ foreach (glob(DIR . '/feedback-*.jsonl') ?: [] as $f) {
 check('valid message stored once, then removed', 1, $stored);
 foreach ($ids as $id) @unlink(DIR . "/ids/$id");
 reset_rate($cfg);
+if (in_array('--no-mail', $argv, true)) {
+    $mailedBefore === null ? @unlink($mailed) : file_put_contents($mailed, $mailedBefore);
+}
 
 echo $fail ? "\n$fail FAILED\n" : "\nall passed\n";
 exit($fail ? 1 : 0);

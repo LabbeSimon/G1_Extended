@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/services/assistant_service.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
@@ -112,6 +113,9 @@ class DictationService {
       debugPrint('DictationService: empty transcript, ignoring');
       return;
     }
+    // What the app itself writes on the lens follows the language chosen
+    // in the app's screens, read fresh in this isolate.
+    await LensStrings.load();
 
     // A quick note recorded on the glasses becomes a note, and a note is
     // content, not conversation: no command parsing, no assistant. Someone
@@ -181,8 +185,8 @@ class DictationService {
     // leave the wearer unsure whether it reached the glasses' slots or only
     // the phone — which decides whether they can call it back up later.
     final where = note.pinnedSlot != null
-        ? 'Noted · slot ${note.pinnedSlot}'
-        : 'Noted · on the phone';
+        ? LensText.notedInSlot.fill({'slot': note.pinnedSlot})
+        : LensText.notedOnPhone.text;
     // A note fetched in the background was not asked for at this moment:
     // closing the lens after it could end whatever the wearer is doing.
     await _show('$where\n$text', clearAfter: interactive);
@@ -225,9 +229,9 @@ class DictationService {
   /// seconds, and a display that stays blank looks like the touchpad did not
   /// register the press.
   Future<void> _askAssistant(String question, DictationSource source) =>
-      _askAndShow(question, source, (progress) async {
+      _askAndShow(question, source, (progress, isCurrent) async {
         final result = await AssistantService.singleton
-            .ask(question, onProgress: progress);
+            .ask(question, onProgress: progress, isCurrent: isCurrent);
         return switch (result) {
           AssistantAnswer(:final text) => text,
           AssistantFailure(:final reason) => reason,
@@ -235,11 +239,13 @@ class DictationService {
       });
 
   Future<void> _askHouse(String question, DictationSource source) =>
-      _askAndShow(question, source, (progress) async {
+      _askAndShow(question, source, (progress, isCurrent) async {
         // The same path the assistant takes: Claude when Home Assistant
         // has it, and the thread kept for a follow-up.
-        final result = await AssistantService.singleton
-            .askHomeAssistant(question, onProgress: progress);
+        final result = await AssistantService.singleton.askHomeAssistant(
+            question,
+            onProgress: progress,
+            isCurrent: isCurrent);
         return switch (result) {
           AssistantAnswer(:final text) => text,
           AssistantFailure(:final reason) => reason,
@@ -257,6 +263,9 @@ class DictationService {
   void beginSession() {
     _session++;
     _displayToken++;
+    // The messages that may end this capture ("Nothing understood") are
+    // written in the language chosen meanwhile in the app's screens.
+    unawaited(LensStrings.load());
   }
 
   /// The capture ended with nothing to show: nothing heard, nothing
@@ -296,8 +305,9 @@ class DictationService {
       if (token != _displayToken) return;
       try {
         if (!await EvenAiScreen.singleton.close()) {
-          // No AI session to end, or a firmware that refused it: exit to
-          // the dashboard, as the official app does when its session hangs.
+          // The lens still shows the AI screen or the text: no session to
+          // end (a text sent outside one, which status 0 does not close),
+          // or one that would not end. `18` closes either.
           await BluetoothManager.singleton
               .sendCommandToGlasses(ClearScreen.buildCommand());
         }
@@ -321,7 +331,10 @@ class DictationService {
   Future<void> _askAndShow(
     String question,
     DictationSource source,
-    Future<String> Function(void Function(String lensText) progress) answer,
+    Future<String> Function(
+      void Function(String lensText) progress,
+      bool Function() isCurrent,
+    ) answer,
   ) async {
     final session = _session;
 
@@ -333,7 +346,7 @@ class DictationService {
       if (session == _session) unawaited(_show(lensText, clearAfter: false));
     }
 
-    final text = await answer(progress);
+    final text = await answer(progress, () => session == _session);
     if (session == _session) await _show(text);
 
     await _persist(Dictation(

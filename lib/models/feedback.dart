@@ -49,9 +49,15 @@ class FeedbackTechInfo {
         firmware: json['firmware'] as String?,
       );
 
-  static String _clip(String value) => value.length <= maxFieldLength
-      ? value
-      : value.substring(0, maxFieldLength);
+  /// One line, without what the server refuses: a firmware string read
+  /// from the glasses could hold anything.
+  static String _clip(String raw) {
+    final value = FeedbackPayload.withoutControls(
+        raw.replaceAll(RegExp(r'[\t\r\n]+'), ' '));
+    return value.length <= maxFieldLength
+        ? value
+        : value.substring(0, maxFieldLength);
+  }
 }
 
 /// One message, exactly as it goes to the server.
@@ -88,11 +94,31 @@ class FeedbackPayload {
   /// proof of work (about 140 bytes) added at send time.
   static const int maxBodyBytes = 7900;
 
+  /// What the server refuses anywhere in a message (it answers 400, final):
+  /// C0 controls but tab and line feed, DEL, C1, the bidi marks and
+  /// overrides, the Unicode line and paragraph separators. Zero-width
+  /// joiners are fine, emoji need them.
+  static final RegExp _refused = RegExp(
+    r'[\x00-\x08\x0B-\x1F\x7F\u0080-\u009F\u061C\u200E\u200F'
+    r'\u202A-\u202E\u2066-\u2069\u2028\u2029]',
+  );
+
+  /// [text] with CRLF as LF and every refused character removed, so that
+  /// something pasted from elsewhere is still accepted.
+  static String withoutControls(String text) =>
+      text.replaceAll('\r\n', '\n').replaceAll(_refused, '');
+
+  /// The length the limit applies to, as the server counts it
+  /// (`mb_strlen`): code points of what will be sent. An emoji made of
+  /// several code points (a flag, a skin tone, a family) counts for each.
+  static int messageLength(String raw) =>
+      withoutControls(raw).trim().runes.length;
+
   /// Null when the message can be sent, otherwise what to tell the user.
   static String? messageError(String raw) {
-    final text = raw.trim();
+    final text = withoutControls(raw).trim();
     if (text.isEmpty) return 'Write a few words first.';
-    if (text.runes.length > maxMessageLength) {
+    if (messageLength(raw) > maxMessageLength) {
       return 'Keep it under $maxMessageLength characters.';
     }
     return null;
@@ -100,8 +126,12 @@ class FeedbackPayload {
 
   /// Null when the address is blank (it is optional) or plausible.
   ///
-  /// Close to what the server's FILTER_VALIDATE_EMAIL accepts: ASCII, one
-  /// @, a dotted domain. Anything stricter would only refuse real people.
+  /// What the server's FILTER_VALIDATE_EMAIL accepts, or a little less
+  /// (quoted local parts and IP literals are refused here): ASCII, at most
+  /// 64 characters before the @, then a dotted domain of labels of at most
+  /// 63, none starting or ending with a hyphen, the last one starting with
+  /// a letter. An address the server refuses would come back as a rejected
+  /// message, kept on the phone and never sent.
   static String? emailError(String raw) {
     final email = raw.trim();
     if (email.isEmpty) return null;
@@ -113,9 +143,10 @@ class FeedbackPayload {
   }
 
   static final RegExp _email = RegExp(
-    r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
-    r'@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
-    r'(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$',
+    r'^(?=[^@]{1,64}@)'
+    r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r'@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+'
+    r'[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
   );
 
   static String? ratingError(int? rating) =>
@@ -142,7 +173,7 @@ class FeedbackPayload {
     final payload = FeedbackPayload(
       id: id,
       type: type,
-      message: message.trim().replaceAll('\r\n', '\n'),
+      message: withoutControls(message).trim(),
       rating: rating,
       email: trimmedEmail.isEmpty ? null : trimmedEmail,
       tech: tech == null || tech.isEmpty ? null : tech,
@@ -160,7 +191,8 @@ class FeedbackPayload {
         'schema': schema,
         'id': id,
         'type': type.wire,
-        'message': message,
+        // Again here for messages queued by an older version.
+        'message': withoutControls(message).trim(),
         if (rating != null) 'rating': rating,
         if (email != null) 'email': email,
         if (tech != null) 'tech': tech!.toJson(),

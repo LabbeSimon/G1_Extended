@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:g1_extended/models/g1/hash_commands.dart';
+import 'package:g1_extended/utils/glasses_text.dart';
 
 /// The glasses' own navigation screen, command 0x0A: a turn arrow from the
 /// glasses' built-in set, the distance to it, the road, and the trip's
@@ -17,6 +18,69 @@ abstract final class NavigationProtocol {
   static const int heartbeatSub = 0x04;
   static const int exitSub = 0x05;
   static const int arriveSub = 0x06;
+
+  /// The small map, 136 by 136: two one-bit planes, 4624 bytes.
+  static const int smallMapSub = 0x02;
+
+  /// The wide map, 488 by 136: two one-bit planes, 16592 bytes.
+  static const int wideMapSub = 0x03;
+
+  static const int smallMapBytes = 4624;
+  static const int wideMapBytes = 16592;
+
+  /// Map bytes per packet, as the official app cuts them.
+  static const int mapChunk = 185;
+
+  /// The two maps, blank, as the frames that carry them; [nextSeq] numbers
+  /// each frame.
+  ///
+  /// Analysed in firmware 1.6.6: after the start the screen shows a waiting
+  /// animation, and only leaves it for the arrow, the road and the
+  /// distances once both maps have arrived whole. Blank maps are the least
+  /// that does it: the small one sent at its full 4624 bytes is taken as it
+  /// is (any other length would be read as compressed), the wide one has no
+  /// other form. An unlit pixel draws nothing.
+  static List<Uint8List> blankMaps(int Function() nextSeq) => [
+        ...mapFrames(smallMapSub, Uint8List(smallMapBytes), nextSeq),
+        ...mapFrames(wideMapSub, Uint8List(wideMapBytes), nextSeq),
+      ];
+
+  /// `0A len16 seq sub total16 index16 [00 for the wide map] chunk`, index
+  /// from 1.
+  static List<Uint8List> mapFrames(
+      int sub, List<int> data, int Function() nextSeq) {
+    final total = (data.length + mapChunk - 1) ~/ mapChunk;
+    return [
+      for (var i = 0; i < total; i++)
+        _framed(nextSeq(), sub, [
+          total & 0xFF,
+          (total >> 8) & 0xFF,
+          (i + 1) & 0xFF,
+          ((i + 1) >> 8) & 0xFF,
+          if (sub == wideMapSub) 0x00,
+          ...data.sublist(i * mapChunk,
+              (i + 1) * mapChunk > data.length ? data.length : (i + 1) * mapChunk),
+        ]),
+    ];
+  }
+
+  /// Whether the glasses answer map frame [frame] at all.
+  ///
+  /// Verified in emulation of the firmware 1.6.6 and of the one of
+  /// 2024-11-14: each temple answers the first and the last frame of each
+  /// map, and nothing in between (8 answers for 230 writes). Waiting for
+  /// the others only ran out the clock on each of them.
+  static bool mapFrameAnswered(List<int> frame) {
+    if (frame.length < 9) return true;
+    final total = frame[5] | frame[6] << 8;
+    final index = frame[7] | frame[8] << 8;
+    return index <= 1 || index >= total;
+  }
+
+  /// Whether a map frame was taken: its answer echoes the header and ends
+  /// with 0.
+  static bool mapTaken(List<int> reply, Uint8List sent) =>
+      matches(reply, sent) && reply.last == 0;
 
   /// Opens the navigation screen: `0A 06 00 seq 00 01`.
   static Uint8List start({required int seq}) => _short(seq, startSub, 0x01);
@@ -48,11 +112,13 @@ abstract final class NavigationProtocol {
         (x >> 8) & 0xFF,
         y & 0xFF,
         (y >> 8) & 0xFF,
-        ...field(remainingTime, 23),
-        ...field(remainingDistance, 23),
-        ...field(roadName, 63),
-        ...field(nextDirectionDistance, 23),
-        ...field(speed, 23),
+        // The short fields may be drawn in the glasses' label font, which
+        // stops the firmware on a character it lacks: see GlassesText.label.
+        ...field(GlassesText.label(remainingTime), 23),
+        ...field(GlassesText.label(remainingDistance), 23),
+        ...field(GlassesText.prepare(roadName), 63),
+        ...field(GlassesText.label(nextDirectionDistance), 23),
+        ...field(GlassesText.label(speed), 23),
       ]);
 
   /// The arrival message: flag 2 when the trip is complete, 1 when the
@@ -62,7 +128,8 @@ abstract final class NavigationProtocol {
     required String text,
     bool complete = false,
   }) =>
-      _framed(seq, arriveSub, [complete ? 2 : 1, ...HashCommands.encode(text), 0x00]);
+      // Analysed in the firmware 1.6.6: 64 bytes or more are refused.
+      _framed(seq, arriveSub, [complete ? 2 : 1, ...field(text, 63)]);
 
   /// The answer to [sent]: same command, sequence and sub-command. Picks
   /// the reply out of the stream; whether it says yes is [succeeded].
@@ -160,9 +227,17 @@ abstract final class NavigationIcon {
   /// The kind of junction is read first, then the direction: "at the
   /// roundabout, make a U-turn" is a roundabout arrow, not a U-turn, and a
   /// motorway exit on the left must not point right.
+  ///
+  /// Only the manoeuvre is read, not the road it leads to: "Avenue du
+  /// Rond-Point" or "Rampart St" say nothing about the turn. And the
+  /// destination being "on the right" is not a turn to take.
   static int forInstruction(String instruction, {bool leftHandTraffic = false}) {
-    final text = ' ${plain(instruction)} ';
+    final road = NavigationRoute._towards.firstMatch(instruction);
+    final manoeuvre =
+        road == null ? instruction : instruction.substring(0, road.start);
+    final text = ' ${plain(manoeuvre)} ';
     bool says(List<String> words) => words.any(text.contains);
+    if (says(['destination'])) return unknown;
     final turn = _turn(text);
     final side = _side(text);
 
@@ -190,7 +265,8 @@ abstract final class NavigationIcon {
     }
     if (side != null &&
         says(['embranchement', 'bifurcation', 'fourche', ' fork',
-          'restez a', 'serrez a', 'gardez la', 'tenez la', 'keep '])) {
+          'restez a', 'serrez a', 'gardez la', 'tenez la', 'la voie de',
+          'keep '])) {
       return side == _Side.right ? forkRight : forkLeft;
     }
     if (says(['inserez', 'rejoignez', 'merge'])) {
@@ -218,9 +294,9 @@ abstract final class NavigationIcon {
 
   // Whole words only: "Bright Street" says nothing about turning right.
   static final RegExp _right =
-      RegExp(r'(?:\ba |\bsur (?:la|votre) )droite\b|\bright\b');
+      RegExp(r'(?:\ba |\bsur (?:la|votre) |\bde )droite\b|\bright\b');
   static final RegExp _left =
-      RegExp(r'(?:\ba |\bsur (?:la|votre) )gauche\b|\bleft\b');
+      RegExp(r'(?:\ba |\bsur (?:la|votre) |\bde )gauche\b|\bleft\b');
 
   /// Which way the text points, by whichever side it names first.
   static _Side? _side(String text) {
@@ -243,7 +319,7 @@ abstract final class NavigationIcon {
     }
     if (side != null) return side == _Side.right ? _Turn.right : _Turn.left;
     if (says(['tout droit', 'continuez', 'continue', 'straight',
-        'dirigez-vous', 'prenez la direction', ' head ', ' depart'])) {
+        'dirigez-vous', 'prenez la direction', ' head ', ' depart '])) {
       return _Turn.straight;
     }
     return _Turn.none;
@@ -324,10 +400,12 @@ class NavigationRoute {
   );
 
   /// Where a manoeuvre ends and the road it leads to begins.
+  /// Whole words only: "Versailles" or "Ontario St" do not start a road.
   static final RegExp _towards = RegExp(
     r"\s(?:onto|towards?|to stay on|on(?! the (?:left|right))|"
-    r"sur(?! (?:la|votre) (?:droite|gauche))|vers|dans|"
-    r"en direction d(?:e|u|es|')|pour (?:prendre|rester sur|rejoindre))\s*",
+    r"sur(?! (?:la|votre) (?:droite|gauche|voie))|vers|dans|"
+    r"en direction d(?:e|u|es)|pour (?:prendre|rester sur|rejoindre))\b\s*|"
+    r"\sen direction d['’]\s*",
     caseSensitive: false,
   );
 

@@ -14,8 +14,78 @@ enum LensSurface {
   /// A bitmap, whole or still arriving.
   image,
 
-  /// A notification banner.
+  /// A notification. The glasses show it as an icon on arrival (verified in
+  /// emulation of the firmware 1.6.6: screen 05, the icon alone).
   notification,
+
+  /// The glasses' own navigation screen, command 0x0A.
+  navigation,
+}
+
+/// What the navigation screen was told, command 0x0A.
+@immutable
+class LensNavigation {
+  const LensNavigation({
+    this.icon = 0,
+    this.remainingTime = '',
+    this.remainingDistance = '',
+    this.road = '',
+    this.distance = '',
+    this.speed = '',
+    this.smallMap = false,
+    this.wideMap = false,
+    this.routed = false,
+    this.arrival,
+  });
+
+  /// The turn arrow, an index of the glasses' own set.
+  final int icon;
+  final String remainingTime;
+  final String remainingDistance;
+  final String road;
+
+  /// To the next turn.
+  final String distance;
+  final String speed;
+
+  /// Whether each map has arrived whole. Analysed in firmware 1.6.6: the
+  /// screen stays on its waiting animation until both have.
+  final bool smallMap;
+  final bool wideMap;
+
+  /// Whether a route frame (sub 1) has arrived.
+  final bool routed;
+
+  /// The arrival text (sub 6), once sent.
+  final String? arrival;
+
+  /// What the glasses draw past their waiting animation.
+  bool get drawn => smallMap && wideMap;
+
+  LensNavigation copyWith({
+    int? icon,
+    String? remainingTime,
+    String? remainingDistance,
+    String? road,
+    String? distance,
+    String? speed,
+    bool? smallMap,
+    bool? wideMap,
+    bool? routed,
+    String? arrival,
+  }) =>
+      LensNavigation(
+        icon: icon ?? this.icon,
+        remainingTime: remainingTime ?? this.remainingTime,
+        remainingDistance: remainingDistance ?? this.remainingDistance,
+        road: road ?? this.road,
+        distance: distance ?? this.distance,
+        speed: speed ?? this.speed,
+        smallMap: smallMap ?? this.smallMap,
+        wideMap: wideMap ?? this.wideMap,
+        routed: routed ?? this.routed,
+        arrival: arrival ?? this.arrival,
+      );
 }
 
 /// What was last written to the dashboard's secondary pane.
@@ -52,12 +122,13 @@ class LensState {
   const LensState({
     this.surface = LensSurface.blank,
     this.text = '',
-    this.page = 1,
-    this.maxPages = 1,
+    this.scrollPercent = 0,
+    this.scrollBarHidden = true,
     this.screenStatus = 0,
     this.image,
     this.imageComplete = false,
     this.notification,
+    this.navigation,
     this.brightness,
     this.autoBrightness = false,
     this.silent = false,
@@ -70,15 +141,16 @@ class LensState {
   final LensSurface surface;
 
   final String text;
-  final int page;
-  final int maxPages;
 
-  /// Kept raw, deliberately.
-  ///
-  /// The community spec reads the high nibble as the mode (0x30 Even AI,
-  /// 0x70 plain text) and the low one as the action (0x01 new content);
-  /// this app composes 0x20 | 0x10. A mirror that quietly normalised the
-  /// byte would hide the one difference worth looking at on real glasses.
+  /// Where the scroll bar's cursor sits, 0 to 100: byte 7 of 0x4E.
+  final int scrollPercent;
+
+  /// Byte 8 of 0x4E at 1: a single page, no scroll bar.
+  final bool scrollBarHidden;
+
+  /// Kept raw. Only its high nibble means anything to the glasses
+  /// (analysed in firmware 1.6.6): 0x30 stays up, 0x40 closes itself about
+  /// eight seconds later, 0x70 is plain text in a wider box.
   final int screenStatus;
 
   /// The BMP payload as it was sent, address bytes stripped.
@@ -89,6 +161,9 @@ class LensState {
 
   /// The decoded notification document, or null if the chunks did not parse.
   final Map<String, dynamic>? notification;
+
+  /// The navigation screen, from its start to its exit.
+  final LensNavigation? navigation;
 
   final int? brightness;
   final bool autoBrightness;
@@ -116,12 +191,13 @@ class LensState {
   LensState copyWith({
     LensSurface? surface,
     String? text,
-    int? page,
-    int? maxPages,
+    int? scrollPercent,
+    bool? scrollBarHidden,
     int? screenStatus,
     Uint8List? image,
     bool? imageComplete,
     Map<String, dynamic>? notification,
+    LensNavigation? navigation,
     int? brightness,
     bool? autoBrightness,
     bool? silent,
@@ -133,12 +209,13 @@ class LensState {
     return LensState(
       surface: surface ?? this.surface,
       text: text ?? this.text,
-      page: page ?? this.page,
-      maxPages: maxPages ?? this.maxPages,
+      scrollPercent: scrollPercent ?? this.scrollPercent,
+      scrollBarHidden: scrollBarHidden ?? this.scrollBarHidden,
       screenStatus: screenStatus ?? this.screenStatus,
       image: image ?? this.image,
       imageComplete: imageComplete ?? this.imageComplete,
       notification: notification ?? this.notification,
+      navigation: navigation ?? this.navigation,
       brightness: brightness ?? this.brightness,
       autoBrightness: autoBrightness ?? this.autoBrightness,
       silent: silent ?? this.silent,
@@ -179,6 +256,7 @@ class LensEmulator {
   static const int _opBrightness = 0x01;
   static const int _opSilent = 0x03;
   static const int _opDashboard = 0x06;
+  static const int _opNavigation = 0x0A;
 
   /// The four bytes every first bitmap packet carries before its data.
   static const List<int> _bmpAddress = [0x00, 0x1C, 0x00, 0x00];
@@ -243,12 +321,14 @@ class LensEmulator {
         }
       case _opDashboard:
         _consumeDashboard(packet);
+      case _opNavigation:
+        _consumeNavigation(packet);
       default:
         _emit(_state.copyWith(unhandled: _remember(packet[0])));
     }
   }
 
-  /// `4E seq total current status pos0 pos1 page maxPage <utf8>`
+  /// `4E seq total current status pos0 pos1 scroll% hideBar <utf8>`
   void _consumeText(List<int> packet) {
     if (packet.length < 9) return;
 
@@ -266,8 +346,8 @@ class LensEmulator {
       surface: LensSurface.text,
       text: text,
       screenStatus: packet[4],
-      page: packet[7],
-      maxPages: packet[8],
+      scrollPercent: packet[7],
+      scrollBarHidden: packet[8] == 1,
     ));
   }
 
@@ -326,6 +406,76 @@ class LensEmulator {
       image: Uint8List.fromList(_imageBytes),
       imageComplete: false,
     ));
+  }
+
+  /// `0A len16 seq sub …`: start 0, route 1, maps 2 and 3, heartbeat 4,
+  /// exit 5, arrival 6.
+  void _consumeNavigation(List<int> packet) {
+    if (packet.length < 6) return;
+    final now = _state.navigation ?? const LensNavigation();
+    switch (packet[4]) {
+      case 0x00:
+        _emit(_state.copyWith(
+          surface: LensSurface.navigation,
+          navigation: const LensNavigation(),
+        ));
+      case 0x01 when packet.length > 10:
+        final fields = _zeroTerminated(packet.sublist(10), 5);
+        _emit(_state.copyWith(
+          surface: LensSurface.navigation,
+          navigation: now.copyWith(
+            icon: packet[5],
+            remainingTime: fields[0],
+            remainingDistance: fields[1],
+            road: fields[2],
+            distance: fields[3],
+            speed: fields[4],
+            routed: true,
+          ),
+        ));
+      case 0x02 || 0x03 when packet.length > 8:
+        final total = packet[5] | packet[6] << 8;
+        final index = packet[7] | packet[8] << 8;
+        if (index < total) return;
+        _emit(_state.copyWith(
+          navigation: packet[4] == 0x02
+              ? now.copyWith(smallMap: true)
+              : now.copyWith(wideMap: true),
+        ));
+      case 0x05:
+        _reset();
+        _emit(LensState(
+          brightness: _state.brightness,
+          autoBrightness: _state.autoBrightness,
+          silent: _state.silent,
+          dashboardMode: _state.dashboardMode,
+          dashboardPanel: _state.dashboardPanel,
+          unhandled: _state.unhandled,
+        ));
+      case 0x06 when packet.length > 6:
+        _emit(_state.copyWith(
+          navigation:
+              now.copyWith(arrival: _zeroTerminated(packet.sublist(6), 1)[0]),
+        ));
+      default:
+        break;
+    }
+  }
+
+  /// The first [count] zero-terminated UTF-8 fields of [bytes], empty for
+  /// the missing ones.
+  static List<String> _zeroTerminated(List<int> bytes, int count) {
+    final fields = <String>[];
+    var start = 0;
+    for (var i = 0; i < bytes.length && fields.length < count; i++) {
+      if (bytes[i] != 0) continue;
+      fields.add(utf8.decode(bytes.sublist(start, i), allowMalformed: true));
+      start = i + 1;
+    }
+    while (fields.length < count) {
+      fields.add('');
+    }
+    return fields;
   }
 
   /// `06 len_lo len_hi syncId sub ...` — the framed shape, four header bytes.

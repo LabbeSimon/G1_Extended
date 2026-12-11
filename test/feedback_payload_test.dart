@@ -20,6 +20,15 @@ void main() {
       expect(FeedbackPayload.messageError('x' * 2001), isNotNull);
     });
 
+    test('the length counts code points, as the server does', () {
+      // A flag is two code points: 1000 of them are 2000, the limit.
+      final flags = '\u{1F1EB}\u{1F1F7}' * 1000;
+      expect(FeedbackPayload.messageLength(flags), 2000);
+      expect(FeedbackPayload.messageError(flags), isNull);
+      expect(FeedbackPayload.messageError('$flags!'), isNotNull);
+      expect(FeedbackPayload.messageLength('  hi \u0007 '), 2);
+    });
+
     test('e-mail is optional but must look like one', () {
       expect(FeedbackPayload.emailError(''), isNull);
       expect(FeedbackPayload.emailError('  '), isNull);
@@ -31,12 +40,65 @@ void main() {
       expect(FeedbackPayload.emailError('${'a' * 250}@b.co'), isNotNull);
     });
 
+    test('e-mail agrees with the server (PHP FILTER_VALIDATE_EMAIL)', () {
+      // Each verdict as given by PHP 8's filter_var on the server.
+      final verdicts = <String, bool>{
+        'someone@example.org': true,
+        'a@1.fr': true,
+        '${'a' * 64}@example.org': true,
+        '${'a' * 65}@example.org': false,
+        'a@${'b' * 63}.fr': true,
+        'a@${'b' * 64}.fr': false,
+        'a@b.123': false,
+        'a@b.0c': false,
+        'a@b.c0': true,
+        'a@b.xn--p1ai': true,
+        'a@b--c.fr': true,
+        'a@-b.fr': false,
+        'a@b-.fr': false,
+        'a@b.fr-': false,
+        'a..b@c.fr': false,
+        '.a@b.fr': false,
+        'a.@b.fr': false,
+        'A@B.FR': true,
+      };
+      verdicts.forEach((address, accepted) {
+        expect(FeedbackPayload.emailError(address) == null, accepted,
+            reason: address);
+      });
+    });
+
     test('rating is 1 to 5 or nothing', () {
       expect(FeedbackPayload.ratingError(null), isNull);
       expect(FeedbackPayload.ratingError(1), isNull);
       expect(FeedbackPayload.ratingError(5), isNull);
       expect(FeedbackPayload.ratingError(0), isNotNull);
       expect(FeedbackPayload.ratingError(6), isNotNull);
+    });
+
+    test('characters the server refuses are taken out, not refused', () {
+      final payload = FeedbackPayload.fromForm(
+        id: id,
+        type: FeedbackType.bug,
+        message: 'a\r\nb\tc \x1b[2J\x07\r\u009b \u202Egpj.exe\u2066\u2028 '
+            '👨\u200D👩\u200D👧',
+        tech: const FeedbackTechInfo(firmware: 'V 1.4.5\nV 1.4.6\x00\u202E'),
+        now: now,
+      );
+      final json = payload.toJson();
+      expect(json['message'], 'a\nb\tc [2J gpj.exe 👨\u200D👩\u200D👧');
+      expect(json['tech'], {'firmware': 'V 1.4.5 V 1.4.6'});
+      expect(FeedbackPayload.messageError('\x1b\u202E \x07'), isNotNull);
+    });
+
+    test('a message queued by an older version is cleaned when sent', () {
+      final old = FeedbackPayload(
+        id: id,
+        type: FeedbackType.opinion,
+        message: 'ok\u202E\x1b',
+        createdAt: now,
+      );
+      expect(old.toJson()['message'], 'ok');
     });
 
     test('fromForm refuses what the checks refuse', () {

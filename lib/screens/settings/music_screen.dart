@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:g1_extended/models/media_session.dart';
 import 'package:g1_extended/models/g1/touchpad.dart';
 import 'package:g1_extended/models/temple_gestures.dart';
+import 'package:g1_extended/services/double_tap_shortcut_service.dart';
 import 'package:g1_extended/services/now_playing_service.dart';
 
 /// What is playing on the lens, and which gestures drive the player.
@@ -26,6 +27,8 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
   bool _loading = true;
   bool _enabled = true;
   bool _cardTaps = false;
+  bool _doubleTapForMusic = false;
+  bool _settingDoubleTap = false;
   GestureAction _shortcut = GestureAction.firmware;
 
   static const Map<GestureAction, (String, String)> _shortcutChoices = {
@@ -57,12 +60,14 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
   Future<void> _load() async {
     final enabled = await _nowPlaying.isEnabled();
     final cardTaps = await _nowPlaying.isCardTapsEnabled();
+    final doubleTap = await DoubleTapShortcutService.singleton.isEnabled();
     final shortcut = await TempleGestureConfig.singleton
         .actionFor(TempleGesture.doubleTapShortcut);
     if (!mounted) return;
     setState(() {
       _enabled = enabled;
       _cardTaps = cardTaps;
+      _doubleTapForMusic = doubleTap;
       _shortcut = shortcut;
       _loading = false;
     });
@@ -109,6 +114,18 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
               await _nowPlaying.setCardTapsEnabled(value);
               if (mounted) setState(() => _cardTaps = value);
             },
+          ),
+          SwitchListTile(
+            value: _doubleTapForMusic,
+            title: const Text('Use the double tap for music'),
+            subtitle: const Text(
+              'Sets the glasses\' double-tap shortcut so that a double tap '
+              'on the empty lens reaches the phone, for the action below. '
+              'It replaces the shortcut set in the official Even app, the '
+              'dashboard for example; turning this off puts it back. The '
+              'touchpad then rests for two seconds after each one.',
+            ),
+            onChanged: _settingDoubleTap ? null : _setDoubleTapForMusic,
           ),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -182,6 +199,22 @@ class _MusicSettingsScreenState extends State<MusicSettingsScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _setDoubleTapForMusic(bool value) async {
+    setState(() => _settingDoubleTap = true);
+    final service = DoubleTapShortcutService.singleton;
+    final message = value ? await service.enable() : await service.disable();
+    final enabled = await service.isEnabled();
+    if (!mounted) return;
+    setState(() {
+      _settingDoubleTap = false;
+      _doubleTapForMusic = enabled;
+    });
+    if (message != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   Widget _heading(String text) => Padding(

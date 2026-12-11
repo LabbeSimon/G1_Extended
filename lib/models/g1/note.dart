@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:g1_extended/models/g1/commands.dart';
@@ -63,9 +64,41 @@ class Note {
     return components.reduce((a, b) => a + b);
   }
 
+  /// The frame is fourteen bytes plus the name and the text.
+  static const int _overhead = 14;
+
+  /// The longest frame a note may be. The firmware 1.6.6 drops anything
+  /// over 256 bytes (analysed), and a write cannot exceed the MTU of 251
+  /// this app asks for, less three: 248. The length byte is a single byte
+  /// too, which a longer note used to wrap round.
+  static const int maxFrameLength = 248;
+
+  static const int maxNameBytes = 64;
+
+  /// Cuts [value] to at most [maxBytes] of UTF-8, between characters, with
+  /// an ellipsis when anything was cut.
+  static Uint8List _fit(String value, int maxBytes) {
+    final bytes = utf8.encode(value);
+    if (bytes.length <= maxBytes) return Uint8List.fromList(bytes);
+    const ellipsis = '…';
+    final room = maxBytes - utf8.encode(ellipsis).length;
+    final kept = StringBuffer();
+    var used = 0;
+    for (final rune in value.runes) {
+      final size = utf8.encode(String.fromCharCode(rune)).length;
+      if (used + size > room) break;
+      kept.writeCharCode(rune);
+      used += size;
+    }
+    return Uint8List.fromList(utf8.encode('$kept$ellipsis'));
+  }
+
   Uint8List buildAddCommand() {
-    Uint8List nameBytes = Uint8List.fromList(HashCommands.encode(name));
-    Uint8List textBytes = Uint8List.fromList(HashCommands.encode(text));
+    // A long note is cut rather than sent whole: whole, it never arrived.
+    // The `#` sequences the firmware would act on are broken first.
+    Uint8List nameBytes = _fit(HashCommands.neutralize(name), maxNameBytes);
+    Uint8List textBytes = _fit(HashCommands.neutralize(text),
+        maxFrameLength - _overhead - nameBytes.length);
 
     int payloadLength = _calculatePayloadLength(nameBytes, textBytes);
     int versioningByte = _getVersioningByte();

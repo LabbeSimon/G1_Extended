@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:mutex/mutex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/feedback.dart';
@@ -104,8 +105,12 @@ class FeedbackOutbox {
   /// only when the user ticks the box.
   static const String userAgent = 'G1Extended-feedback';
 
-  static const String _key = 'feedback_outbox_v1';
   static const String _lastFlushKey = 'feedback_outbox_last_flush';
+
+  /// Where the waiting messages are kept: a file of their own, out of
+  /// Android's automatic backup (see [OutboxFile]).
+  @visibleForTesting
+  static OutboxStorage storage = OutboxFile();
 
   static const int capacity = 20;
   static const Duration retryInterval = Duration(hours: 1);
@@ -128,8 +133,7 @@ class FeedbackOutbox {
   final ValueNotifier<int> waiting = ValueNotifier<int>(0);
 
   Future<List<OutboxEntry>> entries() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
+    final raw = await storage.read();
     if (raw == null) return [];
     try {
       final list = jsonDecode(raw) as List;
@@ -142,13 +146,7 @@ class FeedbackOutbox {
   }
 
   Future<void> _save(List<OutboxEntry> list) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (list.isEmpty) {
-      await prefs.remove(_key);
-    } else {
-      await prefs.setString(
-          _key, jsonEncode([for (final e in list) e.toJson()]));
-    }
+    await storage.write(jsonEncode([for (final e in list) e.toJson()]));
     waiting.value = list.length;
   }
 
@@ -174,15 +172,34 @@ class FeedbackOutbox {
       });
 
   /// Stores the message, then tries to send it straight away.
-  Future<FeedbackSendResult> submit(FeedbackPayload payload) async {
+  ///
+  /// [onQueued] runs as soon as the message is stored, before any network:
+  /// from then on it is safe, and the form that wrote it can forget it even
+  /// if the send takes a while or the form is closed in the meantime.
+  Future<FeedbackSendResult> submit(
+    FeedbackPayload payload, {
+    FutureOr<void> Function()? onQueued,
+  }) async {
     await enqueue(payload);
+    try {
+      await onQueued?.call();
+    } catch (e) {
+      debugPrint('FeedbackOutbox: onQueued failed: $e');
+    }
     return _lock.protect(() => _attempt(payload.id));
   }
 
   /// Tries every waiting message, [rejected] ones included only when
   /// [includeRejected] is set (a manual retry). Stops at the first one that
   /// cannot go out: if the network is down, it is down for all of them.
-  Future<({int sent, int left})> flush({bool includeRejected = false}) =>
+  ///
+  /// With [auto], the quiet retry, a message that has already failed
+  /// [maxAutoAttempts] times is skipped: it waits for a manual retry, even
+  /// when another message is due.
+  Future<({int sent, int left})> flush({
+    bool includeRejected = false,
+    bool auto = false,
+  }) =>
       _lock.protect(() async {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setInt(
@@ -191,6 +208,7 @@ class FeedbackOutbox {
         var sent = 0;
         for (final entry in await entries()) {
           if (entry.rejected && !includeRejected) continue;
+          if (auto && entry.attempts >= maxAutoAttempts) continue;
           final result = await _attempt(entry.payload.id);
           if (result == FeedbackSendResult.sent) sent++;
           if (result == FeedbackSendResult.queued) break;
@@ -214,7 +232,7 @@ class FeedbackOutbox {
             retryInterval) {
       return;
     }
-    await flush();
+    await flush(auto: true);
   }
 
   /// One attempt for the entry [id]; updates or removes it. Lock held.
@@ -302,15 +320,89 @@ class FeedbackOutbox {
   }
 }
 
+/// Where the outbox keeps its messages, as one JSON document.
+abstract class OutboxStorage {
+  /// The document, or null when nothing was ever stored.
+  Future<String?> read();
+
+  Future<void> write(String content);
+}
+
+/// The outbox as a file of its own, `files/feedback/outbox.json`, which
+/// Android's automatic backup leaves out (backup_rules.xml and
+/// data_extraction_rules.xml); the preferences still travel.
+///
+/// As a preference, it went into every daily backup with the settings: a
+/// message sent since, restored on a new phone more than 30 days later,
+/// once the server had forgotten its id, went out a second time.
+class OutboxFile implements OutboxStorage {
+  OutboxFile({Future<Directory> Function()? directory})
+      : _directory = directory ?? _defaultDirectory;
+
+  final Future<Directory> Function() _directory;
+
+  static Future<Directory> _defaultDirectory() async =>
+      Directory('${(await getApplicationSupportDirectory()).path}/feedback');
+
+  /// Where earlier versions kept the outbox.
+  static const String legacyKey = 'feedback_outbox_v1';
+
+  Future<void>? _moved;
+
+  Future<File> _file() async {
+    final file = File('${(await _directory()).path}/outbox.json');
+    // Once, and every concurrent reader waits for the same move.
+    await (_moved ??= _moveFromPreferences(file));
+    return file;
+  }
+
+  /// Moves an outbox an earlier version kept as a preference into the file.
+  static Future<void> _moveFromPreferences(File file) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final legacy = prefs.getString(legacyKey);
+      if (legacy == null) return;
+      if (!await file.exists()) await _writeFile(file, legacy);
+      await prefs.remove(legacyKey);
+    } catch (e) {
+      debugPrint('FeedbackOutbox: could not move the old outbox: $e');
+    }
+  }
+
+  @override
+  Future<String?> read() async {
+    final file = await _file();
+    if (!await file.exists()) return null;
+    return file.readAsString();
+  }
+
+  @override
+  Future<void> write(String content) async => _writeFile(await _file(), content);
+
+  /// Written aside, then renamed: a reader never sees half a file.
+  static Future<void> _writeFile(File file, String content) async {
+    await file.parent.create(recursive: true);
+    final aside = File('${file.path}.tmp');
+    await aside.writeAsString(content, flush: true);
+    await aside.rename(file.path);
+  }
+}
+
 /// What the user had typed, kept when they leave the form without sending.
 class FeedbackDraft {
   const FeedbackDraft({
+    this.id,
     this.type = FeedbackType.feature,
     this.message = '',
     this.rating,
     this.email = '',
   });
 
+  /// The id the message will be sent under, chosen once per draft and
+  /// kept with it. Sending the same draft again, after leaving the form
+  /// mid-send and coming back, then reaches the outbox and the server under
+  /// the same id, and both store it once.
+  final String? id;
   final FeedbackType type;
   final String message;
   final int? rating;
@@ -327,6 +419,7 @@ class FeedbackDraft {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
       return FeedbackDraft(
+        id: map['id'] as String?,
         type: FeedbackType.fromWire(map['type'] as String?),
         message: map['message'] as String? ?? '',
         rating: map['rating'] as int?,
@@ -346,6 +439,7 @@ class FeedbackDraft {
     await prefs.setString(
       _key,
       jsonEncode({
+        if (id != null) 'id': id,
         'type': type.wire,
         'message': message,
         if (rating != null) 'rating': rating,

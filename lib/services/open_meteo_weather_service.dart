@@ -4,6 +4,8 @@ import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
+
 /// Weather data model for Open-Meteo API response
 class WeatherData {
   final double temperature;
@@ -111,68 +113,39 @@ class WeatherData {
     }
   }
 
-  String get description {
-    switch (weatherCode) {
-      case 0:
-        return 'Clear sky';
-      case 1:
-        return 'Mainly clear';
-      case 2:
-        return 'Partly cloudy';
-      case 3:
-        return 'Overcast';
-      case 45:
-        return 'Fog';
-      case 48:
-        return 'Depositing rime fog';
-      case 51:
-        return 'Light drizzle';
-      case 53:
-        return 'Moderate drizzle';
-      case 55:
-        return 'Dense drizzle';
-      case 56:
-        return 'Light freezing drizzle';
-      case 57:
-        return 'Dense freezing drizzle';
-      case 61:
-        return 'Slight rain';
-      case 63:
-        return 'Moderate rain';
-      case 65:
-        return 'Heavy rain';
-      case 66:
-        return 'Light freezing rain';
-      case 67:
-        return 'Heavy freezing rain';
-      case 71:
-        return 'Slight snow';
-      case 73:
-        return 'Moderate snow';
-      case 75:
-        return 'Heavy snow';
-      case 77:
-        return 'Snow grains';
-      case 80:
-        return 'Slight rain showers';
-      case 81:
-        return 'Moderate rain showers';
-      case 82:
-        return 'Violent rain showers';
-      case 85:
-        return 'Slight snow showers';
-      case 86:
-        return 'Heavy snow showers';
-      case 95:
-        return 'Thunderstorm';
-      case 96:
-        return 'Thunderstorm with slight hail';
-      case 99:
-        return 'Thunderstorm with heavy hail';
-      default:
-        return 'Unknown weather';
-    }
-  }
+  /// What the weather is, in the lens language ([LensText]): it is shown
+  /// on the glasses, through a card's `{weather}`.
+  String get description => switch (weatherCode) {
+        0 => LensText.weatherClearSky.text,
+        1 => LensText.weatherMainlyClear.text,
+        2 => LensText.weatherPartlyCloudy.text,
+        3 => LensText.weatherOvercast.text,
+        45 => LensText.weatherFog.text,
+        48 => LensText.weatherRimeFog.text,
+        51 => LensText.weatherLightDrizzle.text,
+        53 => LensText.weatherModerateDrizzle.text,
+        55 => LensText.weatherDenseDrizzle.text,
+        56 => LensText.weatherLightFreezingDrizzle.text,
+        57 => LensText.weatherDenseFreezingDrizzle.text,
+        61 => LensText.weatherSlightRain.text,
+        63 => LensText.weatherModerateRain.text,
+        65 => LensText.weatherHeavyRain.text,
+        66 => LensText.weatherLightFreezingRain.text,
+        67 => LensText.weatherHeavyFreezingRain.text,
+        71 => LensText.weatherSlightSnow.text,
+        73 => LensText.weatherModerateSnow.text,
+        75 => LensText.weatherHeavySnow.text,
+        77 => LensText.weatherSnowGrains.text,
+        80 => LensText.weatherSlightRainShowers.text,
+        81 => LensText.weatherModerateRainShowers.text,
+        82 => LensText.weatherViolentRainShowers.text,
+        85 => LensText.weatherSlightSnowShowers.text,
+        86 => LensText.weatherHeavySnowShowers.text,
+        95 => LensText.weatherThunderstorm.text,
+        96 => LensText.weatherThunderstormSlightHail.text,
+        99 => LensText.weatherThunderstormHeavyHail.text,
+        _ => LensText.weatherUnknown.text,
+      };
 }
 
 /// Service for fetching weather data using Open-Meteo API

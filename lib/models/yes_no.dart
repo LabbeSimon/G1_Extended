@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
+import 'package:g1_extended/utils/lens_font.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
 /// What the wearer answered.
@@ -25,6 +27,64 @@ class YesNoResult {
 
   @override
   String toString() => '${answer.name} (${source.name})';
+}
+
+/// Why a question was never put to the wearer.
+enum YesNoRefusal {
+  /// The question does not fit on the lens whole, beside how to answer it.
+  tooLong(
+      'The question does not fit on the glasses: nothing was shown or '
+      'confirmed.'),
+
+  /// The question is in a script the lens cannot draw (Arabic, Hebrew…).
+  /// Shown, it would have been replaced by "The glasses cannot show…", and
+  /// a yes to that sentence went back as the answer to the real question.
+  notDisplayable(
+      'The glasses cannot show this question\'s script: nothing was shown '
+      'or confirmed.'),
+
+  /// Silent mode is on. Analysed in the firmware 1.6.6, the glasses then
+  /// close whatever is shown within a second (F5 00) and stop reading the
+  /// head: a question would vanish before it could be read. Nor is it
+  /// spoken through the phone instead: silent mode is the wearer asking
+  /// for nothing to interrupt them, and a question read aloud would.
+  silentMode(
+      'The glasses are in silent mode: the question was not shown, nothing '
+      'was confirmed.'),
+
+  /// The wearer asked something else since: a question for the older
+  /// request would land over the newer one and take its answers.
+  superseded(
+      'A newer question replaced this one: nothing was shown or '
+      'confirmed.');
+
+  const YesNoRefusal(this.explanation);
+
+  /// Said to whoever asked: the assistant, or the person testing.
+  final String explanation;
+
+  /// The same, for the lens, in the wearer's language.
+  String get lensText => switch (this) {
+        YesNoRefusal.tooLong => LensText.questionTooLong.text,
+        YesNoRefusal.notDisplayable => LensText.questionNotDisplayable.text,
+        YesNoRefusal.silentMode => LensText.questionSilentMode.text,
+        YesNoRefusal.superseded => LensText.questionSuperseded.text,
+      };
+}
+
+/// Thrown by an ask that showed nothing and listened to nothing.
+///
+/// Not a null answer: "no answer" means the wearer saw the question and
+/// let it go, and the caller may treat the two differently — a question
+/// that was never seen must never be taken as confirmed, nor left waiting
+/// for a reply by voice.
+class YesNoNotAsked implements Exception {
+  const YesNoNotAsked(this.reason);
+
+  final YesNoRefusal reason;
+
+  @override
+  String toString() => 'YesNoNotAsked(${reason.name})';
 }
 
 /// The words that count as an answer, in the two languages the speech
@@ -217,9 +277,13 @@ enum TempleOutcome {
   /// Single tap on the left temple.
   no,
 
-  /// Double tap: the firmware closes whatever is on the lens, so the
-  /// question is gone and the honest answer is none.
-  dismiss,
+  /// F5 00: the glasses closed whatever was on the lens. A double tap, but
+  /// not only — analysed in the firmware 1.6.6, also silent mode (once a
+  /// second), the glasses taken off or put away, overheating, a low
+  /// battery, the end of their Even AI screen. Whatever the cause, the
+  /// question is gone and the honest answer is none: never a "no", and
+  /// never read as the wearer's decision.
+  closed,
 
   /// A hold, kept away from the dictation it would otherwise start.
   swallow,
@@ -244,7 +308,9 @@ enum TempleOutcome {
 /// promise a gesture that never comes. They are only swallowed, in case a
 /// hold that began just before the question reports its release during it.
 abstract final class YesNoTemple {
-  static const int doubleTap = 0x00;
+  /// F5 00, which is a closed screen rather than a double tap: see
+  /// [TempleOutcome.closed].
+  static const int screenClosed = 0x00;
   static const int singleTap = 0x01;
   static const int holdStart = 0x17;
   static const int holdEnd = 0x18;
@@ -255,7 +321,7 @@ abstract final class YesNoTemple {
   }) =>
       switch (subcommand) {
         singleTap => right ? TempleOutcome.yes : TempleOutcome.no,
-        doubleTap => TempleOutcome.dismiss,
+        screenClosed => TempleOutcome.closed,
         holdStart || holdEnd => TempleOutcome.swallow,
         _ => TempleOutcome.pass,
       };
@@ -270,6 +336,19 @@ abstract final class YesNoPrompt {
   /// A question this short keeps two hint lines, one for yes and one for
   /// no, with a blank line between them and it when there is room.
   static const int roomyQuestionLines = LensLayout.linesPerScreen - 2;
+
+  /// Lines a question may take at most: one screen less the single hint
+  /// line.
+  static const int maxQuestionLines = LensLayout.linesPerScreen - 1;
+
+  /// Whether [question] goes on the lens whole. [layout] cuts one that does
+  /// not, and a cut question must never be asked: the part cut is the part
+  /// that says what a yes would do.
+  static bool fitsWhole(String question, {required int width}) {
+    final flat = question.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return flat.isNotEmpty &&
+        LensLayout.fits(flat, width: width, maxLines: maxQuestionLines);
+  }
 
   /// The text for the lens, line breaks included. The sender centres it.
   static String layout(
@@ -335,27 +414,30 @@ abstract final class YesNoPrompt {
     bool headShake = false,
     bool temple = true,
   }) {
-    List<String> build(String say, String tap, String sep) {
+    List<String> build(String say, bool tap, String sep) {
       final yes = [
         if (voice) say,
-        if (temple) '${tap}R',
-        if (head) 'nod up',
+        if (temple)
+          (tap ? LensText.hintTapRight : LensText.hintRight).text,
+        if (head) LensText.hintNodUp.text,
       ];
       final no = [
         if (voice) say,
-        if (temple) '${tap}L',
-        if (headShake) 'shake',
+        if (temple) (tap ? LensText.hintTapLeft : LensText.hintLeft).text,
+        if (headShake) LensText.hintShake.text,
       ];
       return [
-        if (yes.isNotEmpty) 'Yes: ${yes.join(sep)}',
-        if (no.isNotEmpty) 'No: ${no.join(sep)}',
+        if (yes.isNotEmpty) LensText.hintYes.fill({'how': yes.join(sep)}),
+        if (no.isNotEmpty) LensText.hintNo.fill({'how': no.join(sep)}),
       ];
     }
 
+    final sayIt = LensText.hintSayIt.text;
+    final say = LensText.hintSay.text;
     return _firstThatFits(width, [
-      build('say it', 'tap ', ' · '),
-      build('say', 'tap ', '/'),
-      build('say', '', '/'),
+      build(sayIt, true, ' · '),
+      build(say, true, '/'),
+      build(say, false, '/'),
     ]);
   }
 
@@ -367,24 +449,28 @@ abstract final class YesNoPrompt {
     bool headShake = false,
     bool temple = true,
   }) {
+    final sayYesNo = LensText.hintSayYesNo.text;
+    final templeYesNo = LensText.hintTempleYesNo.text;
     String build({required bool withHead}) => [
-          if (voice) 'Say yes/no',
-          if (temple) 'R yes · L no',
-          if (withHead && head) 'nod up',
-          if (withHead && headShake) 'shake',
+          if (voice) sayYesNo,
+          if (temple) templeYesNo,
+          if (withHead && head) LensText.hintNodUp.text,
+          if (withHead && headShake) LensText.hintShake.text,
         ].join(' · ');
 
     return _firstThatFits(width, [
       [build(withHead: true)],
       [build(withHead: false)],
-      [if (temple) 'R yes · L no' else 'Say yes/no'],
+      [if (temple) templeYesNo else sayYesNo],
     ]).single;
   }
 
   static List<String> _firstThatFits(
       int width, List<List<String>> candidates) {
     for (final candidate in candidates) {
-      if (candidate.every((line) => line.length <= width)) return candidate;
+      if (candidate.every((line) => LensFont.fits(line, width))) {
+        return candidate;
+      }
     }
     return candidates.last;
   }

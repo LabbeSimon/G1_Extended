@@ -1,3 +1,4 @@
+import 'package:g1_extended/models/g1/command_routing.dart';
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/battery.dart';
 import 'package:g1_extended/models/g1/command_guard.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'dart:async';
 import '../../services/battery_frame_log.dart';
 import '../../services/bluetooth_reciever.dart';
+import '../../services/link_log.dart';
 import '../../utils/constants.dart';
 
 enum GlassSide { left, right }
@@ -60,6 +62,16 @@ class Glass {
         BluetoothConnectionState state,
       ) {
         debugPrint('[$side Glass] Connection state: $state');
+        if (state == BluetoothConnectionState.connected) {
+          LinkLog.singleton.connected(side);
+        } else if (state == BluetoothConnectionState.disconnected) {
+          final reason = device.disconnectReason;
+          LinkLog.singleton.dropped(
+            side,
+            reasonCode: reason?.code,
+            reason: reason?.description,
+          );
+        }
         onConnectionStateChanged?.call();
         if (state == BluetoothConnectionState.disconnected && !_isReconnecting) {
           _scheduleReconnect();
@@ -291,8 +303,18 @@ class Glass {
       return false;
     }
 
+    if (data.length > CommandRouting.maxFrameLength) {
+      // Analysed in the firmware 1.6.6: dropped on arrival, with no answer.
+      // Said here, where it can be seen, rather than lost on the lens.
+      debugPrint('[$side Glass] ${data.length} byte frame '
+          '0x${data[0].toRadixString(16)} not sent: the glasses drop frames '
+          'over ${CommandRouting.maxFrameLength} bytes');
+      return false;
+    }
+
     try {
       await uartTx!.write(data, withoutResponse: false);
+      LinkLog.singleton.wrote(side);
       return true;
     } catch (e) {
       debugPrint('Error sending data to $side glass: $e');
@@ -312,7 +334,16 @@ class Glass {
     ];
   }
 
-  /// Send a single heartbeat message to keep the connection alive
+  /// Sends one `25` heartbeat.
+  ///
+  /// Analysed in the firmware 1.6.6: a temple on a link marked Android
+  /// (`2C 01`, which this app sends) hangs up after thirty seconds without
+  /// any frame from the phone, and every frame it accepts starts that clock
+  /// again. On an idle link this heartbeat is that frame (see
+  /// [LinkDrop.looksLikeThirtySecondCut]). The radio's own supervision, the
+  /// eight-second timeout the glasses ask for, needs nothing from the app.
+  /// Otherwise `25` only bumps a counter the right temple reads to reload a
+  /// screen countdown, and both temples echo it.
   Future<void> sendHeartbeat() async {
     if (device.isConnected) {
       List<int> heartbeatData = _constructHeartbeat(heartbeatSeq++);
@@ -462,6 +493,10 @@ class Glass {
   Future<void> disconnect() async {
     // Stop any ongoing reconnection
     _isReconnecting = false;
+
+    // Before the subscription goes: what follows is this app's doing, not
+    // the glasses'.
+    LinkLog.singleton.dropped(side, intentional: true);
 
     // Cancel all subscriptions and timers first
     await notificationSubscription?.cancel();

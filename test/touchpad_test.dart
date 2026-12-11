@@ -65,7 +65,7 @@ void main() {
         final message = TextMessage(text);
         for (final packet in [
           ...message.constructSendText(),
-          message.constructStreamingText(),
+          ...message.constructStreamingText(),
         ]) {
           expect(TouchpadTapReport.onTextPage(status(packet)), isTrue,
               reason: '0x${status(packet).toRadixString(16)}');
@@ -74,10 +74,10 @@ void main() {
     });
 
     test('the plain-text status stops them', () {
-      expect(TouchpadTapReport.onTextPage(TextMessage.statusTextShow),
+      expect(TouchpadTapReport.onTextPage(TextStatus.plain),
           isFalse);
       expect(TouchpadTapReport.onTextPage(0x70), isFalse);
-      expect(TouchpadTapReport.onTextPage(TextMessage.statusToday), isTrue);
+      expect(TouchpadTapReport.onTextPage(TextStatus.showing), isTrue);
     });
   });
 

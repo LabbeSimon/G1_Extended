@@ -9,8 +9,9 @@ import 'package:g1_extended/services/head_gestures.dart';
 abstract class YesNoSink {
   void answer(YesNoAnswer answer, YesNoSource source);
 
-  /// The wearer closed the question without answering it.
-  void dismiss();
+  /// The glasses closed the question (F5 00) before it was answered — the
+  /// wearer's double tap or one of the firmware's own reasons.
+  void closed();
 }
 
 /// One way of answering: the voice, the head, the temples.
@@ -29,7 +30,11 @@ abstract class YesNoChannel {
 
 /// The glasses, as far as a question needs them.
 abstract class YesNoLens {
+  /// Both temples connected.
   bool get isConnected;
+
+  /// At least one temple still connected: the question may still be on it.
+  bool get anyTempleConnected;
 
   /// False when the glasses drop.
   Stream<bool> get connection;
@@ -37,7 +42,7 @@ abstract class YesNoLens {
   /// [text] holds its own line breaks and fits one screen.
   Future<void> show(String text);
 
-  /// Takes the question off the lens.
+  /// Takes the question off the lens, on every temple still connected.
   Future<void> clear();
 }
 
@@ -79,12 +84,20 @@ class YesNoSession implements YesNoSink {
   StreamSubscription<Object?>? _redrawSubscription;
   DateTime? _lastRedraw;
 
+  /// The channels' starts, each ending with the channel stopped again if
+  /// the question finished while it ran.
+  final List<Future<void>> _starts = [];
+
   bool get isFinished => _finishing;
 
   /// Completes once the question is over and everything is let go.
   Future<void> get finished => _done.future;
 
   Future<YesNoResult?> run() async {
+    // Cancelled before it ran — a newer question came while this one was
+    // still being set up. Showing it now would put it over the newer one,
+    // and completing again would throw.
+    if (_finishing) return _done.future;
     if (!lens.isConnected) {
       _finishing = true;
       _done.complete(null);
@@ -93,7 +106,7 @@ class YesNoSession implements YesNoSink {
 
     _timeout = Timer(timeout, () => _finish(null));
     _connection = lens.connection.listen((connected) {
-      if (!connected) _finish(null, lensReachable: false);
+      if (!connected) _finish(null);
     });
 
     try {
@@ -113,7 +126,7 @@ class YesNoSession implements YesNoSink {
     // Started after the question is up: an answer to a question not yet on
     // the lens is an answer to something else.
     for (final channel in channels) {
-      unawaited(_start(channel));
+      _starts.add(_start(channel));
     }
     return _done.future;
   }
@@ -139,7 +152,10 @@ class YesNoSession implements YesNoSink {
   }
 
   @override
-  void dismiss() => unawaited(_finish(null));
+  void closed() {
+    debugPrint('YesNoSession: the glasses closed the question (F5 00)');
+    unawaited(_finish(null));
+  }
 
   Future<void> _start(YesNoChannel channel) async {
     bool started;
@@ -164,14 +180,20 @@ class YesNoSession implements YesNoSink {
     final last = _lastRedraw;
     if (last != null && now.difference(last) < redrawSpacing) return;
     _lastRedraw = now;
-    try {
-      await lens.show(prompt);
-    } catch (e) {
+    final redraw = lens.show(prompt).catchError((Object e) {
       debugPrint('YesNoSession: could not redraw the question: $e');
-    }
+    });
+    _redrawing = redraw;
+    await redraw;
+    if (identical(_redrawing, redraw)) _redrawing = null;
   }
 
-  Future<void> _finish(YesNoResult? result, {bool lensReachable = true}) async {
+  /// A redraw still being sent. Its packets go out over half a second or
+  /// more; clearing the lens in the middle let the last one put the
+  /// question back after it was gone.
+  Future<void>? _redrawing;
+
+  Future<void> _finish(YesNoResult? result) async {
     if (_finishing) return;
     _finishing = true;
 
@@ -186,8 +208,17 @@ class YesNoSession implements YesNoSink {
     // handed back once nothing is left listening, so whatever the caller
     // shows next does not land on a question still being cleared.
     await Future.wait(channels.map(_stopQuietly));
+    // A start still running — a model loading, the microphone opening —
+    // carries on after that stop, opens what it opens, and is only then
+    // stopped by [_start]. Handing the answer back before that let the
+    // next question begin under it: its late stop then closed the new
+    // question's microphone and emptied its audio.
+    await Future.wait(_starts);
 
-    if (lensReachable && lens.isConnected) {
+    // One temple dropping ends the question, but the other may still show
+    // it: it is cleared wherever it can be.
+    await _redrawing;
+    if (lens.anyTempleConnected) {
       try {
         await lens.clear();
       } catch (e) {
@@ -216,10 +247,30 @@ class YesNoSession implements YesNoSink {
 /// receiver alone, a left release reads as a tap and may recall a
 /// notification nobody asked for.
 class YesNoTempleRouter {
+  YesNoTempleRouter({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
+
   YesNoSink? _sink;
 
-  /// The temples whose hold began during a question; true is the right one.
-  final Set<bool> _swallowedHolds = {};
+  /// The temples whose hold began during a question, and when; true is the
+  /// right one.
+  ///
+  /// Forgotten when that temple starts a new hold outside a question, and
+  /// after [holdLimit]: a release can be lost — the question cleared during
+  /// the hold, and off the Even AI screen the firmware sends no F5 18 —
+  /// and kept forever, it swallowed the release of the next dictation,
+  /// which then ran until its own watchdog.
+  final Map<bool, DateTime> _swallowedHolds = {};
+
+  /// Analysed in the firmware 1.6.6, a hold reports its release after 32 s
+  /// at the latest.
+  static const Duration holdLimit = Duration(seconds: 35);
+
+  bool _swallowed(bool right) {
+    final since = _swallowedHolds.remove(right);
+    return since != null && _now().difference(since) <= holdLimit;
+  }
 
   bool get isListening => _sink != null;
 
@@ -240,13 +291,18 @@ class YesNoTempleRouter {
   /// Whether the event was taken. Called by the receiver for every touchpad
   /// event, before it acts on any of them.
   bool handle({required bool right, required int subcommand}) {
-    if (subcommand == YesNoTemple.holdEnd && _swallowedHolds.remove(right)) {
+    if (subcommand == YesNoTemple.holdEnd && _swallowed(right)) {
       if (_sink != null) onHoldReleased?.call();
       return true;
     }
 
     final sink = _sink;
-    if (sink == null) return false;
+    if (sink == null) {
+      // A new hold, with no question up: whatever release was owed from an
+      // earlier one is not coming.
+      if (subcommand == YesNoTemple.holdStart) _swallowedHolds.remove(right);
+      return false;
+    }
 
     switch (YesNoTemple.interpret(right: right, subcommand: subcommand)) {
       case TempleOutcome.yes:
@@ -255,12 +311,12 @@ class YesNoTempleRouter {
       case TempleOutcome.no:
         sink.answer(YesNoAnswer.no, YesNoSource.temple);
         return true;
-      case TempleOutcome.dismiss:
-        sink.dismiss();
+      case TempleOutcome.closed:
+        sink.closed();
         return true;
       case TempleOutcome.swallow:
         if (subcommand == YesNoTemple.holdStart) {
-          _swallowedHolds.add(right);
+          _swallowedHolds[right] = _now();
           return true;
         }
         // The release of a hold that began before the question: the

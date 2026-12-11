@@ -1,9 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vosk_flutter/vosk_flutter.dart' as vosk;
 
+import 'package:g1_extended/l10n/lens_strings.dart';
+import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/glasses_settings.dart';
+import 'package:g1_extended/models/g1/glasses_state.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/models/yes_no.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
@@ -21,7 +25,7 @@ import 'package:g1_extended/utils/glasses_text.dart';
 import 'package:g1_extended/utils/lc3.dart';
 
 export 'package:g1_extended/models/yes_no.dart'
-    show YesNoAnswer, YesNoSource, YesNoResult;
+    show YesNoAnswer, YesNoSource, YesNoResult, YesNoRefusal, YesNoNotAsked;
 
 /// Asks the wearer a closed question and waits for a yes or a no, given by
 /// voice ("oui" / "non"), by the head (nod / shake) or by the temples.
@@ -38,9 +42,11 @@ export 'package:g1_extended/models/yes_no.dart'
 ///    offline model.
 ///  * temples — a single tap: right is yes, left is no. The question goes
 ///    up as a text page (status 0x30 then 0x40), the one kind of screen on
-///    which the glasses report a tap (analysed in the firmware 1.6.6). A
-///    double tap closes the question, as the firmware closes everything on
-///    it — and so do silent mode and taking the glasses off.
+///    which the glasses report a tap (analysed in the firmware 1.6.6). An
+///    F5 00 ends the question unanswered: the glasses closed it, by a
+///    double tap or for a reason of their own (taken off, overheating…).
+///    In silent mode no question is shown at all: the glasses would close
+///    it within a second.
 ///  * head — a nod is a yes. The head's pitch is polled with `#p` for the
 ///    length of the question ([PitchNodSource]); glasses that do not answer
 ///    it fall back to the head crossing the display angle
@@ -77,10 +83,33 @@ class YesNoService {
   void removeHeadSource(HeadGestureSource source) =>
       _headSources.remove(source);
 
+  /// Throws [YesNoNotAsked], before anything is shown, when the question
+  /// cannot be put to the wearer as it is — see [YesNoRefusal].
+  ///
+  /// With [head] false the head is not watched, and the lens does not offer
+  /// it: for a confirmation that acts on something, only a word or a tap.
   Future<YesNoResult?> ask(
     String question, {
     Duration timeout = const Duration(seconds: 15),
+    bool head = true,
   }) async {
+    final width = await LensTextWidth.load();
+    // The hints under the question, in the language chosen in the app.
+    await LensStrings.load();
+    if (!GlassesText.canDisplay(question)) {
+      debugPrint('YesNo: question in a script the lens lacks, not asked');
+      throw const YesNoNotAsked(YesNoRefusal.notDisplayable);
+    }
+    final text = question;
+    if (!YesNoPrompt.fitsWhole(text, width: width)) {
+      debugPrint('YesNo: question too long for the lens, not asked');
+      throw const YesNoNotAsked(YesNoRefusal.tooLong);
+    }
+    if (await silentMode()) {
+      debugPrint('YesNo: the glasses are in silent mode, not asked');
+      throw const YesNoNotAsked(YesNoRefusal.silentMode);
+    }
+
     // The newest question is the one on the lens; the older one ends
     // unanswered rather than taking the newer one's answer — and is let go
     // entirely first, or its microphone would close under the new one.
@@ -93,11 +122,11 @@ class YesNoService {
     final bt = BluetoothManager.singleton;
     if (!bt.isConnected) return null;
 
-    final heads = List.of(_headSources);
+    final heads = head ? List.of(_headSources) : <HeadGestureSource>[];
     final seen = {for (final head in heads) ...head.gestures};
     final prompt = YesNoPrompt.layout(
-      GlassesText.prepare(question),
-      width: LensTextWidth.current,
+      text,
+      width: width,
       head: seen.contains(HeadGesture.nod),
       headShake: seen.contains(HeadGesture.shake),
     );
@@ -134,6 +163,25 @@ class YesNoService {
     }
   }
 
+  /// Whether silent mode is on, as far as the app knows.
+  @visibleForTesting
+  Future<bool> Function() silentMode = _silentMode;
+
+  /// What the glasses last said (F5 04 / 05, the `2B` read, the app's own
+  /// `03`); failing that, the display setting, which sends `03 0C` when it
+  /// is off.
+  static Future<bool> _silentMode() async {
+    final known = GlassesState.instance.silent;
+    if (known != null) return known;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return !(prefs.getBool('glasses_display_enabled') ?? true);
+    } catch (e) {
+      debugPrint('YesNo: could not read the display setting: $e');
+      return false;
+    }
+  }
+
   /// Stops a pending [ask], which then completes with null.
   void cancel() => _session?.cancel();
 
@@ -157,17 +205,33 @@ class _GlassesLens implements YesNoLens {
   bool get isConnected => _bt.isConnected;
 
   @override
-  Stream<bool> get connection => _bt.connectionStatusStream;
+  bool get anyTempleConnected =>
+      _bt.leftGlass?.isConnected == true || _bt.rightGlass?.isConnected == true;
 
   @override
-  Future<void> show(String text) => _bt.sendPriorityText(text);
+  Stream<bool> get connection => _bt.connectionStatusStream;
+
+  /// Held: the glasses would close a plain text about eight seconds in,
+  /// while the question waits up to fifteen for its answer. [clear] ends it.
+  @override
+  Future<void> show(String text) => _bt.sendPriorityText(text, hold: true);
 
   /// Exit to the dashboard (0x18). The official app's own fallback when an
   /// AI session will not close, and the one that works whether the question
   /// went up inside an Even AI session or on an idle lens.
   @override
   Future<void> clear() async {
-    await _bt.sendCommandToGlasses(ClearScreen.buildCommand());
+    if (_bt.isConnected) {
+      await _bt.sendCommandToGlasses(ClearScreen.buildCommand());
+      return;
+    }
+    // One temple gone: the other still shows the question.
+    for (final side in GlassSide.values) {
+      final glass = side == GlassSide.left ? _bt.leftGlass : _bt.rightGlass;
+      if (glass?.isConnected == true) {
+        await _bt.sendTo(side, ClearScreen.buildCommand());
+      }
+    }
   }
 }
 
@@ -191,7 +255,10 @@ class _VoiceChannel implements YesNoChannel {
     _active = true;
     _sink = sink;
 
-    if (await _glassesUsable()) {
+    final glassesUsable = await _glassesUsable();
+    // Stopped meanwhile: nothing is opened for a question already over.
+    if (!_active) return false;
+    if (glassesUsable) {
       final glasses = _GlassesVoice(sink, onSilent: _fallBackToPhone);
       _glasses = glasses;
       if (await glasses.start()) return true;
@@ -285,6 +352,13 @@ class _GlassesVoice {
   bool _stopped = false;
   bool _micOpen = false;
 
+  /// When the last packet arrived. The open microphone streams even
+  /// silence, so a stream that stops after it was heard is a microphone
+  /// closed under the question — an Even AI screen ending, a quick note
+  /// taking it — and the phone takes over then too, not only at the start.
+  DateTime? _lastAudio;
+  bool _handedOver = false;
+
   /// Hands over to the phone, once.
   void _giveUp(String why) {
     if (_heard || _stopped) return;
@@ -355,6 +429,21 @@ class _GlassesVoice {
     if (decoder == null) return;
     final packets = await _receiver.voiceCollector.takePackets();
     if (_stopped) return;
+    final now = DateTime.now();
+    if (packets.isNotEmpty) {
+      _lastAudio = now;
+    } else {
+      final last = _lastAudio;
+      if (_heard &&
+          !_handedOver &&
+          last != null &&
+          now.difference(last) > _firstAudioWithin) {
+        _handedOver = true;
+        debugPrint('YesNo: the glasses microphone went quiet');
+        unawaited(onSilent());
+        return;
+      }
+    }
 
     try {
       var ended = false;
@@ -400,7 +489,7 @@ class _GlassesVoice {
     _draining = drained;
     await drained;
     _draining = null;
-    if (!_stopped && _bt.isConnected) {
+    if (!_stopped && _bt.rightGlass?.isConnected == true) {
       try {
         await _bt.setMicrophone(true);
       } catch (e) {

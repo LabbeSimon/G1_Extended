@@ -2,6 +2,15 @@
 # /g1/feedback           -> feedback.php (POST, the message)
 # /g1/feedback/challenge -> feedback.php (GET, the proof-of-work puzzle)
 # Everything else under /g1/ is untouched (index.php still redirects to /G1/).
+
+# 16 KiB at most. Measured on 09/12/2026 (Apache 2.4.69, proxy_fcgi): it
+# holds for chunked bodies, which Apache stops spooling at 16 KiB (PHP then
+# gets an empty body: 400). A body with a Content-Length is NOT cut by it
+# from an .htaccess: Apache sets that limit up before reading this file.
+# feedback.php refuses those itself (413 on CONTENT_LENGTH > 8 KiB); a hard
+# cap for them needs LimitRequestBody in the vhost.
+LimitRequestBody 16384
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /g1/

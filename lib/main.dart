@@ -8,6 +8,7 @@ import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/dashboard/calendar.dart';
 import 'package:g1_extended/models/dashboard/checklist.dart';
 import 'package:g1_extended/models/dashboard/daily.dart';
@@ -46,6 +47,7 @@ void main() async {
 
     // Cheap, and read from paths that cannot await later.
     await LensTextWidth.load();
+    await LensStrings.load();
 
     await _step('notifications', () async {
       await flutterLocalNotificationsPlugin.initialize(

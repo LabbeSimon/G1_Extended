@@ -534,8 +534,22 @@ class WakeWordService {
     }
   }
 
+  /// Pauses and resumes, one after the other in the order asked.
+  ///
+  /// A resume restarts the recogniser and only then counts as resumed; a
+  /// pause arriving meanwhile — the next yes/no question, asked as the
+  /// previous one ended — still saw it paused, did nothing, and the wake
+  /// word listened through the whole question, on the phone microphone the
+  /// question may need.
+  Future<void> _transitions = Future.value();
+
+  Future<void> _queue(Future<void> Function() step) =>
+      _transitions = _transitions.then((_) => step());
+
   /// Pause wake word detection temporarily (e.g., during voice recording)
-  Future<void> pause() async {
+  Future<void> pause() => _queue(_pause);
+
+  Future<void> _pause() async {
     if (!_isListening || _isPaused) return;
 
     try {
@@ -548,7 +562,9 @@ class WakeWordService {
   }
 
   /// Resume wake word detection after pausing
-  Future<void> resume() async {
+  Future<void> resume() => _queue(_resume);
+
+  Future<void> _resume() async {
     if (!_isEnabled || !_isListening || !_isPaused) return;
 
     try {

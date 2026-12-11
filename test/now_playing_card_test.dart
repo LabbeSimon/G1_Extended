@@ -3,8 +3,10 @@ import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/models/media_session.dart';
 import 'package:g1_extended/models/now_playing_card.dart';
 import 'package:g1_extended/services/lens_emulator.dart';
+import 'package:g1_extended/utils/lens_font.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
-/// The card has one page of five lines of about forty characters, and every
+/// The card has one page of five lines of 472 pixels, and every
 /// part of it has to stay inside that whatever a player reports.
 void main() {
   const redbone = MediaSessionInfo(
@@ -19,14 +21,14 @@ void main() {
   void expectFits(List<String> lines, int width) {
     expect(lines.length, lessThanOrEqualTo(NowPlayingCard.maxLines));
     for (final line in lines) {
-      expect(line.length, lessThanOrEqualTo(width), reason: '"$line"');
+      expect(LensFont.fits(line, width), isTrue, reason: '"$line"');
     }
   }
 
   group('The card', () {
     test('title, artist, where in the track, and the state', () {
       final lines =
-          NowPlayingCard.lines(redbone, width: 40, source: 'Spotify');
+          NowPlayingCard.lines(redbone, width: 472, source: 'Spotify');
       expect(lines, [
         'Redbone',
         'Childish Gambino',
@@ -34,29 +36,31 @@ void main() {
         'Paused on Spotify',
       ]);
       expect(lines[2], endsWith(' 5:27'));
-      expect(lines[2].length, 40, reason: 'the bar spans the line');
-      expectFits(lines, 40);
+      expect(LensFont.measure(lines[2]), greaterThan(LensLayout.textWidth - 12),
+          reason: 'the bar spans the line');
+      expectFits(lines, 472);
     });
 
     test('a long title takes two lines and says it was cut', () {
       const long = MediaSessionInfo(
         package: 'p',
         title: 'Symphony No. 9 in D minor, Op. 125 "Choral": IV. Presto - '
-            'Allegro assai - Allegro ma non tanto',
+            'Allegro assai - Allegro ma non tanto (live at the Musikverein, '
+            'Vienna, 1979)',
         artist: 'Wiener Philharmoniker, Leonard Bernstein, Gwyneth Jones',
         duration: Duration(minutes: 24, seconds: 50),
         position: Duration(minutes: 3),
         playback: MediaPlayback.playing,
       );
-      final lines = NowPlayingCard.lines(long, width: 40, source: 'Spotify');
+      final lines = NowPlayingCard.lines(long, width: 472, source: 'Spotify');
       expect(lines, hasLength(5));
       expect(lines[1], endsWith('...'));
       expect(lines[2], endsWith('...'), reason: 'artist clipped too');
-      expectFits(lines, 40);
+      expectFits(lines, 472);
     });
 
     test('stays inside a narrower lens', () {
-      for (final width in [20, 25, 40]) {
+      for (final width in [250, 320, 472]) {
         const long = MediaSessionInfo(
           package: 'p',
           title: 'A title with quite a few words in it, more than fit',
@@ -75,9 +79,9 @@ void main() {
       final lines = NowPlayingCard.lines(
         const MediaSessionInfo(
             package: 'p', title: 'Supercalifragilisticexpialidocious!!!!!!!!'),
-        width: 20,
+        width: 250,
       );
-      expectFits(lines, 20);
+      expectFits(lines, 250);
     });
 
     test('a podcast with no artist and a stream with no duration', () {
@@ -88,7 +92,7 @@ void main() {
           position: Duration(minutes: 12),
           playback: MediaPlayback.playing,
         ),
-        width: 40,
+        width: 472,
         source: 'VLC',
       );
       expect(lines, ['Live radio', 'Playing on VLC']);
@@ -97,14 +101,14 @@ void main() {
     test('an artist that repeats the title is said once', () {
       final lines = NowPlayingCard.lines(
         const MediaSessionInfo(package: 'p', title: 'Bonobo', artist: 'bonobo'),
-        width: 40,
+        width: 472,
       );
       expect(lines, ['Bonobo']);
     });
 
     test('nothing to show, no card', () {
       expect(
-          NowPlayingCard.build(const MediaSessionInfo(package: 'p'), width: 40),
+          NowPlayingCard.build(const MediaSessionInfo(package: 'p'), width: 472),
           isNull);
     });
 
@@ -121,21 +125,22 @@ void main() {
     test('the marker moves, the bar does not change length', () {
       const duration = Duration(minutes: 4);
       final start =
-          NowPlayingCard.progressLine(Duration.zero, duration, 40)!;
+          NowPlayingCard.progressLine(Duration.zero, duration, 472)!;
       final middle =
-          NowPlayingCard.progressLine(const Duration(minutes: 2), duration, 40)!;
-      final end = NowPlayingCard.progressLine(duration, duration, 40)!;
+          NowPlayingCard.progressLine(const Duration(minutes: 2), duration, 472)!;
+      final end = NowPlayingCard.progressLine(duration, duration, 472)!;
 
       expect(start, startsWith('0:00 o-'));
       expect(end, endsWith('-o 4:00'));
       expect('o'.allMatches(middle), hasLength(1));
       expect(start.length, middle.length);
       expect(middle.length, end.length);
+      expect(LensFont.measure(start), LensFont.measure(end));
     });
 
     test('a position past the end is held at the end', () {
       final line = NowPlayingCard.progressLine(
-          const Duration(minutes: 9), const Duration(minutes: 4), 40)!;
+          const Duration(minutes: 9), const Duration(minutes: 4), 472)!;
       expect(line, endsWith('-o 4:00'));
       expect(line, startsWith('4:00 '));
     });
@@ -143,17 +148,17 @@ void main() {
     test('too narrow for a bar, the times alone', () {
       expect(
         NowPlayingCard.progressLine(const Duration(seconds: 83),
-            const Duration(seconds: 327), 14),
+            const Duration(seconds: 327), 140),
         '1:23 / 5:27',
       );
     });
 
     test('no duration or no position, no bar', () {
-      expect(NowPlayingCard.progressLine(null, const Duration(minutes: 3), 40),
+      expect(NowPlayingCard.progressLine(null, const Duration(minutes: 3), 472),
           isNull);
-      expect(NowPlayingCard.progressLine(Duration.zero, null, 40), isNull);
+      expect(NowPlayingCard.progressLine(Duration.zero, null, 472), isNull);
       expect(
-          NowPlayingCard.progressLine(Duration.zero, Duration.zero, 40), isNull);
+          NowPlayingCard.progressLine(Duration.zero, Duration.zero, 472), isNull);
     });
 
     test('times past an hour keep both ends in the same shape', () {
@@ -167,14 +172,14 @@ void main() {
 
   group('On the lens', () {
     test('the card arrives as laid out, on one page', () {
-      final card = NowPlayingCard.build(redbone, width: 40, source: 'Spotify')!;
+      final card = NowPlayingCard.build(redbone, width: 472, source: 'Spotify')!;
       final emulator = LensEmulator();
       for (final packet
           in TextMessage(card).constructSendText()) {
         emulator.consume(packet);
       }
 
-      expect(emulator.state.maxPages, 1);
+      expect(emulator.state.scrollBarHidden, isTrue);
       final shown = emulator.state.text
           .split('\n')
           .where((line) => line.isNotEmpty)

@@ -59,10 +59,11 @@ What this app does about it:
 
 | File | Covers |
 |---|---|
-| [transport.md](transport.md) | GATT service, scan, connection, the two request layers, inbound `0xF5` events, microphone audio (`0xF1`), device info (`0x2C`), keep-alive, font upload, firmware update, `#` commands |
+| [transport.md](transport.md) | GATT service, scan, connection, the two request layers, inbound `0xF5` events, microphone audio (`0xF1`), device info (`0x2C`), keep-alive, font upload, firmware update, `#` commands; from the firmware 1.6.6: which temple each command goes to, connection parameters, changes since 2024-11-14 |
 | [settings.md](settings.md) | Brightness, silent mode, head-up angle and type, wear detection, display height, double tap, press-and-hold, language, serial numbers, statistics, reset; head pitch (`#p`, from the glasses firmware) |
 | [teleprompter.md](teleprompter.md) | `0x09` start, screens, run dot, stop; `0x24` pause; `0x25` heartbeat; screen layout and progress |
 | [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md) | Even AI (`0x54`, `0x55`, `0x56`) and its full flow, transcription (`0x52`, `0x53`), translation (`0x1C`, `0x0F`, `0x0D`), microphone (`0x0E`), feature start and exit (`0x18`, `0x50`, `0x51`) |
+| [display.md](display.md) | From the glasses firmware 1.6.6: limits that crash or drop a frame, `0x4E` header and statuses, pixel layout and widths, characters drawn or skipped, which screen wins, navigation maps and heartbeat, image CRC, notification ids |
 | [notes-notifications-dashboard-navigation.md](notes-notifications-dashboard-navigation.md) | Recordings and text notes (`0x1E`, `0x21`), notifications (`0x4B`, `0x4C`), allowlist (`0x04`), dashboard (`0x06`, `0x22`), navigation (`0x0A`) |
 
 ## Reading the numbers
@@ -98,10 +99,10 @@ what is debug-only, and what is not implemented.
 | `0x37` uptime | Reads the u32 at bytes 2–5 | Not used |
 | Characters per line | No fixed count: wrapped by pixel width (450 px, font size 20) | Text command keeps its setting; the glasses teleprompter wraps at 90 % of it |
 | `0x25` | The teleprompter's heartbeat only; the general keep-alive is `0x2C`/`0x2B` polling while the link is idle | `0x25` every 5 s to both temples as a keep-alive. Works; not changed |
-| `0x4E` text | Not built anywhere in 1.6.5 (`0x54` sub `0x03` replaced it) | Still used for all text. Works |
+| `0x4E` text | Not built anywhere in 1.6.5 (`0x54` sub `0x03` replaced it) | Still used for all text. Works; format and layout as analysed in firmware 1.6.6 in [display.md](display.md) |
 | `0x15` bitmap | Used for font upload only; no full-screen bitmap | Used for bitmaps, inherited. Works |
-| Firmware update | Nordic SMP (McuMgr) on its own GATT service, not the UART channel | Not implemented |
+| Firmware update | Nordic SMP (McuMgr) on its own GATT service, not the UART channel; each temple through its own link | Not implemented |
 | `4D` init | `4D FB` only when the temple has not announced itself 1.5 s after the MTU request | `4D FB` after every connection: per the firmware 1.6.6 (analysed), a temple sends nothing until it gets `4D` or an MTU request above 99 |
 | Zero-angle calibration (`0x10`) | `10 07 00 seq 02 A B`, byte 3 a sequence number | Open (`01 00`), single tap (`F5 01`), record (`01 01`, the only frame that sets the base), close (`00 00`), each reply matched on its sequence |
-| `0x2C` versions | Bytes 7–9 when R answered, 10–12 when L did | Both read from one reply as master (7–9) and slave (10–12): per the firmware 1.6.6 (analysed) every reply carries both, and which side is the master is not established |
+| `0x2C` versions | Bytes 7–9 when R answered, 10–12 when L did | Both read from one reply as master (7–9) and slave (10–12): per the firmware 1.6.6 (analysed) every reply carries both, and the master is the right temple |
 | Navigation (`0x0A`) | Its own route (Mapbox): open, route info with one of 35 built-in arrows, overview and detail images, heartbeat every second to the right temple, exit | **Added**: the glasses' navigation screen fed from the navigation app's notification — arrow read from the wording, distance, road, speed; no map images; plain text if the glasses refuse the screen |

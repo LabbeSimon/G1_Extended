@@ -8,6 +8,8 @@ import 'package:g1_extended/models/g1/lens_framebuffer.dart';
 import 'package:g1_extended/models/g1/notification.dart';
 import 'package:g1_extended/models/g1/text.dart';
 import 'package:g1_extended/services/lens_emulator.dart';
+import 'package:g1_extended/utils/lens_font.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 
 /// The mirror is fed by the app's own senders, never by hand-written bytes.
 ///
@@ -25,25 +27,25 @@ void main() {
 
       expect(emulator.state.surface, LensSurface.text);
       expect(emulator.state.text.trim(), 'bonjour');
-      expect(emulator.state.maxPages, 1);
+      expect(emulator.state.scrollBarHidden, isTrue);
     });
 
     test('pagination is reported as the glasses were told it', () {
-      // Five lines per page, and the app wraps at twenty characters, so this
-      // is comfortably more than one screen.
+      // Comfortably more than one screen of five lines.
       final long = List.filled(40, 'alpha bravo').join(' ');
       final emulator = LensEmulator();
       for (final packet in TextMessage(long).constructSendText()) {
         emulator.consume(packet);
       }
 
-      expect(emulator.state.maxPages, greaterThan(1));
-      expect(emulator.state.page, emulator.state.maxPages);
+      // The last page: a scroll bar, its cursor at the bottom.
+      expect(emulator.state.scrollBarHidden, isFalse);
+      expect(emulator.state.scrollPercent, 100);
     });
 
     test('lines are cut at the width the lens actually has', () {
-      // Forty characters, not twenty: half a panel is what the fork this
-      // app came from was using, and it doubled the page count for nothing.
+      // 472 pixels, measured as the firmware draws, so that it never breaks
+      // a line itself (analysed in firmware 1.6.6).
       final long = List.filled(20, 'alpha bravo charlie').join(' ');
       final emulator = LensEmulator();
       for (final packet in TextMessage(long).constructSendText()) {
@@ -51,45 +53,42 @@ void main() {
       }
 
       for (final line in emulator.state.text.split('\n')) {
-        expect(line.length, lessThanOrEqualTo(TextMessage.charsPerLine));
+        expect(LensFont.fits(line, LensLayout.textWidth), isTrue);
       }
       expect(
-        emulator.state.text.split('\n').any((line) => line.length > 20),
+        emulator.state.text
+            .split('\n')
+            .any((line) => LensFont.measure(line) > LensLayout.textWidth - 60),
         isTrue,
-        reason: 'a line should now use the width past twenty characters',
+        reason: 'a line should use most of the width',
       );
     });
 
     test('a page can be sent with any of the candidate status bytes', () {
-      for (final status in [
-        TextMessage.statusToday,
-        TextMessage.statusAiNewContent,
-        TextMessage.statusTextShow,
-      ]) {
-        final emulator = LensEmulator()
-          ..consume(
-            TextMessage('essai').constructPageWithStatus(screenStatus: status),
-          );
+      for (final status in TextMessage.debugStatuses) {
+        final emulator = LensEmulator();
+        for (final packet in TextMessage('essai')
+            .constructPageWithStatus(screenStatus: status)) {
+          emulator.consume(packet);
+        }
 
         expect(emulator.state.screenStatus, status);
         expect(emulator.state.text.trim(), 'essai');
       }
     });
 
-    test('the width can be overridden, for the sake of the argument', () {
-      // The teleprompter's paginator says twenty-five was measured on these
-      // glasses; two other implementations compute forty. Until a lens says
-      // which, both have to be sendable.
+    test('the width can be narrowed, for optics that would hide the edge',
+        () {
       final emulator = LensEmulator()
         ..consume(
           TextMessage(
             'alpha bravo charlie delta echo foxtrot',
-            charactersPerLine: 25,
+            width: 250,
           ).constructSendText().first,
         );
 
       for (final line in emulator.state.text.split('\n')) {
-        expect(line.length, lessThanOrEqualTo(25));
+        expect(LensFont.fits(line, 250), isTrue);
       }
     });
 
@@ -97,11 +96,7 @@ void main() {
       final packets = TextMessage('salut').constructSendText();
       final emulator = LensEmulator()..consume(packets.first);
 
-      // Whatever the app decided to send, the mirror shows. Today that is
-      // 0x30: AIStatus.DISPLAYING (0x20) | ScreenAction.NEW_CONTENT (0x10).
-      // Worth a look on the glasses — the community spec reads the low
-      // nibble as the action (NEW_CONTENT = 0x01) and the high one as the
-      // mode, which would make this byte 0x31, or 0x71 for plain text.
+      // Whatever the app decided to send, the mirror shows.
       expect(emulator.state.screenStatus, packets.first[4]);
     });
   });
@@ -260,22 +255,27 @@ void main() {
   });
 
   group('Framebuffer', () {
-    test("the text column is the firmware's 488 pixels, centred", () {
-      expect(LensFramebuffer.textLeft, 44);
-      expect(LensFramebuffer.textLeft + LensFramebuffer.textWidth, 532);
+    test("the firmware's frame buffer and its text box", () {
+      // Analysed in firmware 1.6.6, verified in emulation: 640 by 200,
+      // Even AI text from x 120 to 592, from y 32.
+      expect(LensFramebuffer.width, 640);
+      expect(LensFramebuffer.height, 200);
+      expect(LensFramebuffer.textLeft, 120);
+      expect(LensFramebuffer.textLeft + LensFramebuffer.textWidth, 592);
+      expect(LensFramebuffer.originY, 32);
     });
 
     test('a filled row is seen, and its position is known', () {
-      final frame = LensFramebuffer()..fillRect(0, 10, 576, 1);
+      final frame = LensFramebuffer()..fillRect(0, 40, 576, 1);
 
       expect(frame.lit, 576);
-      expect(frame.lastLitRow, 10);
+      expect(frame.lastLitRow, 40);
       expect(frame.spillsOutsideTextColumn, isTrue);
     });
 
     test('drawing inside the text column does not count as spill', () {
       final frame = LensFramebuffer()
-        ..fillRect(LensFramebuffer.textLeft, 0, LensFramebuffer.textWidth, 4);
+        ..fillRect(LensFramebuffer.textLeft, 32, LensFramebuffer.textWidth, 4);
 
       expect(frame.spillsOutsideTextColumn, isFalse);
     });

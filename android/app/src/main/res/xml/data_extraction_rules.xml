@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Automatic backup and phone-to-phone transfer, Android 12 and later.
+     Everything is kept but the feedback outbox (files/feedback/): a message
+     restored on another phone would be sent a second time. Same rules as
+     backup_rules.xml. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="feedback/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="feedback/" />
+    </device-transfer>
+</data-extraction-rules>

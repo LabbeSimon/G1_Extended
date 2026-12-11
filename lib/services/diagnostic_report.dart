@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/services/battery_frame_log.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/link_log.dart';
 
 /// Builds a diagnostic report as a JSON file the user owns.
 ///
@@ -50,6 +51,8 @@ class DiagnosticReport {
     final info = await PackageInfo.fromPlatform();
     final bluetooth = BluetoothManager.singleton;
     final log = BatteryFrameLog.singleton;
+    final links = LinkLog.singleton;
+    await links.load();
 
     return {
       'report': {
@@ -81,6 +84,9 @@ class DiagnosticReport {
               bluetooth.batteryStatus.lastUpdated.toIso8601String(),
         },
       },
+      // Every link drop with how long the link lived: settles whether the
+      // glasses hang up thirty seconds after each connection.
+      'links': links.summary(),
       'batteryFrames': {
         'recording': log.enabled,
         'capturedStates': log.capturedStates(),

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:g1_extended/main.dart';
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/update_service.dart';
 import 'package:g1_extended/services/speedometer_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
@@ -211,6 +213,25 @@ class BluetoothBackgroundService {
     }
   }
 
+  /// Stops the service and waits, up to [within], until it is gone.
+  ///
+  /// Its isolate holds a link of its own to the glasses, with its own
+  /// reconnect loop; the stop handler lets go of both before the service
+  /// ends. Returns true once the service no longer runs.
+  static Future<bool> stopAndWait({
+    Duration within = const Duration(seconds: 4),
+  }) async {
+    if (!await isRunning()) return true;
+    await stop();
+    final deadline = DateTime.now().add(within);
+    while (DateTime.now().isBefore(deadline)) {
+      if (!await isRunning()) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    debugPrint('BluetoothBackgroundService: still running after $within');
+    return false;
+  }
+
   /// Check if the service is running
   static Future<bool> isRunning() async {
     try {
@@ -286,6 +307,16 @@ class BluetoothBackgroundService {
     } catch (e) {
       debugPrint('BluetoothBackgroundService: storage unavailable: $e');
     }
+    // This isolate lays out what the glasses show, the assistant's answers
+    // and questions included: it needs the width the wearer chose.
+    try {
+      await LensTextWidth.load();
+    } catch (e) {
+      debugPrint('BluetoothBackgroundService: no lens width: $e');
+    }
+    // And the language of what the app itself writes on the lens, read
+    // again wherever the lens is about to be written to.
+    await LensStrings.load();
 
     // Initialize Bluetooth Manager and Receiver with error handling
     try {
@@ -337,10 +368,12 @@ class BluetoothBackgroundService {
     });
 
     // Listen for service stop
-    service.on('stop').listen((event) {
+    service.on('stop').listen((event) async {
       debugPrint('BluetoothBackgroundService: Received stop command');
-      _stopService();
-      service.stopSelf();
+      await handleStop(
+        release: () async => _bluetoothManager?.releaseGlasses(),
+        stopSelf: service.stopSelf,
+      );
     });
 
     // Update notification every 60 seconds to show connection status
@@ -371,7 +404,11 @@ class BluetoothBackgroundService {
   static void _startHeartbeatTimer() {
     _heartbeatTimer?.cancel();
 
-    // Send heartbeat every 15 seconds (protocol disconnects after 32 seconds without heartbeat)
+    // Every 15 seconds: analysed in the firmware 1.6.6, a temple on a link
+    // marked Android hangs up after thirty seconds without any frame from
+    // the phone, and any frame starts that clock again (see
+    // Glass.sendHeartbeat). LinkLog records every drop with how long the
+    // temple had gone without a write.
     _heartbeatTimer =
         Timer.periodic(const Duration(seconds: 15), (timer) async {
       if (!_isRunning || _bluetoothManager == null) {
@@ -528,6 +565,29 @@ class BluetoothBackgroundService {
       debugPrint(
           'BluetoothBackgroundService: Error in _updateNotification: $e');
     }
+  }
+
+  /// Ends the service: timers first, then this isolate's own links to the
+  /// glasses, then the service itself.
+  ///
+  /// The links used to be left to the engine's teardown. Until then the
+  /// temples' reconnect loops kept running here, two seconds after a drop,
+  /// with this isolate's copy of the saved addresses: glasses just unpaired
+  /// from the interface could be reconnected from here. Letting go is given
+  /// [within]; the service stops after that whatever happened.
+  @visibleForTesting
+  static Future<void> handleStop({
+    required Future<void> Function() release,
+    required void Function() stopSelf,
+    Duration within = const Duration(seconds: 2),
+  }) async {
+    _stopService();
+    try {
+      await release().timeout(within);
+    } catch (e) {
+      debugPrint('BluetoothBackgroundService: could not release glasses: $e');
+    }
+    stopSelf();
   }
 
   static void _stopService() {

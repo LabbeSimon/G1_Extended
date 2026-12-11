@@ -1,8 +1,13 @@
-import 'package:g1_extended/services/yes_no_service.dart';
+import 'package:g1_extended/l10n/lens_strings.dart';
+import 'package:g1_extended/models/yes_no.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
-/// Puts a closed question to the wearer; null when no answer came.
-typedef WearerQuestion = Future<YesNoResult?> Function(String question);
+/// Puts a closed question to the wearer; null when no answer came. With
+/// [head] false, a nod does not answer it.
+typedef WearerQuestion = Future<YesNoResult?> Function(
+  String question, {
+  bool head,
+});
 
 /// The one thing the assistant may do besides answering: ask the wearer a
 /// question they can settle with a yes or a no.
@@ -26,7 +31,7 @@ abstract final class WearerQuestions {
 
   /// Lines a question may take on the lens. One short of a screen, so the
   /// question and whatever prompt for the answer sit together.
-  static const int questionLines = LensLayout.linesPerScreen - 1;
+  static const int questionLines = YesNoPrompt.maxQuestionLines;
 
   /// The tool definition sent with each request.
   static const Map<String, dynamic> toolDefinition = {
@@ -35,7 +40,9 @@ abstract final class WearerQuestions {
         'and waits about fifteen seconds for them to answer yes or no, by '
         'voice, head or temple tap. Use it only when you need a confirmation '
         'or a choice before you can answer. Returns "yes", "no" or '
-        '"$noAnswer".',
+        '"$noAnswer"; an error when the question could not be shown (too '
+        'long, or the glasses in silent mode), in which case nothing was '
+        'confirmed.',
     'input_schema': {
       'type': 'object',
       'properties': {
@@ -53,15 +60,17 @@ abstract final class WearerQuestions {
   /// How to ask, added to the system prompt whenever the tool is offered.
   ///
   /// The length is given in characters because the model can count those;
-  /// two lens lines leave room to read the question at a glance.
+  /// two lens lines of [width] pixels leave room to read the question at a
+  /// glance.
   static String promptRules({
     required String languageName,
-    int width = 40,
+    int width = LensLayout.textWidth,
   }) =>
       'When you need the wearer to confirm something, or to choose, before '
       'you can answer, call $toolName. They can only answer yes or no, so '
       'the question must be closed:\n'
-      '- one question, under ${width * 2} characters, in $languageName, '
+      '- one question, under ${LensLayout.charsAbout(width) * 2} characters, '
+      'in $languageName, '
       'plain text;\n'
       '- never "A or B?": to choose between options, ask about the likeliest '
       'one ("The one in Paris?"), then the next if they say no;\n'
@@ -79,9 +88,65 @@ abstract final class WearerQuestions {
     return question.trim();
   }
 
-  /// [question] made to fit the lens, in case the model ran long.
-  static String forLens(String question, {required int width}) =>
-      LensLayout.fit(question, width: width, maxLines: questionLines);
+  /// [question] as it goes on the lens, or null when it does not fit there
+  /// whole. Never cut to fit: the end of a question is what a yes agrees
+  /// to, and a wearer must not confirm what they could not read.
+  static String? forLens(String question, {required int width}) {
+    final flat = question.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return YesNoPrompt.fitsWhole(flat, width: width) ? flat : null;
+  }
+
+  /// The closed question ending a conversation agent's [answer], as it goes
+  /// on the lens, or null when even the question alone does not fit.
+  ///
+  /// The whole answer when it fits. Otherwise the question is kept whole
+  /// and what leads up to it is cut instead, to whatever room is left:
+  /// "I found five lights on: living room, kitchen, … Shall I turn them all
+  /// off?" cut from the end lost the very sentence the yes answered.
+  static String? houseQuestionForLens(String answer, {required int width}) {
+    final whole = forLens(answer, width: width);
+    if (whole != null) return whole;
+
+    final flat = answer.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final split = _lastSentence(flat);
+    final question = forLens(split.question, width: width);
+    if (question == null) return null;
+
+    final room =
+        YesNoPrompt.maxQuestionLines - LensLayout.wrap(question, width).length;
+    for (var lines = room; lines > 0 && split.before.isNotEmpty; lines--) {
+      final lead = LensLayout.fit(split.before, width: width, maxLines: lines);
+      final both = '$lead $question';
+      if (YesNoPrompt.fitsWhole(both, width: width)) return both;
+    }
+    return question;
+  }
+
+  /// [text] split before its last sentence.
+  static ({String before, String question}) _lastSentence(String text) {
+    final body =
+        text.endsWith('?') ? text.substring(0, text.length - 1) : text;
+    final ends = RegExp(r'[.!?…]\s+').allMatches(body);
+    if (ends.isEmpty) return (before: '', question: text);
+    final cut = ends.last.end;
+    return (
+      before: text.substring(0, cut).trim(),
+      question: text.substring(cut).trim(),
+    );
+  }
+
+  /// The `tool_result` for a question that was never shown: an error, so
+  /// the model neither reads it as a refusal nor acts as if confirmed.
+  static Map<String, dynamic> notAskedBlock(
+    String toolUseId,
+    YesNoRefusal reason,
+  ) =>
+      {
+        'type': 'tool_result',
+        'tool_use_id': toolUseId,
+        'content': reason.explanation,
+        'is_error': true,
+      };
 
   /// What the tool tells Claude.
   static String resultText(YesNoResult? result) => switch (result?.answer) {
@@ -106,9 +171,9 @@ abstract final class WearerQuestions {
   /// is caught before the answer arrives.
   static String progressText(String question, YesNoResult? result) {
     final heard = switch (result?.answer) {
-      YesNoAnswer.yes => 'Yes',
-      YesNoAnswer.no => 'No',
-      null => 'No answer',
+      YesNoAnswer.yes => LensText.heardYes.text,
+      YesNoAnswer.no => LensText.heardNo.text,
+      null => LensText.heardNothing.text,
     };
     return '$question\n$heard…';
   }

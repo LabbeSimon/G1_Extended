@@ -54,7 +54,9 @@ still an independent project, not made or endorsed by Even Realities.
 ## What it does
 
 **Glasses**
-- Pairs with both temples over BLE and reconnects on its own
+- Pairs with both temples over BLE and reconnects on its own. Each temple
+  keeps one phone: to pair a phone they have not been paired with, put the
+  glasses in their case and leave the lid open
 - Battery level for each side
 - Brightness, silent mode, head-up angle, dashboard position
 - Keeps the connection alive from a background service
@@ -69,9 +71,10 @@ still an independent project, not made or endorsed by Even Realities.
 - A teleprompter that follows your voice, or a set pace, or your thumb
 - Your own lines on the lens, built from live values or a URL you choose
 - Optionally, an assistant: hold the left temple, ask, and read the answer
-  on the lens. Claude with your own API key, or your own Home Assistant and
-  whichever agent it runs (a model you host included); never a bundled one,
-  and only ever the transcribed text, never the audio
+  on the lens. Claude with your own API key, Gemini Nano on the phone itself
+  (Android's AICore: no key, offline, nothing leaves the phone), or your own
+  Home Assistant and whichever agent it runs (a model you host included);
+  never a bundled one, and only ever the transcribed text, never the audio
 - Dictation: hold a temple touchpad, speak, see the text on the lens
 - Optionally, your house: speak to Home Assistant and read a few of its
   values on the lens

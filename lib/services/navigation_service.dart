@@ -7,9 +7,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/navigation.dart';
+import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/native_navigation.dart';
 import 'package:g1_extended/services/navigation_capture.dart';
+import 'package:g1_extended/services/now_playing_service.dart';
 import 'package:g1_extended/services/speedometer_service.dart';
 
 /// Puts turn-by-turn directions on the glasses by reading the notification the
@@ -31,10 +34,15 @@ class NavigationService {
         _showText = _sendPriorityText,
         _clearText = _sendClearScreen,
         _connected = (() => BluetoothManager.singleton.isConnected),
+        _textVersion = (() => BluetoothManager.singleton.priorityTextVersion),
+        _applySilence = BluetoothManager.singleton.applySilentMode,
+        _othersStandAside = NowPlayingService.singleton.yieldToDirections,
         _speed = (() => SpeedometerService.singleton.label),
         _now = DateTime.now,
         _leftHandTraffic = (() => _drivesOnTheLeft) {
-    _listenToNative();
+    _listenToNative(GlassesEventLog.instance.changes
+        .where((events) => events.isNotEmpty)
+        .map((events) => events.first.subcommand));
   }
 
   /// A service wired to stand-ins, for tests.
@@ -44,16 +52,23 @@ class NavigationService {
     required Future<void> Function(String line) showText,
     required Future<void> Function() clearText,
     required bool Function() connected,
+    int Function()? textVersion,
+    Future<void> Function()? applySilence,
+    Future<void> Function()? othersStandAside,
     String? Function()? speed,
     DateTime Function()? now,
+    Stream<int>? wearerEvents,
   })  : _native = native,
         _showText = showText,
         _clearText = clearText,
         _connected = connected,
+        _textVersion = textVersion ?? (() => 0),
+        _applySilence = applySilence ?? (() async {}),
+        _othersStandAside = othersStandAside ?? (() async {}),
         _speed = speed ?? (() => null),
         _now = now ?? DateTime.now,
         _leftHandTraffic = (() => false) {
-    _listenToNative();
+    _listenToNative(wearerEvents ?? const Stream.empty());
   }
 
   static final NavigationService singleton = NavigationService._internal();
@@ -63,6 +78,19 @@ class NavigationService {
   final Future<void> Function(String line) _showText;
   final Future<void> Function() _clearText;
   final bool Function() _connected;
+
+  /// [BluetoothManager.priorityTextVersion]: it moves whenever text takes
+  /// the lens, which closes the navigation screen on the glasses.
+  final int Function() _textVersion;
+
+  /// [BluetoothManager.applySilentMode]: silent mode closes the navigation
+  /// screen and text within a second, so it is lifted for the trip when the
+  /// display is switched off, and put back at the end.
+  final Future<void> Function() _applySilence;
+
+  /// [NowPlayingService.yieldToDirections]: the track card comes down, and
+  /// its timed close is called off, before the trip's first frame.
+  final Future<void> Function() _othersStandAside;
   final String? Function() _speed;
   final DateTime Function() _now;
   final bool Function() _leftHandTraffic;
@@ -96,6 +124,7 @@ class NavigationService {
   /// battery.
   static const Duration nativeInterval = Duration(seconds: 1);
   static const Duration textInterval = Duration(seconds: 2);
+  static const Duration sendTolerance = Duration(milliseconds: 100);
 
   /// After the glasses refuse their navigation screen, text is used for this
   /// long before the screen is tried again. Each refusal costs seconds of
@@ -125,7 +154,18 @@ class NavigationService {
   bool _arrivalSent = false;
   DateTime? _lastSent;
   DateTime? _nativeRefusedAt;
-  bool _sending = false;
+
+  /// The send under way, if any. Whatever takes the lens down waits for
+  /// it, or a screen opened or a text sent during the take-down would stay
+  /// on the glasses with no trip left to close it.
+  Future<void>? _sending;
+
+  /// [_textVersion] when the navigation screen was last drawn.
+  int? _nativeTextVersion;
+
+  /// Whether this trip has put anything on the lens yet: silent mode lifted,
+  /// the track card taken down. Silent mode is set back at the end.
+  bool _tripOnLens = false;
 
   /// Set when the wearer dismisses the screen: nothing is shown again until
   /// the manoeuvre changes.
@@ -221,7 +261,20 @@ class NavigationService {
   /// Called whether or not the glasses are connected: a trip that ends
   /// while they are away must still end, and one under way when they come
   /// back is shown by the keeper.
-  Future<bool> handle(ServiceNotificationEvent notification) async {
+  ///
+  /// One at a time, in the order they arrive: the receiver does not wait
+  /// for one before passing the next, and an update held up by a reload of
+  /// the settings would otherwise land after a newer one, or bring a trip
+  /// back to life after its removal.
+  Future<bool> handle(ServiceNotificationEvent notification) {
+    final result = _handling.then((_) => _handleNow(notification));
+    _handling = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<void> _handling = Future.value();
+
+  Future<bool> _handleNow(ServiceNotificationEvent notification) async {
     // Raw material for the debug screen's capture, recorded for every
     // notification from a navigation app — including the ones isNavigation
     // rejects, because "it does not detect the instructions" is exactly a
@@ -270,7 +323,8 @@ class NavigationService {
     _expiry?.cancel();
     _expiry = Timer(staleAfter, () => unawaited(_endTrip()));
     _keeper ??= Timer.periodic(tick, (_) => unawaited(_keep()));
-    await _keep();
+    // Not awaited: the next notification must not queue behind a send.
+    unawaited(_keep());
     return true;
   }
 
@@ -320,7 +374,8 @@ class NavigationService {
   static String _manoeuvreOf(_Update update) =>
       '${update.route.icon}|${update.route.road}';
 
-  void _listenToNative() {
+  /// [wearerEvents] are the glasses' 0xF5 sub-codes, as they arrive.
+  void _listenToNative(Stream<int> wearerEvents) {
     _native.ended.listen((why) {
       _shownKey = null;
       _shownNative = false;
@@ -328,25 +383,60 @@ class NavigationService {
         _quietFor = _manoeuvreOf(_latest!);
       }
     });
+    // The text closed on the glasses (F5 00: a double tap, or the glasses
+    // closing it themselves): nothing is left on the lens, and it stays
+    // quiet until the next manoeuvre, as the navigation screen does.
+    wearerEvents.listen((subcommand) {
+      if (subcommand != StateEvent.touchbarDoubleTap.id || !_shownText) return;
+      _shownText = false;
+      _shownKey = null;
+      final latest = _latest;
+      if (latest != null) _quietFor = _manoeuvreOf(latest);
+    });
   }
 
   /// Brings the lens up to date with the latest instruction, if it is time.
   Future<void> _keep() async {
     // One at a time: the keeper and a fresh notification can both get here.
-    if (_sending) return;
-    _sending = true;
+    if (_sending != null) return;
+    final sending = _keepGuarded();
+    _sending = sending;
+    try {
+      await sending;
+    } finally {
+      _sending = null;
+    }
+  }
+
+  Future<void> _keepGuarded() async {
     try {
       await _keepOnce();
     } catch (e) {
       debugPrint('NavigationService: could not display directions: $e');
-    } finally {
-      _sending = false;
     }
   }
 
   Future<void> _keepOnce() async {
     final update = _latest;
-    if (update == null || !_connected()) return;
+    if (update == null) return;
+    if (!_connected()) {
+      // Whatever was on the lens is gone with the link: shown again once
+      // the glasses are back, text as well as the screen.
+      _shownKey = null;
+      return;
+    }
+
+    // Text sent by anything else — an answer, a dictation — takes the lens
+    // from the navigation screen: analysed in the firmware 1.6.6, a 0x4E
+    // text closes the screen it replaces. Its heartbeat would go on keeping
+    // a screen that is no longer there, so it is closed here, and the
+    // directions wait for the next manoeuvre as after a dismissal.
+    if (_shownNative && _textVersion() != _nativeTextVersion) {
+      await _native.close();
+      _shownNative = false;
+      _shownKey = null;
+      _quietFor = _manoeuvreOf(update);
+    }
 
     if (_quietFor != null) {
       if (_quietFor == _manoeuvreOf(update)) return;
@@ -361,13 +451,28 @@ class NavigationService {
     if (key == _shownKey && !arrival) return;
 
     final interval = native ? nativeInterval : textInterval;
-    if (_lastSent != null && now.difference(_lastSent!) < interval) return;
+    // A little short of the interval: the keeper ticks at the same pace,
+    // and a tick landing a few milliseconds early would skip a whole one.
+    final last = _lastSent;
+    if (last != null && now.difference(last) < interval - sendTolerance) {
+      return;
+    }
+
+    if (!_tripOnLens) {
+      _tripOnLens = true;
+      await _othersStandAside();
+      await _applySilence();
+    }
 
     _lastSent = now;
     if (native) {
+      // Taken before the exchange: a text that lands during it means the
+      // glasses may have ignored the screen.
+      final version = _textVersion();
       if (await _native.show(update.route, speed: speed ?? '')) {
         _shownKey = key;
         _shownNative = true;
+        _nativeTextVersion = version;
         if (update.route.arrived && !_arrivalSent) {
           _arrivalSent = true;
           await _native.arrive(
@@ -377,36 +482,50 @@ class NavigationService {
       }
       debugPrint('NavigationService: no navigation screen, using text');
       _nativeRefusedAt = now;
-      // A screen that took the start but not the route would otherwise sit
-      // over the text with its heartbeat running.
-      if (_native.isOpen) await _native.close();
-      _shownNative = false;
     }
 
+    // One screen at a time. The text would replace the navigation screen
+    // on the glasses anyway, but its heartbeat would keep running and,
+    // answered for a screen that is gone, read as the wearer's dismissal.
+    // This is the way from the screen to text, whether the screen was
+    // refused, switched off in the settings or left for a notification
+    // that is not guidance.
+    if (_shownNative || _native.isOpen) await _native.close();
+    _shownNative = false;
+
     final line = speed == null ? update.text : '${update.text}  ·  $speed';
-    // Directions bypass the display preference: someone who turned the
-    // display off is not navigating with it.
+    // Directions bypass the display preference, silent mode lifted above:
+    // someone who turned the display off is not navigating with it.
     await _showText(line);
     _shownKey = _keyFor(update, native: false);
     _shownText = true;
   }
 
   bool _nativeWanted(_Update update, DateTime now) {
-    if (!update.route.isGuidance || !_nativeOn) return false;
+    if (!_nativeOn) return false;
+    // A rewrite of the trip's notification that is not guidance — Maps
+    // recalculating — stays on a screen already open, under the default
+    // arrow, rather than swapping the screen for text and back.
+    if (!update.route.isGuidance && !_shownNative) return false;
     final refused = _nativeRefusedAt;
     return refused == null || now.difference(refused) >= nativeRetryAfter;
   }
 
-  /// Takes down whatever this trip put on the lens.
+  /// Takes down whatever this trip put on the lens, once the send under
+  /// way has finished: a screen still opening, or the second half of a
+  /// text, would otherwise land after the take-down.
   Future<void> _takeDown() async {
-    final native = _shownNative || _native.isOpen;
+    final sending = _sending;
+    if (sending != null) await sending;
     final text = _shownText;
     _shownKey = null;
     _shownNative = false;
     _shownText = false;
     _lastSent = null;
     try {
-      if (native) await _native.close();
+      // Unconditionally: the screen's own queue decides whether it is open,
+      // after any opening still in it.
+      await _native.close();
       // Exit to the dashboard. Blank text left the text window up.
       if (text && _connected()) await _clearText();
     } catch (e) {
@@ -428,11 +547,18 @@ class NavigationService {
     _quietFor = null;
     _arrivalSent = false;
     _nativeRefusedAt = null;
-    if (wasInTrip || _native.isOpen) await _takeDown();
+    if (wasInTrip || _native.isOpen || _sending != null) await _takeDown();
+    if (_tripOnLens) {
+      _tripOnLens = false;
+      // No trip any more, so silent mode goes back to the display switch.
+      await _applySilence();
+    }
   }
 
+  /// Held: a direction is re-sent only when it changes, and the glasses
+  /// would close it about eight seconds in. The end of the trip clears it.
   static Future<void> _sendPriorityText(String line) =>
-      BluetoothManager.singleton.sendPriorityText(line);
+      BluetoothManager.singleton.sendPriorityText(line, hold: true);
 
   static Future<void> _sendClearScreen() async {
     await BluetoothManager.singleton

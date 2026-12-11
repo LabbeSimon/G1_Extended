@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/lens_screen.dart';
 import 'package:g1_extended/models/g1/teleprompter.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/glasses_teleprompter.dart';
 import 'package:g1_extended/models/g1/touchpad.dart';
-import 'package:g1_extended/services/lens_text_width.dart';
+import 'package:g1_extended/utils/lens_layout.dart';
 import 'package:g1_extended/services/speech_recognition_service.dart';
 import 'package:g1_extended/services/teleprompter_tracker.dart';
 import 'package:g1_extended/theme/app_theme.dart';
@@ -40,10 +41,6 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
   static const Duration _drainInterval = Duration(milliseconds: 300);
 
   static const String _nativeKey = 'teleprompter_native';
-
-  /// The glasses' teleprompter draws narrower than the text command, so its
-  /// lines are kept a little shorter than the lens width setting.
-  static const double _nativeWidthRatio = 0.9;
 
   final BluetoothManager _bluetooth = BluetoothManager.singleton;
   final TextEditingController _script = TextEditingController();
@@ -97,10 +94,10 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
     super.dispose();
   }
 
-  void _notify(String message) {
+  void _notify(String message, {SnackBarAction? action}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+        .showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   Future<void> _start() async {
@@ -142,7 +139,8 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
     }
   }
 
-  Future<void> _startNative() async {
+  Future<void> _startNative({bool closeCurrent = false}) async {
+    if (_glasses != null) return;
     final script = _script.text;
     if (!GlassesText.canDisplay(script)) {
       _notify(
@@ -150,8 +148,7 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
       return;
     }
 
-    final width = (LensTextWidth.current * _nativeWidthRatio).floor();
-    final lines = ScriptLines.wrap(script, width: width);
+    final lines = ScriptLines.wrap(script, width: LensLayout.textWidth);
     if (lines.isEmpty) {
       _notify('Nothing to read');
       return;
@@ -166,10 +163,34 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
         // The official app opens the glasses microphone in this mode only.
         ScrollMode.voice => TeleprompterMode.voiceFollow,
       },
+      closeCurrent: closeCurrent,
     );
-    if (!started) {
-      _notify('The glasses did not open their teleprompter. '
-          'Turn off "Glasses teleprompter" to use text pages.');
+    if (started != TeleprompterStart.started) {
+      final blocking = glasses.blockingScreen;
+      final closeAndStart = blocking == null
+          ? null
+          : SnackBarAction(
+              label: 'Close it',
+              onPressed: () => _startNative(closeCurrent: true),
+            );
+      switch (started) {
+        case TeleprompterStart.busy:
+          _notify(
+              'The glasses are showing ${LensScreen.describe(blocking!)}. '
+              'Close it to start the teleprompter.',
+              action: closeAndStart);
+        case TeleprompterStart.refused:
+          _notify(
+              blocking == null
+                  ? 'The glasses did not open their teleprompter.'
+                  : 'The glasses did not open their teleprompter: they '
+                      'are showing ${LensScreen.describe(blocking)}.',
+              action: closeAndStart);
+        case TeleprompterStart.failed:
+        case TeleprompterStart.started:
+          _notify('The glasses did not open their teleprompter. '
+              'Turn off "Glasses teleprompter" to use text pages.');
+      }
       return;
     }
 
@@ -318,7 +339,9 @@ class _TeleprompterScreenState extends State<TeleprompterScreen> {
   Future<void> _show(int page) async {
     if (page < 0 || page >= _pages.length) return;
     if (mounted) setState(() => _page = page);
-    await _bluetooth.sendPriorityText(_pages[page].text);
+    // Held: a page read slowly or turned by hand would otherwise close
+    // itself about eight seconds in. Stopping clears it.
+    await _bluetooth.sendPriorityText(_pages[page].text, hold: true);
   }
 
   Future<void> _step(int delta) async {

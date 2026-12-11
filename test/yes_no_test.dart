@@ -4,12 +4,14 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:g1_extended/models/g1/glasses_settings.dart';
 import 'package:g1_extended/models/g1/state_event.dart';
 import 'package:g1_extended/models/yes_no.dart';
 import 'package:g1_extended/services/glasses_event_log.dart';
 import 'package:g1_extended/services/head_gestures.dart';
 import 'package:g1_extended/services/head_up_angle_lease.dart';
 import 'package:g1_extended/services/yes_no_session.dart';
+import 'package:g1_extended/utils/lens_font.dart';
 import 'package:g1_extended/utils/lens_layout.dart';
 
 void main() {
@@ -207,13 +209,13 @@ void main() {
   });
 
   group('Temples during a question', () {
-    test('right tap yes, left tap no, double tap closes', () {
+    test('right tap yes, left tap no, F5 00 is a closed screen', () {
       expect(YesNoTemple.interpret(right: true, subcommand: 0x01),
           TempleOutcome.yes);
       expect(YesNoTemple.interpret(right: false, subcommand: 0x01),
           TempleOutcome.no);
       expect(YesNoTemple.interpret(right: true, subcommand: 0x00),
-          TempleOutcome.dismiss);
+          TempleOutcome.closed);
     });
 
     test('holds are swallowed, never an answer', () {
@@ -296,6 +298,30 @@ void main() {
       expect(sink.answers, hasLength(1));
     });
 
+    test('a release that never came does not swallow the next dictation',
+        () async {
+      final router = YesNoTempleRouter();
+      final channel = TempleChannel(router);
+      await channel.start(_RecordingSink());
+      expect(router.handle(right: false, subcommand: 0x17), isTrue);
+      await channel.stop();
+      // No F5 18 came. The next hold, outside any question, is a dictation:
+      // its start and its release both reach the receiver.
+      expect(router.handle(right: false, subcommand: 0x17), isFalse);
+      expect(router.handle(right: false, subcommand: 0x18), isFalse);
+    });
+
+    test('a swallowed hold is forgotten after the firmware\'s 32 s', () async {
+      var clock = DateTime(2026, 12, 9, 12);
+      final router = YesNoTempleRouter(now: () => clock);
+      final channel = TempleChannel(router);
+      await channel.start(_RecordingSink());
+      router.handle(right: false, subcommand: 0x17);
+      await channel.stop();
+      clock = clock.add(const Duration(seconds: 40));
+      expect(router.handle(right: false, subcommand: 0x18), isFalse);
+    });
+
     test('a hold begun before the question is released to its dictation',
         () async {
       final router = YesNoTempleRouter();
@@ -308,20 +334,20 @@ void main() {
     List<String> lines(String text) => text.split('\n');
 
     test('one page at every candidate width', () {
-      for (final width in [20, 25, 40]) {
+      for (final width in [180, 220, 472]) {
         final page = lines(YesNoPrompt.layout(
           'Do you want me to turn off every light in the house now?',
           width: width,
         ));
         expect(page.length, lessThanOrEqualTo(LensLayout.linesPerScreen));
         for (final line in page) {
-          expect(line.length, lessThanOrEqualTo(width), reason: line);
+          expect(LensFont.fits(line, width), isTrue, reason: line);
         }
       }
     });
 
     test('a short question has room to breathe', () {
-      expect(lines(YesNoPrompt.layout('Lights off?', width: 40)), [
+      expect(lines(YesNoPrompt.layout('Lights off?', width: 472)), [
         'Lights off?',
         '',
         'Yes: say it · tap R · nod up',
@@ -330,34 +356,42 @@ void main() {
     });
 
     test('a four-line question keeps its lines, the hints share one', () {
-      final question = 'word ' * 30; // 150 characters: four lines at 40
-      final page = lines(YesNoPrompt.layout(question, width: 40));
+      final question = 'word ' * 30; // four lines of 472 pixels
+      final page = lines(YesNoPrompt.layout(question, width: 472));
       expect(page, hasLength(5));
       expect(page.last, 'Say yes/no · R yes · L no · nod up');
     });
 
     test('a question too long even for four lines is cut, with an ellipsis',
         () {
-      final page = lines(YesNoPrompt.layout('word ' * 80, width: 20));
+      final page = lines(YesNoPrompt.layout('word ' * 80, width: 180));
       expect(page, hasLength(5));
       expect(page[3].endsWith('…'), isTrue);
       expect(page[4], 'R yes · L no');
     });
 
+    test('only a question that fits whole may be asked', () {
+      // Nine "word" to a line of 472 pixels.
+      expect(YesNoPrompt.fitsWhole('word ' * 36, width: 472), isTrue);
+      expect(YesNoPrompt.fitsWhole('word ' * 37, width: 472), isFalse);
+      expect(YesNoPrompt.fitsWhole('word ' * 31, width: 180), isFalse);
+      expect(YesNoPrompt.fitsWhole('   ', width: 472), isFalse);
+    });
+
     test('narrow lenses get the short hints', () {
-      expect(YesNoPrompt.hintLines(width: 25),
+      expect(YesNoPrompt.hintLines(width: 220),
           ['Yes: say/tap R/nod up', 'No: say/tap L']);
-      expect(YesNoPrompt.hintLines(width: 20),
+      expect(YesNoPrompt.hintLines(width: 180),
           ['Yes: say/R/nod up', 'No: say/L']);
     });
 
     test('only what is listening is promised', () {
       expect(
-        YesNoPrompt.hintLines(width: 40, voice: false, head: false),
+        YesNoPrompt.hintLines(width: 472, voice: false, head: false),
         ['Yes: tap R', 'No: tap L'],
       );
       expect(
-        YesNoPrompt.hintLines(width: 40, headShake: true),
+        YesNoPrompt.hintLines(width: 472, headShake: true),
         ['Yes: say it · tap R · nod up', 'No: say it · tap L · shake'],
       );
     });
@@ -373,11 +407,11 @@ void main() {
       await lease.lower();
       expect(glasses.degrees, HeadUpAngleLease.defaultQuestionAngle);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), 30);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNotNull);
 
       await lease.restore();
       expect(glasses.degrees, 30);
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), isNull);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNull);
     });
 
     test('an angle already low enough is not touched', () async {
@@ -386,6 +420,36 @@ void main() {
       await lease.lower();
       await lease.restore();
       expect(glasses.writes, isEmpty);
+    });
+
+    test('the level byte comes back with the angle, not 01', () async {
+      final glasses = _FakeAngle(30, level: 2);
+      final lease = HeadUpAngleLease(control: glasses);
+      await lease.lower();
+      expect(glasses.level, 1);
+      await lease.restore();
+      expect((glasses.degrees, glasses.level), (30, 2));
+
+      // The same after a crash, from the note on disk.
+      final again = _FakeAngle(40, level: 0);
+      await HeadUpAngleLease(control: again).lower();
+      await HeadUpAngleLease.recover(control: again);
+      expect((again.degrees, again.level), (40, 0));
+    });
+
+    test('a level the glasses will not report: the angle is not touched',
+        () async {
+      final glasses = _FakeAngle(30, level: null);
+      await HeadUpAngleLease(control: glasses).lower();
+      expect(glasses.writes, isEmpty);
+    });
+
+    test('a note left by an older version is still restored', () async {
+      SharedPreferences.setMockInitialValues(
+          {HeadUpAngleLease.pendingKey: 35});
+      final glasses = _FakeAngle(12);
+      await HeadUpAngleLease.recover(control: glasses);
+      expect((glasses.degrees, glasses.level), (35, 1));
     });
 
     test('an angle the glasses will not report is not touched', () async {
@@ -403,7 +467,7 @@ void main() {
       await HeadUpAngleLease.recover(control: glasses);
       expect(glasses.degrees, 40);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), isNull);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNull);
     });
 
     test('the next question trusts the note on disk, not the lowered angle',
@@ -423,7 +487,7 @@ void main() {
       glasses.reachable = false;
       await lease.restore();
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(HeadUpAngleLease.pendingKey), 30);
+      expect(prefs.get(HeadUpAngleLease.pendingKey), isNotNull);
     });
 
     test('watching the head lowers the angle, and stopping restores it',
@@ -564,6 +628,19 @@ void main() {
       });
     });
 
+    test('one temple lost: it ends, and the other one is cleared', () {
+      fakeAsync((async) {
+        Object? result = 'pending';
+        session(async).run().then((r) => result = r);
+        async.flushMicrotasks();
+        lens.drop(oneTempleLeft: true);
+        async.flushMicrotasks();
+        expect(result, isNull);
+        expect(lens.cleared, 1);
+        expect(voice.stopped, isTrue);
+      });
+    });
+
     test('cancel ends it with null', () {
       fakeAsync((async) {
         Object? result = 'pending';
@@ -577,12 +654,12 @@ void main() {
       });
     });
 
-    test('a double tap on the temples ends it with null', () {
+    test('a closed screen (F5 00) ends it with null, whatever closed it', () {
       fakeAsync((async) {
         Object? result = 'pending';
         session(async).run().then((r) => result = r);
         async.flushMicrotasks();
-        temple.sink!.dismiss();
+        temple.sink!.closed();
         async.flushMicrotasks();
         expect(result, isNull);
       });
@@ -604,6 +681,30 @@ void main() {
         expect(over, isTrue);
       });
     });
+
+    for (final connected in [true, false]) {
+      test('cancelled before it runs: nothing shown, completed once '
+          '(${connected ? 'connected' : 'glasses gone'})', () {
+        fakeAsync((async) {
+          final s = session(async, connected: connected);
+          var finished = 0;
+          s.finished.then((_) => finished++);
+          // A newer question cancels this one while it waits on the wake
+          // word's pause, before run().
+          s.cancel();
+          async.flushMicrotasks();
+          Object? result = 'pending';
+          s.run().then((r) => result = r);
+          async.elapse(const Duration(seconds: 20));
+          expect(result, isNull);
+          expect(finished, 1);
+          expect(lens.shown, 0);
+          expect(voice.started, isFalse);
+          // No timer left behind to fire on a later question.
+          expect(async.pendingTimers, isEmpty);
+        });
+      });
+    }
 
     test('answers after the end are ignored', () {
       fakeAsync((async) {
@@ -628,6 +729,39 @@ void main() {
         final stopsBefore = voice.stops;
         async.elapse(const Duration(seconds: 2));
         expect(voice.stops, greaterThan(stopsBefore));
+      });
+    });
+
+    test('the answer waits for a channel still starting to be stopped', () {
+      fakeAsync((async) {
+        Object? result = 'pending';
+        session(async, voiceStartDelay: const Duration(seconds: 2))
+            .run()
+            .then((r) => result = r);
+        async.flushMicrotasks();
+        temple.say(YesNoAnswer.yes);
+        async.flushMicrotasks();
+        // The voice is still opening its microphone: the next question
+        // must not start under it.
+        expect(result, 'pending');
+        async.elapse(const Duration(seconds: 2));
+        expect(result, const YesNoResult(YesNoAnswer.yes, YesNoSource.temple));
+        expect(voice.stops, greaterThanOrEqualTo(2));
+      });
+    });
+
+    test('a redraw in flight is finished before the lens is cleared', () {
+      fakeAsync((async) {
+        final downs = StreamController<Object?>.broadcast();
+        session(async, redraw: downs.stream).run();
+        async.flushMicrotasks();
+        lens.showTakes = const Duration(milliseconds: 600);
+        downs.add(null);
+        async.elapse(const Duration(milliseconds: 100));
+        temple.say(YesNoAnswer.yes);
+        async.elapse(const Duration(seconds: 1));
+        expect(lens.log, ['show', 'shown', 'show', 'shown', 'clear']);
+        downs.close();
       });
     });
 
@@ -663,17 +797,21 @@ class _RecordingSink implements YesNoSink {
       answers.add((answer, source));
 
   @override
-  void dismiss() => dismissed++;
+  void closed() => dismissed++;
 }
 
 class _FakeLens implements YesNoLens {
   bool connected = true;
+  Duration showTakes = Duration.zero;
+  final log = <String>[];
+  bool oneTempleLeft = false;
   int shown = 0;
   int cleared = 0;
   final _connection = StreamController<bool>.broadcast();
 
-  void drop() {
+  void drop({bool oneTempleLeft = false}) {
     connected = false;
+    this.oneTempleLeft = oneTempleLeft;
     _connection.add(false);
   }
 
@@ -681,13 +819,24 @@ class _FakeLens implements YesNoLens {
   bool get isConnected => connected;
 
   @override
+  bool get anyTempleConnected => connected || oneTempleLeft;
+
+  @override
   Stream<bool> get connection => _connection.stream;
 
   @override
-  Future<void> show(String text) async => shown++;
+  Future<void> show(String text) async {
+    shown++;
+    log.add('show');
+    if (showTakes > Duration.zero) await Future<void>.delayed(showTakes);
+    log.add('shown');
+  }
 
   @override
-  Future<void> clear() async => cleared++;
+  Future<void> clear() async {
+    cleared++;
+    log.add('clear');
+  }
 }
 
 class _FakeChannel implements YesNoChannel {
@@ -718,20 +867,23 @@ class _FakeChannel implements YesNoChannel {
 }
 
 class _FakeAngle implements HeadUpAngleControl {
-  _FakeAngle(this.degrees);
+  _FakeAngle(this.degrees, {this.level = 1});
 
   int? degrees;
+  int? level;
   bool reachable = true;
   final writes = <int>[];
 
   @override
-  Future<int?> read() async => degrees;
+  Future<HeadUpAngle?> read() async =>
+      degrees == null ? null : HeadUpAngle(degrees!, level: level);
 
   @override
-  Future<bool> write(int value) async {
+  Future<bool> write(HeadUpAngle value) async {
     if (!reachable) return false;
-    writes.add(value);
-    degrees = value;
+    writes.add(value.degrees);
+    degrees = value.degrees;
+    level = value.level;
     return true;
   }
 }

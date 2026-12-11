@@ -57,12 +57,14 @@ Frame (6 bytes, certain): `52 06 00 T 01 status`
 - Send: BleService.sendBothSide in order: L first, R only after L returned a matching reply; timeout 3 s per side; retryCount 5: when the L-then-R sequence fails it is re-sent completely after a 20 ms pause, so at most 6 attempts (certain).
 - Response match: byte0 = 0x52, length > 5, byte4 = 0x01, byte3 = T. Success when byte5 = 0xC9 (certain).
 - App level: up to 3 additional attempts ("retrySetStatusCount"), then failure.
+- Analysed in firmware 1.6.6: the answer is `52 07 00 seq 01 C9 status`, **C9 always**, even when the screen was not opened because another one held the lens (section 8). Status 1/2 does not open the microphone.
 
 ## 0x53 subtype 0x03 - transcribe heartbeat (L then R)
 Frame (6 bytes, certain): `53 06 00 T 03 P` with T = transcribe counter % 255 (then incremented), P = teleprompter counter % 255 (read, not incremented).
 - L timeout 500 ms, then R timeout 2000 ms. R is sent only if the L reply has byte5 = 0xC9. (certain)
 - Response: byte0 = 0x53, length > 5, byte4 = 0x03. byte5 = 0xC9 -> OK; any other byte5 -> "need exit" (glasses left the feature); timeout -> error.
 - App cadence: every 5 s (periodic timer). After 6 consecutive failures the app cancels the timer and exits the feature (certain).
+- Analysed in firmware 1.6.6: byte 5 is C9 while the transcription is active, CA otherwise. The right temple closes the transcription by itself after about 30 s without any `52` or `53` (section 8).
 
 ## 0x52 subtype 0x02 - updateTranscribeToOS (text, L then R)
 Frame (certain): 12-byte header + UTF-8 text.
@@ -117,6 +119,7 @@ Frame (certain): 6 bytes when isStart is false, 8 bytes when isStart is true.
 | 7 | index (low byte, only when isStart) |
 - L timeout 2000 ms, then R timeout 2000 ms. (certain)
 - Response check: byte0 = 0x54, length > 6, byte4 = 0x01, byte5 = 0xC9. Anything else = failure; R is not sent if L fails. (certain)
+- Analysed in firmware 1.6.6: the answer is `54 07 00 seq 01 C9 status` (7 bytes, status echoed in byte 6), **C9 whatever the status and whether a session was open or not**. It proves the frame arrived, nothing more. Status 0 ends the session on the right temple only; sent to the left alone it does nothing. Use `55` to know whether a session is open.
 
 ## 0x54 sub 0x02 - sendAIAsr() (fixed frame, no argument)
 Frame (12 bytes, certain): `54 0C 00 S 02 01 00 01 00 01 00 00` (S = `_aiSeq` after increment).
@@ -160,11 +163,13 @@ Frame (certain): 10-byte header + UTF-8 param.
 Frame (6 bytes, certain): `55 06 00 H 05 H` (H = `_aiSeqHeartBeat % 255`, same value twice).
 - L timeout 2000 ms, then R timeout 2000 ms. (certain)
 - Response check: byte0 = 0x55, length > 6 (so the reply must be at least 7 bytes), byte4 = 0x05. No status byte is checked. (certain)
+- Analysed in firmware 1.6.6: the answer is `55 07 00 seq 05 st H`, st = **C9 while an Even AI session is open on that temple, CA otherwise**. Asked of the right temple, this is the reliable test. `54 05` answers the same way.
 
 ## 0x56 sub 0x08 - exitDashboardWhileBeAwake()
 Frame (6 bytes, certain): `56 06 00 E 08 00` (E = `_aiSeqExitDashboard & 0xFF`). Log text "exitDashboardWhileBeAwake----0x56".
 - L timeout 1000 ms, then R timeout 2000 ms. (certain)
 - Response check: byte0 = 0x56, length > 5, byte4 = 0x08, byte5 = 0x00 (non-zero = failure). (certain)
+- Analysed in firmware 1.6.6: the answer is `56 07 00 seq 08 00 x`. With x = 0 the next function asked for is allowed to replace the dashboard (without it, it is dropped); the flag lapses after 4 s at rest. A `56` with a wrong length is answered `56 06 00 seq sub 01`, not CA.
 
 ## 0x54 sub 0x01 status values seen in the app (certain for the calls, meaning probable)
 | status | isStart | index byte | sent by | meaning (probable) |
@@ -272,7 +277,7 @@ Text layout: UiUtils.splitTextIntoLines(text, 450.0): the text is split on "\n",
 ## 5.1 Microphone in the glasses (analysed in firmware 1.6.6)
 Everything in this section is [analysed] unless marked otherwise.
 
-**Which arm.** `0x0E` is handled by the arm that receives it and is not relayed to the other. Opening has no check of the arm's role; closing works only on the master arm. The master is the right arm: deduced from the firmware (its long press records a QuickNote, the left's starts Even AI) and consistent with the official app's choice of R; [not established] by a measurement.
+**Which arm.** `0x0E` is handled by the arm that receives it and is not relayed to the other. Opening has no check of the arm's role; closing works only on the master arm. The master is the right arm: the firmware names the master `_R_` in its advertisement, its long press records a QuickNote while the left's starts Even AI, and the official app chooses R [analysed]; that the `_R_` arm sits physically on the right is wiring.
 - `0E 01` opens the microphone on the right arm only. Sent to the left, it starts a capture that no `0E 00` can stop: **never send `0E 01` to the left.** Whether the left arm has a microphone at all: [not established].
 - `0E xx` with xx != 01 closes, on the right arm. On the left it does nothing and is still answered C9.
 
@@ -319,6 +324,7 @@ Everything in this section is [analysed] unless marked otherwise.
 - Frame (6 bytes): `50 06 00 00 01 01` (byte 3 = 0, no counter; byte 4 = sub 0x01; byte 5 = 0x01).
 - Right arm only (BleService.sendRightSide), timeout 2 s.
 - Reply filter: byte 0 = 0x50, length >= 6, byte 4 = 0x01. byte 5: 1 = start_now, 2 = wait_close; anything else / timeout = unknown (null).
+- Analysed in firmware 1.6.6: there is no immediate answer. The right temple sends `50 06 00 00 01 01` when the lens is at rest and the head is still (or when the head goes up within the next second, which then does not open the dashboard), and `50 06 00 00 01 02` while the dashboard is shown. On any other screen, on the left temple, or with the head sensor stopped, **nothing comes**.
 
 ## Start sequence used before a feature starts (FeatureCoordinatorService.requestStart, retryCount 3)
 1. Both arms must be connected (else fail).
@@ -336,6 +342,7 @@ Everything in this section is [analysed] unless marked otherwise.
 - quickStartNavigationFailure() = F 1: sent when the glasses report the double-tap shortcut (`F5 20`) while the double-tap setting is Navigate (DoubleTapFunction: Dashboard 0, Navigate 1, Translate 2, Teleprompt 3, Transcribe 4, None 5): the app never starts navigation from the glasses, it always answers with this failure frame. (Translate 2 -> app starts translate, Teleprompt 3 -> _launchTelepromptByOS, Transcribe 4 -> app starts transcribe.)
 - quickStartTelepromptFailure() = F 2: sent when a teleprompter quick start from the glasses (`F5 20` value 3, or the voice command) cannot start (no script / failure in BleManager._launchTelepromptByOS, VoiceAssistantCenter teleprompter start).
 - Meaning of byte 5 = 0x01: probable "cannot enter / failed" (the only value the app sends).
+- Analysed in firmware 1.6.6: answered `51 06 00 seq func C9` (CA when the length is wrong or func > 2). Byte 5 = 1 opens a short "prompt" screen, only if nothing is shown; it closes by itself after about 9 s.
 
 # 7. Translator (opcodes 0x1C, 0x0F, 0x0D) (certain unless noted)
 
@@ -361,6 +368,8 @@ Packetisation (TranslatorProto.tansMultiPackListV2(cmd, utf8, newScreen, pos, se
 - There is NO length field.
 - Transport: BleManager.requestList, L first, R only if every L packet was accepted. Packets are sent one by one; each needs a reply with byte 1 = 0xC9 or 0xCB, otherwise the list stops (failure). Per-packet timeout: 0x0F -> L 500 ms, R 500 ms; 0x0D -> L 350 ms, R 500 ms, unless the caller passes timeoutMs (start-of-session retry uses 1000 ms).
 - An empty text is still sent (only logged).
+- Analysed in firmware 1.6.6: the last packet is answered at once by the left temple; the right one answers later, after the screen has been passed to the left, and that answer can be lost. Byte 4 (newScreen) is the drawing mode: 3/4 fade the text in, 5 and 6 replace it with the "unstable network" and "connection timeout" pages; `pos` is not used by the drawing.
+- Analysed in firmware 1.6.6: **the lens draws one text, not two areas.** When from == to, the `0F` text. When from != to, the `0D` translation while the head is level, and the `0F` original **only while the head is up**. The choice is made on the right temple.
 
 Text content and fields:
 - The displayed text is a list of lines joined with "\r" (carriage return), not "\n". The app wraps lines itself (TextPainter, max width 453 px, font GlassEnFont with GlassCnFont fallback, size 19 probable) and keeps only the last 5 source lines.
@@ -376,3 +385,57 @@ Text content and fields:
 6. `0F` / `0D` updates as recognition / translation results arrive. The native "eventTranslator" EventChannel delivers {sessionId, src, dst, isEnd} maps to Dart (phone-internal, not BLE); Dart turns them into `0F` / `0D` frames.
 7. Stop translating: `1C 01 <from> <to>`.
 8. Exit: mic off `0E 00` (up to 5 sends), then, unless the exit came from the glasses, wait 500 ms and `18` (Proto.exit, one arm).
+- Analysed in firmware 1.6.6: `1C 01` only pauses, it closes nothing. `18` sent to the right temple alone closes the left one only if the left shows the same screen: send it to both. **The translation screen has no timer and does not watch the link**: it stays as long as one of its texts is not empty, phone gone or not (section 8).
+
+# 8. Screens on the glasses: who may open, timers, what closes them (analysed in firmware 1.6.6)
+
+Everything in this section comes from the glasses firmware 1.6.6. The right temple runs the screens; the left one follows it.
+
+## 8.1 Which screen is shown
+`39 05 00 seq 01` to the right temple answers `39 05 00 seq 01 id` with the id of the screen shown, 0 at rest (see [settings.md](settings.md)). Ids: 0 rest, 1 waiting for the head to go down, 4 notification, 5 new-message icon, 6 dashboard, 9 teleprompter, 0x0A navigation, 0x0B translation, 0x0C QuickNote, 0x0E pairing guide, 0x0F height setting, 0x10 text `4E`, 0x11 head calibration, 0x12 prompt (`51`), 0x13 transcription, 0x14 Even AI.
+
+It is the only reliable way to know what the lens shows: the answers to the commands that open a screen are positive even when nothing opened, and the glasses report none of the timed closes below.
+
+## 8.2 Who may take the lens
+| Lens shows | Asked for | Result |
+|---|---|---|
+| 0 or 1 | anything | opened |
+| dashboard, after `56 … 08 00` | anything | opened in its place |
+| anything else | text `4E` (0x10), Even AI `54 01 01/03` (0x14), notification (4), dashboard (6) | shown in its place, **but the loop of the screen that was there keeps running with its own timers**, and the new screen's timers do not run; when that loop ends, the screen then shown is closed. No way back to the screen that was replaced was found |
+| anything else | teleprompter, navigation, translation, transcription, QuickNote, prompt | **dropped in silence**, while the answer to the command stays positive |
+
+- While any function screen is open, head up sends `F5 02` but does not open the dashboard.
+- A notification takes the lens by itself only when `4F` enabled it; it sends nothing to the phone.
+- `18` closes the screen shown on the temple that gets it; at rest it does nothing, not even to a state left behind by a dropped request.
+
+## 8.3 Timers
+| Screen | Closes by itself | Re-armed by | Sent to the phone |
+|---|---|---|---|
+| Text `4E`, status 0x40 | about 8 s after the last frame | a new last frame | `F5 00` (right temple) |
+| Text `4E`, status 0x30 / 0x50 / 0x70 | never | | |
+| Text `4E`, link to the phone lost | about 15 s after the loss, then 8 s | | `F5 00` (lost) |
+| Even AI after a hold, or with an answer shown | **never** for sure (a watchdog counts redraws only; its real length is not established) | | nothing |
+| Even AI, `54 02` with nothing after it | 15 s | `54 02` / `54 04` | nothing |
+| Even AI, "Network error" (`54 04` 0x13) or a hold with the temples not linked | 5 s | | nothing |
+| Teleprompter | about 10 s after the countdown with no `25`, about 19-20 s after the last `25` or screen; then 8 s of message ([teleprompter.md](teleprompter.md)) | `25`, `09 03/07` | nothing |
+| Navigation | about 10 s without `0A 04` after the opening, about 19-20 s after the last one; then 8 s | `0A 04`, new data | nothing |
+| Translation | **never**, as long as a text is not empty | | |
+| Transcription | about 30 s without `52` / `53` | `52`, `53` | nothing |
+| QuickNote `1E 08` / `1E 0A` | 10 s / 4 s | | nothing |
+| QuickNote `1E 07` | never | | |
+| Prompt `51` | about 9 s | | nothing |
+| Any, glasses taken off | 60 s | | `F5 00` |
+| Any, silent mode | within 1 s | | `F5 00` |
+
+Apart from the `4E` text, no screen watches the link to the phone: the others only count the phone's frames. Durations are minimums.
+
+## 8.4 Even AI and a text on top of it
+- A left hold opens the Even AI screen (0x14). A text sent with `4E` then takes the lens (0x10), but the Even AI loop keeps running: **status 0x40 on that text closes nothing, and neither does its 8 s timer**. Only `54 01 00` to the right temple ends the session, and with it the text; or a double tap, `18`, taking the glasses off.
+- If the phone dies or the link drops before that, the text stays on the lens.
+- A `4E` text sent outside any Even AI session is not closed by `54 01 00`; `18` closes it. With status 0x40 it closes by itself after about 8 s, and the right temple then sends `F5 00`.
+- Without an open session, a `54 03` answer is kept but not shown.
+
+## 8.5 What this app does
+- Teleprompter: see [teleprompter.md](teleprompter.md), last section.
+- Dictation (`EvenAiScreen.close`): asks the right temple with `55` whether a session is open; if so sends `54 01 00` left then right and asks again; if the session is gone, done. Otherwise asks `39`: if the lens still shows the Even AI screen or a text, the caller sends `18`.
+- Live captions: the session is noted on the phone before anything is sent and struck off once its `18` went out. At the next connection, a session that did not end that way has its microphone closed (`0E 00`, right temple) and, if `39` shows the translation screen or does not answer, `18` sent to both temples.

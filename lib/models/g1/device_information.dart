@@ -9,11 +9,28 @@ import 'package:g1_extended/models/g1/glass.dart';
 /// The serial number each temple broadcasts in its advertisement.
 ///
 /// The official app keeps 20 bytes of manufacturer data per temple: byte 0
-/// names the temple (1 right, 2 left), bytes 1 to 17 are the glasses' serial
-/// number as text. It is the number printed on the box and shown as
-/// "Serial number" — the one support asks for — and it is only visible while
-/// scanning, so callers cache it.
+/// names the temple (1 right, 2 left), bytes 1 to 17 are a serial number as
+/// text, and it shows the left one as "Serial number". It is only visible
+/// while scanning, so callers cache it.
+///
+/// Analysed in firmware 1.6.6, each temple broadcasts its own number: the
+/// one its `34` reply carries (logged as DEVICE_SN), not the `33` one
+/// (GLASSES_SN). So the two temples broadcast different numbers, and which
+/// of them is printed on the box is not established: the label says which
+/// temple the number comes from ([shown]).
 abstract final class GlassesAdvertisement {
+  /// The serial to show and its label: the left temple's, as the official
+  /// app shows it, the right one's when only that one was seen, and the
+  /// label naming the temple it came from.
+  static ({String label, String? serial}) shown({
+    String? left,
+    String? right,
+  }) {
+    if (left != null) return (label: 'Serial number · left', serial: left);
+    if (right != null) return (label: 'Serial number · right', serial: right);
+    return (label: 'Serial number', serial: null);
+  }
+
   /// Length of the manufacturer block the official app accepts.
   static const int length = 20;
 
@@ -74,12 +91,12 @@ abstract final class GlassesAdvertisement {
 /// The reply holds two version triplets, and per the firmware 1.6.6
 /// (analysed) they are the same in either temple's reply: bytes 7 to 9 are
 /// the version of the master temple, bytes 10 to 12 that of the slave.
-/// Which temple is the master is set by the hardware; which side that is
-/// on a given pair is not established. The official app reads the first
-/// triplet when the right temple answered and the second when the left
-/// one did — that is, it takes the right temple for the master. This app
-/// no longer does: it names them master and slave. "0.0.0" means "not
-/// known".
+/// Which temple is the master is set by the hardware, and per the same
+/// analysis the master is the right temple: the one that advertises itself
+/// `_R_`. The official app reads the first triplet when the right temple
+/// answered and the second when the left one did, which comes to the same.
+/// This app reads both from one reply and names them master and slave.
+/// "0.0.0" means "not known".
 abstract final class FirmwareVersion {
   static const int command = 0x2C;
 

@@ -3,6 +3,7 @@
 Scope: scan, connection, framing, request/response matching, inbound events, audio, heartbeat, DFU, images, hosts.
 Per-command payloads are in the other files of this folder.
 Tags: **[certain]** = seen directly in the official app; **[probable]** = inferred.
+Sections and lines marked "analysed in the firmware 1.6.6" come from the glasses firmware, not from the app: **[analysed]** = traced in that firmware; **[not established]** = still open, to be measured on the glasses. Sections 17 to 19 are of that kind: which temple each command goes to, the connection parameters, and what changed in the firmware since 2024-11-14.
 
 ## 1. Architecture of the bridge
 
@@ -23,7 +24,7 @@ Tags: **[certain]** = seen directly in the official app; **[probable]** = inferr
 - **[certain]** Native scan uses NO ScanFilter (null filters), ScanSettings mode LOW_LATENCY. Entries with an empty name are dropped; results are de-duplicated by MAC address (list cleared at each scan start). Only the L-side scanner object is used to scan.
 - **[certain]** Dart emits `{uuid=address, name, raw manufacturer bytes, rssi}` per device. The name filtering is done in Dart: the device name must contain `_L_` or `_R_` to be assigned to a side (BleDevice.lR; a trailing " L" form is also tested). Pairing of the two temples into one pair object (BleBothDevice.addDevice) is by name.
 - **[certain]** Manufacturer-data parsing (native): the scan record must start with a flags AD (len 2), followed by an AD of length 0x15 (21) of type 0xFF (manufacturer-specific). The 20 payload bytes after the type are kept only if their first byte is 1 or 2; otherwise ignored. Dart then decodes these 20 bytes (BleDevice.decodeGlassRaw) into the serial number / model information.
-- **[probable]** The first byte (1 or 2) selects a layout version of the serial-number block; the "S100 round / S110 square" frame decoding seen in the community document is applied to this serial.
+- **[analysed]** in the firmware 1.6.6, the first byte (1 or 2) is the temple's **role**: 1 = master, which is the right temple, 2 = slave, the left one. The 19 bytes after it are the serial number; the "S100 round / S110 square" frame decoding seen in the community document is applied to this serial. (This line used to read the first byte as a layout version, **[probable]**.)
 - **[certain]** The app's scan filter is NOT an advertisement filter: it only manages history in SharedPreferences (keys `bleMyGlasses`, `bleLastGlass`).
 
 ## 4. Connection sequence
@@ -53,7 +54,7 @@ Reconnect **[certain]**:
 - Write-failure monitor: more than 3 consecutive write failures spanning more than 3000 ms close the GATT (counter reset on any success).
 
 Master concept **[probable]**: `BleManager.isMaster()` is used when decoding the device-info response (the 0x2C reply) and when picking default sides; `Proto.lR()` returns "R" when both temples are connected (also when only R is), else "L". So R is the default target for single-side requests ("master" = right) - this differs from the community doc which suggests left as primary.
-In the firmware 1.6.6 (analysed), the master/slave role is set by the temple's hardware; which side is the master on a given pair is not established. Several commands only take effect on the master, which relays them to the slave: `08` sub `03` and `3D` (see [settings.md](settings.md)).
+**[analysed]** in the firmware 1.6.6: the master is the right temple. The role is read from a pin of the board at start-up, and the master is the one that advertises itself `..._R_...` (also readable as the GATT device name, characteristic 0x2A00, without pairing); the slave advertises `..._L_...`. Several commands only take effect on the master, which relays them to the slave: `08` sub `03` and `3D` (see [settings.md](settings.md)). Which temple each command must reach: section 17.
 
 ## 5. Write path
 
@@ -185,7 +186,7 @@ Notes:
 
 **The other temple's long press.** A hold on the temple that does not run Even AI records the firmware's own **quick note** into its flash, sends no `F5` at all, and is fetched later through the `21` list. The press-and-hold setting (`26 … 07`, Even AI or quick note) is stored but **has no effect** in 1.6.6 ([settings.md](settings.md)).
 
-**Which temple is which.** One temple is the master (it carries the IMU, the microphone and the quick notes), the other runs Even AI. The firmware's own help texts ("Single Tap Left TouchBar to See Notification", "Single Tap Right TouchBar to See Next QuickNote", "Hold Right TouchBar to Add QuickNote") point to **right = master**, but the choice is wired on the board and is **not established**. This app does not hard-code it: a hold is whatever temple sent 0x17.
+**Which temple is which.** One temple is the master (it carries the IMU, the microphone and the quick notes), the other runs Even AI. The firmware's own help texts ("Single Tap Left TouchBar to See Notification", "Single Tap Right TouchBar to See Next QuickNote", "Hold Right TouchBar to Add QuickNote") point to **right = master**. The choice is wired on the board, and the firmware names the master temple `_R_` in its advertisement: right = master is **[analysed]** (section 4). This app still reads a hold as whatever temple sent 0x17, which costs nothing.
 
 **Wear.** There is **no wear sensor**. Each temple estimates "worn" from the strength of the radio link between the two temples (the head in between weakens it; folded, the antennas are close). It reports "not worn" after about 3 s of weak signal; the screen is closed and **the touchpad switched off** 3 s later (60 s while something is shown, 10 s in onboarding). "In the case" comes from the case's own reader. `27 00` turns the detection off: the glasses then always count as worn, the touchpad is never switched off, but they no longer sleep when removed. The app presents wear as an estimate.
 
@@ -227,7 +228,7 @@ Notes:
 | 13..19 | not used, but the parser bounds-checks up to index 19: a reply shorter than 20 bytes makes it throw. Firmware 1.6.6 (analysed): 17–18 are the BLE core's version |
 
 - **[certain]** The decoded object is stored per temple (L or R slot of the pair object). Version "0.0.0" is treated as "version not valid".
-- **[analysed in the firmware 1.6.6]** Bytes 7-9 / 10-12 are the master's and the slave's versions, in that order, in every reply whichever temple sends it. The official app's choice by side amounts to taking R for the master, which is not established. This app reads both from one reply and shows them as master and slave.
+- **[analysed in the firmware 1.6.6]** Bytes 7-9 / 10-12 are the master's and the slave's versions, in that order, in every reply whichever temple sends it. The master is the right temple (section 4), so 7-9 = R and 10-12 = L, as the official app reads them. This app reads both from one reply and shows them as master and slave.
 
 ## 11. Keep-alive ("heartbeat") scheduling: BleBeatHeartPool
 
@@ -245,6 +246,7 @@ The app has no single transport heartbeat. `BleBeatHeartPool` is a small schedul
 - **Lifecycle**: on app hide, tasks not allowed in background are stopped; on resume the foreground set is used again.
 - **Failure consequence** (link monitor `BleMonitor`, one per temple): every request timeout calls `sentFailed(side)`; any inbound frame from that temple resets the counter. When a temple has more than **5** consecutive failures and more than **21 s** have passed since the first one, the app forcibly disconnects that temple (MethodChannel `disconnect {lr}`), marks it disconnected and calls `autoConnect` 200 ms later. In addition, a failure while not both temples are connected triggers `autoConnect` (unless a reconnect is already running, **[probable]** on the flag meaning).
 - Feature-level keep-alives exist outside the pool (payloads in the other files, listed for orientation): teleprompter `25 06 00 seq 04 seq` (seq = counter mod 255, to R, 2000 ms) - this is the "0x25 heartbeat" of the community document, sent only while the teleprompter runs; AI assistant and transcribe heartbeats (own opcodes, 2000 ms); navigation heartbeat `0A ...` through `BleService.sendRightSide`; quick-note streaming heartbeat `1E ...` through `sendBothSide` (retryCount 3).
+- **[analysed]** in the firmware 1.6.6: the radio keeps the link itself, with the supervision timeout the glasses ask for (section 18). But on a link marked Android (`2C 01`) a temple hangs up after **thirty seconds without any frame from the phone**; every frame it accepts, whatever it is, starts that clock again (section 18). A regular frame to each temple, such as this app's `25` heartbeat, is therefore what keeps an idle link up. Otherwise `25 … 04` only bumps a counter that the master reads to reload a screen countdown; both temples echo its first six bytes.
 
 ## 12. File transfer: font upload (0x17 / 0x15 / 0x20 / 0x16) and image paths
 
@@ -287,13 +289,21 @@ All **[certain]** unless marked.
 - **[certain]** The firmware does **not** go through the NUS command channel. It uses the `mcumgr_flutter` plugin (Nordic Android McuMgr library): **SMP over BLE**, service `8D53DC1D-1DB7-4CD3-868B-8A527460AA84`, characteristic `DA2E7828-FBCE-4E01-AE9E-261174997C48` (the library's standard UUIDs).
 - **[certain]** Upgrade configuration: mode **CONFIRM_ONLY**, eraseAppSettings false, estimatedSwapTime 1 s, pipelineDepth 1, byte alignment 4, reassembly buffer 0.
 - **[certain]** Sequence (`Dfu._doUpgradeFirmware` / `__updateFirmwareImages`):
-  1. **One temple only**: L if connected, else R. No code path uploads the other temple afterwards (the only other caller, `retryInstall`, retries the same side). After success the app just waits for both temples to reboot and reconnect (logs "right side disconnected, waiting for reconnection" / "both sides reconnected", timeout "reboot_time_out"). **[probable]** the temple that received the image updates the other one itself (inter-temple link).
+  1. **One temple only**: L if connected, else R. No code path uploads the other temple afterwards (the only other caller, `retryInstall`, retries the same side). After success the app just waits for both temples to reboot and reconnect (logs "right side disconnected, waiting for reconnection" / "both sides reconnected", timeout "reboot_time_out"). This document used to guess that the temple receiving the image updates the other one over the link between them. **That is wrong**: analysed in the firmware 1.6.6, nothing sent between the temples reads the update area, so **each temple is updated only through its own BLE link**. A temple not given the image keeps its version (section 13c).
   2. When the target is L: send `17` (upgrade mode) with `BleManager.sendBoth`; for firmware the result is ignored (for fonts it is checked, section 12a).
   3. Cancel any previous manager, create an McuMgr update manager for the temple's BLE address, subscribe to its state stream (timeout 5 min), progress stream (timeout 2 min) and log stream, wait 2 s, then `update(images, configuration)`.
   4. McuMgr state "Upload" is reported as begin, "Reset" as finish; "Success" is logged. Watchdog: no progress event within 20 s after begin, or within 10 s after the previous progress event, kills the manager and reports an error.
   5. On a firmware error for a temple not yet marked done, the app writes `#r` to that temple (section 15). The OTA service then retries automatically up to 5 times (if the BLE link dropped it first waits up to 120 s for reconnection), then asks the user.
 - **[certain]** During a DFU: keep-alive tasks are suspended (section 11), the screen is kept awake, and when both temples are connected at the start the "allowAutoConnect" preference is cleared; it is set again and `autoConnect` is called when both temples are marked done.
 - Debug page only: manual "OTA_upgrade" (pick a local zip, same path) and "upgradeFont" (section 12a).
+
+### 13c. What the firmware 1.6.6 does with an update
+
+Facts for anyone reading the link, not a procedure: this app updates nothing. All **[analysed]** unless marked.
+
+- **Per temple.** Each temple keeps its own images and is updated through its own link; the link between the two temples carries screen state, never an image (section 17). The two temples can therefore run different versions; the `2C` reply reports both (section 10).
+- **Same connection.** The SMP service sits next to the UART service, its characteristic writable without encryption. But a temple accepts one connection at a time and only from the phone it is bonded to, or from any phone while it is in pairing mode (section 18): an update goes through the phone's own link to that temple.
+- **Upgrade mode.** `17` puts a temple in its update mode and, a minute after start-up at the earliest, **erases the update area of its external flash** (1.19 MiB). An MTU of exactly 498 also switches a temple to that mode. `4A` with bit 1 switches the slave too, and only if the slave received `4A` itself: both temples. In update mode a temple restarts if the master and the slave have not synchronised for ten minutes. This app never sends `17` or `4A`, and never asks for an MTU of 498.
 
 ## 14. Time synchronisation and uptime
 
@@ -325,3 +335,64 @@ Firmware 1.6.6 (analysed): the firmware looks for these commands in **every** fr
 - No outbound frame starting with `F1`, `F4`, `F5` or `F6` is built anywhere in the app **[certain]**.
 - Any other inbound frame only completes a pending `BleManager.request` (key `side + cmd`, or the single "useNext" slot) and/or a BleService matcher; with nothing pending it is dropped after logging. Feature listeners (quick note `21`, navigation, calibration, onboarding) filter the same stream on their own opcodes (see the other files).
 - Background traffic that the keep-alive pool does not count as user activity (section 11): `22`, `25`, `26`, `4B`, `4C`, `0B`, `08`, `1E`, `01`, `0A` (byte 1 = 6), plus `F1`, `F4`, `F5`, `F6`.
+
+## 17. Which temple each command goes to (firmware 1.6.6)
+
+All **[analysed]** in the firmware 1.6.6 unless marked.
+
+- The right temple is the **master**, the left one the **slave** (section 4). Each temple handles what the phone writes to it on its own: **nothing the phone writes to one temple is replayed on the other**.
+- The two temples talk over a 2.4 GHz radio link of their own (Nordic ESB, run by each temple's radio core next to BLE; the master transmits, the slave listens). What the master sends there is a **state**, not phone frames: which screen, which packet of it to show, a timestamp and four bytes of parameters. The slave sends back taps, retries and the notifications it took in.
+- The slave drops a screen order when the screen id differs from its own, or when the packet number the master names is not the one the slave received from the phone itself. So content must reach both temples.
+
+| Family | Commands | Send to | Order | Why | If it goes wrong |
+|---|---|---|---|---|---|
+| Content on the lens | `06` / `22` dashboard, `09` teleprompter and `24` its pause, `0A` navigation, `0D` / `0F` / `1C` translation, `1E` quick notes (sub 3, 7 to 0x0A), `1F` onboarding, `4E` text, `52` / `53` transcription, `54` to `56` Even AI | both | **left first, then right**, and the right's answer awaited before the next frame | each temple stores the content and its packet number; the master then tells the slave which one to show. For `09` and `0A` the master holds its answer until the slave has acknowledged the sync | right only: the master shows it, the slave drops the orders, one eye. Left only: the slave stores it but its screen is driven by the master's orders; that nothing else shows it is **[not established]** |
+| Notifications | `4B` (and `4C`) | **left at least**; both work | left, then right | the slave takes the notification in and hands it to the master in two halves (ten tries); the master confirms it to both | right only: the master leaves a notification it received itself unprocessed; that no other path shows it is **[not established]** |
+| Settings the master relays | `08` sub 3 (dashboard start mode), `26` sub 5 (double tap), `26` sub 7 (long press), `3D` (language) | **right** | — | only the master applies them and relays them to the slave; the slave answers with an echo and applies nothing | left only: an echo that confirms nothing |
+| What only the master runs | `#p` (pitch), `0B` head-up angle and `32` its read, `10` horizontal pitch, `1E` sub 1, 2, 4, 5 (voice recordings), `50` dashboard lock, automatic brightness | **right** | — | the IMU and the light sensor are started on the master only; the recordings are served by a task that only the master runs | left only: a `1E` request is queued and never served, no answer |
+| Local to each temple | reads `29` to `3F` (`2C`, `35`, `37`…), `01`, `02`, `03`, `05`, `14`, `27`, `47`, `4D`, `17`, `15` / `16` / `20` (files), `0E` (microphone, see [even-ai-transcribe-translate.md](even-ai-transcribe-translate.md)) | each temple concerned | indifferent | no role check; each temple has its own link, bond and flash | acts on the temple that received it only |
+| Exit | `18` | both | — | handled even while a temple is busy, not relayed | the temple not told stays in its feature |
+| Update flags | `4A` | both | — | the slave switches only if it received `4A` itself | the slave does not switch |
+
+**What this app does.** `lib/models/g1/command_routing.dart` holds this table, and every frame sent without a side goes through it (`BluetoothManager.sendCommandToGlasses`): content to the left then the right, waiting up to a second for the right's answer (and no longer waiting for a command the right never answers); notifications to both, the left first, success decided by the left; relayed settings and master functions to the right only; the rest to both. The teleprompter, navigation and the Even AI close run their own left-then-right exchanges with matchers. `#p` is asked of the right first, of both only when the right stays silent. The `25` heartbeat goes to both.
+
+## 18. Connection (firmware 1.6.6)
+
+All **[analysed]** in the firmware 1.6.6 unless marked.
+
+| Point | Value |
+|---|---|
+| Connections | **one per temple** at a time |
+| Advertising | connectable, every 220 to 300 ms. Manufacturer data: 20 bytes, the role (1 = master = right, 2 = slave = left) then the serial number. Scan response: the name, ending `_L_xxxxxx` or `_R_xxxxxx` |
+| Parameters the glasses ask for | interval **15 ms**, latency 0, supervision timeout **8 s** (4 s in 2024-11-14). If that request fails, the stack's own: 30 to 50 ms, latency 0, 420 ms |
+| ATT MTU | the glasses offer 498 and send with the MTU the phone asked for. An MTU above 99 opens their replies; an MTU of exactly 498 switches the temple to its update mode (section 13c) |
+| Replies | after each connection a temple answers **nothing** (replies, `F5` events, `#` answers) until an MTU of 100 or more has been exchanged, or `4D` received |
+| Incoming frames | **256 bytes at most**: a longer one is dropped without an answer. Queue of 96 frames, the oldest dropped when full |
+| Security | the UART service is readable and writable without encryption. The glasses ask for security level 2 at connection, then every 5 s or so until it is set; after the tenth failure they restart. A failed or cancelled pairing ends the link (reason 0x13) |
+| Bond | **one phone per temple**. At connection, outside pairing mode, a phone that is not the bonded one is disconnected (reason 0x05) |
+| Pairing mode | **the temple in its case, lid open**. Taken out, it leaves pairing mode. A new pairing replaces the previous phone |
+| `47` unpair | answers `47 C9`, then removes the bonds and drops the link (0x13). The bonded address itself is kept: the same phone can pair again without the case, another phone needs it. Per temple |
+| Thirty-second cut | `2C 01` marks the link "Android", `2C 02` "iOS". Once a second, on a link marked Android and outside update mode, a temple disconnects (0x13) when **thirty seconds have passed without any frame from the phone**: the clock is set at connection and again at every frame the temple accepts. Same logic in 2024-11-14. That it happens on real glasses is **[not established]** (test: a link marked Android left without any write for 35 s) |
+| Device name | readable through GATT (Generic Access, characteristic 0x2A00) without pairing: it is the advertised name, so it says `_R_` or `_L_` |
+| Phone lost | seen by the supervision timeout. On disconnection the reply gate closes again and navigation stops by itself |
+
+**What this app does.** One connection per temple; MTU 251 requested after discovery (above 99, never 498), and `4D FB` after every connection, so a temple answers even if the MTU exchange comes out lower. It sends `2C 01`, as the official Android app does, and writes the `25` heartbeat to each temple every 5 s (every 15 s from the background service), well inside the thirty seconds. `LinkLog` records every link drop with how long the link lived, how long the temple had gone without a write from the app, and the reason the phone's stack gives (0x13 = the glasses hung up, 0x08 = supervision timeout); the drops are in the diagnostic report. `2C 02` also changes other behaviours of the firmware and is not sent without a test on glasses. No frame exceeds 256 bytes, and none exceeds the MTU less three (248): a `4E` page too long for one frame goes in numbered pieces (`total`, `index` in bytes 2 and 3), a quick note is cut to fit, a teleprompter screen of Chinese or Japanese goes one line a packet, and a frame over 256 bytes is refused and logged rather than sent. The connection screen says that a phone not yet paired needs the glasses in their case, lid open.
+
+## 19. What changed between firmware 2024-11-14 and 1.6.6, for an app
+
+All **[analysed]**, by comparing the two firmwares' command handlers.
+
+| Change | Detail |
+|---|---|
+| New `10` | horizontal pitch of the wearer: set or clear (the zero-angle calibration) |
+| New `51` to `56` | `51` sets a task state (answers `C9` / `CA`); `52` transcription in several packets, `53` its control; `54` Even AI in several packets, `55` / `56` its control. The command range they belong to grew from `47`–`50` to `47`–`56` |
+| New `3E` | statistics read; the answer is 286 bytes in one notification (`3E C9` and 284 bytes), so it needs an MTU of 289 or more. With the 251 this app asks for it is lost: a notification longer than the MTU allows is dropped by the glasses, not split (the same holds for any answer, `F1` audio needing 205) |
+| New `3F` | sub 5 to 8 read a setting: 5 double tap, 6 brightness coefficient, 7 long press, 8 a flag |
+| `3B` answer | `3B C9 height` became `3B C9 height depth` (one byte longer) |
+| `3C` answer | `3C C9 mode` became `3C C9 mode duration` (one byte longer) |
+| `06` | dashboard: a "CityWalk" mode, a custom area, a schedule in several packets |
+| `1E` | sub 7 to 0x0A: quick notes in several packets |
+| `26` | sub 5 to 8 (double tap, brightness coefficient, long press, a flag) |
+| Supervision timeout | 4 s to 8 s |
+| Link between the temples | transmit power 0 to +3 dBm |
+| Unchanged | advertised name format, advertising interval, the thirty-second cut on silent links marked Android, the reply gate (MTU or `4D`) |

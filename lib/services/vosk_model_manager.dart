@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vosk_flutter/vosk_flutter.dart';
 
+import 'package:g1_extended/l10n/lens_strings.dart';
 import 'package:g1_extended/models/speech_model.dart';
 
 /// Owns the offline Vosk speech model.
@@ -72,6 +73,8 @@ class VoskModelManager {
     _selected = next;
     _model = null;
     suspectedBadModel = false;
+    // The texts the app writes on the lens follow the same language.
+    LensStrings.use(LensLanguage.of(next.language));
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_selectedKey, next.id);
   }

@@ -12,7 +12,7 @@ with the binary and not only with the source.
 | [liblc3](https://github.com/google/liblc3) | Apache 2.0 | Google LLC |
 | rnnoise | BSD 3-Clause | Octasic Inc., Jean-Marc Valin |
 | [Vosk](https://alphacephei.com/vosk/) | Apache 2.0 | Alpha Cephei Inc. |
-| [Google ML Kit](https://developers.google.com/ml-kit) (on-device translation, beta only) | Google's ML Kit terms, not open source | Google LLC |
+| [Google ML Kit](https://developers.google.com/ml-kit) (on-device translation and GenAI Prompt API, beta only) | Google's ML Kit terms, not open source | Google LLC |
 
 `liblc3` decodes the audio the glasses microphone sends. `rnnoise` cleans it
 up. Both are vendored as C sources under `android/app/src/main/cpp` and are
@@ -22,7 +22,11 @@ hence `lib/utils/third_party_licences.dart`, which registers them by hand.
 ML Kit arrives through the `google_mlkit_translation` plugin. The plugin is
 open source; the translation library and the language models it downloads
 from Google are not, and are under Google's terms rather than any licence
-listed here.
+listed here. The same goes for the GenAI Prompt API
+(`com.google.mlkit:genai-prompt`), which our own `packages/aicore` plugin
+pulls in for the on-device assistant: the plugin is part of this
+application, the library is Google's, and the Gemini Nano model is
+downloaded and run by Android's AICore, never shipped in the APK.
 
 Vosk arrives as a native library through its Flutter plugin. The acoustic
 model it downloads on first use is separately licensed by Alpha Cephei under

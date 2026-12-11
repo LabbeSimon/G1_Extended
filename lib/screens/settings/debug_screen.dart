@@ -77,9 +77,17 @@ class _DebugPageSate extends State<DebugPage> {
     }
     final typed = _textController.text.trim();
     setState(() => _askingYesNo = true);
-    final result = await YesNoService.instance.ask(
-      typed.isEmpty ? 'Can you read this question?' : typed,
-    );
+    final YesNoResult? result;
+    try {
+      result = await YesNoService.instance.ask(
+        typed.isEmpty ? 'Can you read this question?' : typed,
+      );
+    } on YesNoNotAsked catch (e) {
+      if (!mounted) return;
+      setState(() => _askingYesNo = false);
+      _toast(e.reason.explanation);
+      return;
+    }
     if (!mounted) return;
     setState(() => _askingYesNo = false);
     _toast(result == null
@@ -93,10 +101,8 @@ class _DebugPageSate extends State<DebugPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Sends one page with an explicit status byte.
-  ///
-  /// The three candidates differ only in that byte, so sending the same
-  /// sentence three times and watching the lens is the whole experiment.
+  /// Sends one page with an explicit status byte, to see on a face how
+  /// long each one stays.
   void _sendTextWithStatus(int screenStatus) async {
     final String text = _textController.text;
     if (text.isEmpty) {
@@ -108,10 +114,12 @@ class _DebugPageSate extends State<DebugPage> {
       return;
     }
 
-    final packet = TextMessage(
+    final packets = TextMessage(
       GlassesText.prepare(text),
     ).constructPageWithStatus(screenStatus: screenStatus);
-    await bluetoothManager.sendCommandToGlasses(packet);
+    for (final packet in packets) {
+      await bluetoothManager.sendCommandToGlasses(packet);
+    }
     _showInfoSnackBar(
       'Sent with status 0x${screenStatus.toRadixString(16).toUpperCase()}',
     );
@@ -173,12 +181,10 @@ class _DebugPageSate extends State<DebugPage> {
     _showInfoSnackBar('Carte envoyée, ${packets.length} paquets');
   }
 
-  /// Sends the same paragraph wrapped at a given width.
+  /// Sends the same paragraph wrapped at a given width in pixels.
   ///
-  /// Twenty is what the app inherited, twenty-five is what the
-  /// teleprompter's paginator says was measured on these glasses, forty is
-  /// what two other implementations compute from the pixel column. Only a
-  /// lens can say which one fills the panel without spilling off it.
+  /// The firmware's box is 472 pixels; how much of it the optics show is
+  /// the one thing only a lens can say, hence the narrower ones.
   void _sendTextAtWidth(int width) async {
     if (!bluetoothManager.isConnected) {
       _showInfoSnackBar('Glasses are not connected');
@@ -193,14 +199,14 @@ class _DebugPageSate extends State<DebugPage> {
 
     final packets = TextMessage(
       GlassesText.prepare(text),
-      charactersPerLine: width,
+      width: width,
     ).constructSendText();
 
     for (final packet in packets) {
       await bluetoothManager.sendCommandToGlasses(packet);
       await Future.delayed(const Duration(milliseconds: 60));
     }
-    _showInfoSnackBar('$width caractères par ligne, ${packets.length} paquets');
+    _showInfoSnackBar('$width px par ligne, ${packets.length} paquets');
   }
 
   /// Tries the command that should take the banner off the lens.
@@ -469,12 +475,10 @@ class _DebugPageSate extends State<DebugPage> {
             ],
           ),
           const SizedBox(height: 12),
-          // How wide a line really is, settled by looking rather than by
-          // reading: the app inherited twenty, the teleprompter's paginator
-          // says twenty-five was measured here, two other implementations
-          // compute forty from the 488 pixel column.
+          // The box is 472 pixels (analysed in firmware 1.6.6); the
+          // narrower widths are for optics that would hide its edge.
           const Text(
-            'Largeur de ligne, à départager sur les lunettes',
+            'Largeur de ligne en pixels (472 = boîte du firmware)',
             style: TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 6),
@@ -494,7 +498,7 @@ class _DebugPageSate extends State<DebugPage> {
           Row(
             children: [
               Text(
-                'Retenue : ${LensTextWidth.current} caractères',
+                'Retenue : ${LensTextWidth.current} px',
                 style: const TextStyle(fontSize: 12),
               ),
               const Spacer(),
@@ -510,33 +514,24 @@ class _DebugPageSate extends State<DebugPage> {
             ],
           ),
           const SizedBox(height: 12),
-          // The status byte is the open question on the text command: this
-          // app sends 0x30, two other implementations compose 0x31, and the
-          // plain-text mode is 0x71. Same sentence, three bytes, one lens.
-          // With 0x71 the taps on the page are no longer reported (analysed
-          // in the firmware 1.6.6).
+          // Only the high nibble of the status counts (analysed in firmware
+          // 1.6.6): 0x30 stays up, 0x40 closes itself about eight seconds
+          // later, 0x70 is plain text in a wider box with no scroll bar,
+          // whose taps are no longer reported.
           const Text(
-            'Octet de statut, à comparer sur les lunettes',
+            'Octet de statut : reste, se ferme seul (8 s), texte large',
             style: TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              OutlinedButton(
-                onPressed: () => _sendTextWithStatus(TextMessage.statusToday),
-                child: const Text('0x30 actuel'),
-              ),
-              OutlinedButton(
-                onPressed: () =>
-                    _sendTextWithStatus(TextMessage.statusAiNewContent),
-                child: const Text('0x31'),
-              ),
-              OutlinedButton(
-                onPressed: () =>
-                    _sendTextWithStatus(TextMessage.statusTextShow),
-                child: const Text('0x71 sans appuis'),
-              ),
+              for (final status in TextMessage.debugStatuses)
+                OutlinedButton(
+                  onPressed: () => _sendTextWithStatus(status),
+                  child: Text(
+                      '0x${status.toRadixString(16).toUpperCase()}'),
+                ),
             ],
           ),
           const SizedBox(height: 8),

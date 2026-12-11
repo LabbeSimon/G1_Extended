@@ -36,6 +36,9 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('outbox-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    FeedbackOutbox.storage = OutboxFile(directory: () async => dir);
     requests = [];
     postStatuses = [200];
     challengeStatus = 200;
@@ -111,7 +114,7 @@ void main() {
 
     test('rate limited or server down: queued for later', () async {
       for (final status in [429, 500, 502, 503]) {
-        SharedPreferences.setMockInitialValues({});
+        await FeedbackOutbox.storage.write('[]');
         postStatuses = [status];
         expect(await outbox.submit(payload(uuid(status))),
             FeedbackSendResult.queued,
@@ -170,6 +173,18 @@ void main() {
       expect(() => outbox.enqueue(payload(uuid(999))),
           throwsA(isA<FeedbackOutboxFull>()));
       expect(await outbox.entries(), hasLength(FeedbackOutbox.capacity));
+    });
+
+    test('onQueued runs once the message is stored, before any request',
+        () async {
+      var storedFirst = false;
+      await outbox.submit(payload(uuid(1)), onQueued: () async {
+        storedFirst =
+            (await outbox.entries()).single.payload.id == uuid(1) &&
+                requests.isEmpty;
+      });
+      expect(storedFirst, isTrue);
+      expect(await outbox.entries(), isEmpty);
     });
 
     test('the same message is stored once', () async {
@@ -234,6 +249,29 @@ void main() {
       expect(await outbox.entries(), isEmpty);
     });
 
+    test('flushIfDue leaves alone a message past its automatic attempts',
+        () async {
+      offline = true;
+      await outbox.submit(payload(uuid(1), 'given up'));
+      for (var i = 1; i < FeedbackOutbox.maxAutoAttempts; i++) {
+        await outbox.flush();
+      }
+      expect((await outbox.entries()).single.attempts,
+          FeedbackOutbox.maxAutoAttempts);
+      await outbox.submit(payload(uuid(2), 'fresh'));
+
+      offline = false;
+      requests.clear();
+      await outbox.flushIfDue(
+          now: DateTime.now().add(const Duration(hours: 2)));
+
+      final posted = requests
+          .where((r) => r.method == 'POST')
+          .map((r) => (jsonDecode(r.body) as Map)['message']);
+      expect(posted, ['fresh']);
+      expect((await outbox.entries()).single.payload.id, uuid(1));
+    });
+
     test('flushIfDue does nothing with an empty outbox', () async {
       await outbox.flushIfDue();
       expect(requests, isEmpty);
@@ -246,6 +284,23 @@ void main() {
       await outbox.remove(uuid(1));
       final left = await outbox.entries();
       expect(left.single.payload.id, uuid(2));
+    });
+
+    test('an outbox kept as a preference moves to its own file', () async {
+      offline = true;
+      await outbox.submit(payload(uuid(1), 'from before'));
+      final kept = await FeedbackOutbox.storage.read();
+
+      // As an earlier version left it: in the preferences, no file yet.
+      final dir = Directory.systemTemp.createTempSync('outbox-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      FeedbackOutbox.storage = OutboxFile(directory: () async => dir);
+      SharedPreferences.setMockInitialValues({'feedback_outbox_v1': kept!});
+
+      expect((await outbox.entries()).single.payload.message, 'from before');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('feedback_outbox_v1'), isNull);
+      expect(File('${dir.path}/outbox.json').existsSync(), isTrue);
     });
 
     test('an unreadable outbox is not fatal', () async {
@@ -283,6 +338,11 @@ void main() {
 
       await FeedbackDraft.clear();
       expect((await FeedbackDraft.load()).isEmpty, isTrue);
+    });
+
+    test('keeps the id its message will be sent under', () async {
+      await FeedbackDraft(id: uuid(7), message: 'half written').save();
+      expect((await FeedbackDraft.load()).id, uuid(7));
     });
 
     test('an empty draft is not stored', () async {

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**G1 Extended** — last updated 9 December 2026.
+**G1 Extended** — last updated 11 December 2026.
 
 ## The short version
 
@@ -70,22 +70,39 @@ account or sign-in — only the key you obtained from Anthropic and pasted,
 kept in the Android keystore. When you ask the assistant something, the
 question and the prompt (your text, the size of the lens and your dictation
 language) are sent to Anthropic with your key, along with the exchanges of
-the last five minutes so a follow-up question makes sense, and the answer
-comes back to the lens. When Claude needs a confirmation it asks you a yes/no
+the last five minutes so a follow-up question makes sense (at most four, and
+none older than five minutes), and the answer comes back to the lens. When Claude needs a confirmation it asks you a yes/no
 question on the lens; only "yes", "no" or "no answer" is sent back, never how
 you answered. The audio never travels: speech is turned into
 text on the phone first. Anthropic sees the request under your own key and
 handles it under their terms, which this project does not control:
-<https://www.anthropic.com/legal/privacy>. Choose Home Assistant as the
-assistant instead to keep everything on a machine you own.
+<https://www.anthropic.com/legal/privacy>. Choose "On device" as the
+assistant to keep everything on the phone, or Home Assistant to keep it on a
+machine you own.
+
+**No host at all: the on-device assistant** — if you choose "On device" as
+the assistant, Gemini Nano answers on the phone itself, inside Android's
+AICore system service, through Google's ML Kit GenAI library. **Your
+question, the prompt and the answer never leave the phone**: there is no
+key, no account, and it works offline. The model is downloaded once by
+Android (AICore), from Google, when you press "Download model"; Google sees
+that download as any other, and what ML Kit's library sends along is
+governed by Google's ML Kit terms, which this project does not control, as
+for translation above. One exception, off by default: with "Use Claude when
+AICore can't answer" turned on and a Claude key pasted, a question AICore
+cannot answer — the app in the background, the model missing, AICore busy —
+goes to `api.anthropic.com` as described above.
 
 **The Home Assistant address you type** — only if you switch on Home
 Assistant in Settings and enter your own instance's address and access
 token. Off by default and blank by default; nothing is contacted until you
-fill both in. It is your server, on your network, chosen by you. Two things
-reach it: a sentence you spoke, when it begins with something addressed to
-the house, and a read of the handful of entities you picked for the lens,
-performed when the dashboard is built rather than on a timer. Plain `http`
+fill both in. It is your server, on your network, chosen by you. What
+reaches it: a sentence you spoke, when it begins with something addressed to
+the house; a read of the handful of entities you picked for the lens,
+performed when the dashboard is built rather than on a timer; and, if you
+chose Home Assistant as the assistant, every question you ask the assistant,
+followed, when it asks you to confirm something, by your "oui" or "non" (or
+"yes" or "no") in the same conversation. Plain `http`
 works on a local network; `https` additionally keeps your access token off
 the wire, which is worth doing.
 

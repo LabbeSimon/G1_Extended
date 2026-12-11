@@ -3,9 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:g1_extended/models/g1/commands.dart';
 import 'package:g1_extended/models/g1/notification.dart';
 
-/// Notifications and the allowlist go to both arms — the document names
-/// 0x4B and 0x04 as left-arm commands, but that turned out to be wrong: the
-/// reference implementations send both to both temples.
+/// Where 0x4B goes is in test/command_routing_test.dart: the left temple at
+/// least, analysed in the firmware 1.6.6, and this app sends it to both,
+/// the left first.
 ///
 /// The header these pin is the four-byte one — command, notifyId, chunk
 /// count, index — as Fahrplan and even_glasses send it to real glasses.

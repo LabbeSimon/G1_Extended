@@ -75,7 +75,9 @@ Future<Uint8List> generateDemoBMP() async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
 
-  // Draw background (black)
+  // A white background and black text: the glasses light the pixels of
+  // index 0, the dark ones (analysed in firmware 1.6.6, verified in
+  // emulation), so the text is what lights up on the lens.
   final backgroundPaint =
       ui.Paint()..color = const ui.Color.fromARGB(255, 255, 255, 255);
   canvas.drawRect(
@@ -83,7 +85,6 @@ Future<Uint8List> generateDemoBMP() async {
     backgroundPaint,
   );
 
-  // Draw text in white
   final textStyle = ui.TextStyle(
     color: ui.Color.fromARGB(255, 0, 0, 0),
     fontSize: 24,
@@ -105,7 +106,7 @@ Future<Uint8List> generateDemoBMP() async {
   final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
   final rgbaData = byteData!.buffer.asUint8List();
 
-  // Convert RGBA to 1-bit monochrome (0=black, 1=white)
+  // Convert RGBA to 1-bit monochrome (0 = black, lit on the lens)
   final bmpData = _convertRgbaTo1Bit(rgbaData, canvasWidth, canvasHeight);
 
   // Build the BMP headers and combine
