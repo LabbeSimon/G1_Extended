@@ -75,7 +75,7 @@ still an independent project, not made or endorsed by Even Realities.
   (Android's AICore: no key, offline, nothing leaves the phone), or your own
   Home Assistant and whichever agent it runs (a model you host included);
   never a bundled one, and only ever the transcribed text, never the audio
-- Dictation: hold a temple touchpad, speak, see the text on the lens
+- Dictation: hold the right temple, speak, and the note is kept on the phone
 - Optionally, your house: speak to Home Assistant and read a few of its
   values on the lens
 
@@ -89,6 +89,18 @@ still an independent project, not made or endorsed by Even Realities.
   costs you a transcript, never the recording. Play, export or delete any of
   them on the Recordings screen
 - This app never uploads audio
+
+**Gestures**
+- Long press on the **left** temple: a question for the assistant. The app
+  records while you hold, transcribes when you let go, and sends the text to
+  the assistant chosen in Settings (Claude, the on-device model or Home
+  Assistant), even when it sounds like a note. With no assistant set up, the
+  lens says so and the question is kept in the Dictation history
+- Long press on the **right** temple: a dictated note. The glasses record it
+  themselves into their flash; the app downloads it, keeps the audio, frees
+  the glasses' copy only once the download matches its CRC, transcribes it
+  and files it under Notes and Dictation. The lens confirms with "Note
+  saved" and the start of the text. A note never goes to the assistant
 
 ## Running in the background
 

@@ -224,7 +224,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Text(
               'Hold the left temple, ask, then let go: the answer appears on '
-              'the lens. The right temple dictates a note instead.',
+              'the lens. With no assistant set up, the question is kept '
+              'under Dictation. The right temple dictates a note instead, '
+              'which never goes to the assistant.',
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),

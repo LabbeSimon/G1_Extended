@@ -195,7 +195,8 @@ Notes:
 **What this app does with them.**
 - 00: a running touchpad capture is ended — dropped when nothing rules out the wearer's double tap, kept and transcribed when the glasses closed the screen on their own account (judged not worn, in the case, silent mode, which includes the silent mode the app itself sets when the display is switched off). No other microphone is touched; a yes/no question counts 00 as dismissed; navigation ends on it.
 - 01: answers only on the app's own text pages (yes/no, the music card) and the teleprompter; it never closes a microphone.
-- 17 / 18: start and end a capture, whichever temple sent them; a 33 s limit covers a missing 18.
+- 17 / 18: start and end a capture, whichever temple sent them; a 33 s limit covers a missing 18. In 1.6.6 they come from the left temple only, so a left long press is **a question for the assistant**: the transcript goes to the assistant chosen in the settings (Claude, AICore or Home Assistant), even when it starts like a note. With none set up, the lens says so and the transcript is kept in the dictation history.
+- Right long press (no event; the `21` list afterwards): **a dictated note**. The recording is downloaded, kept, freed from the flash once it matches its crc, transcribed, and filed as a note and in the dictation history; the lens shows "Note saved" and the start of the text. It never reaches the assistant.
 - 20: the music actions chosen in settings.
 
 ## 9. Microphone audio (inbound)

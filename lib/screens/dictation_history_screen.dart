@@ -56,8 +56,8 @@ class _DictationHistoryScreenState extends State<DictationHistoryScreen> {
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: Text(
-                  'Nothing yet.\n\nHold a temple touchpad and speak, or say '
-                  'your wake word.',
+                  'Nothing yet.\n\nHold the right temple to dictate a note, '
+                  'or the left one to ask the assistant.',
                   textAlign: TextAlign.center,
                 ),
               ),

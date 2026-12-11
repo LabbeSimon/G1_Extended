@@ -186,7 +186,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: Text(
-                  'Nothing recorded yet.\n\nHold the right temple and speak. '
+                  'Nothing recorded yet.\n\nHold the right temple to dictate '
+                  'a note, or the left one to ask the assistant. '
                   'The audio is kept here whether or not it can be '
                   'transcribed.',
                   textAlign: TextAlign.center,
