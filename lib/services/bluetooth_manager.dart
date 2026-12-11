@@ -5,6 +5,7 @@ import 'package:g1_extended/services/lens_emulator.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
 import 'package:g1_extended/services/bluetooth_background_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
+import 'package:g1_extended/services/captions_lease.dart';
 import 'package:g1_extended/services/glasses_microphone.dart';
 import 'package:g1_extended/services/glasses_settings_service.dart';
 import 'package:android_package_manager/android_package_manager.dart';
@@ -240,6 +241,10 @@ class BluetoothManager {
       // A yes/no question lowers the head-up angle while it waits; one cut
       // short by a crash or a dropped link left it lowered.
       unawaited(HeadUpAngleLease.recover());
+
+      // Captions cut short by a crash or a dropped link left the
+      // translation screen and the microphone open on the glasses.
+      unawaited(CaptionsLease.recover());
 
       // Always start the background service notification when glasses connect
       _startBackgroundService();

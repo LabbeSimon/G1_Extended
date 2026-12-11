@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:g1_extended/models/g1/glass.dart';
 import 'package:g1_extended/models/g1/translate.dart';
 import 'package:g1_extended/services/bluetooth_manager.dart';
+import 'package:g1_extended/services/captions_lease.dart';
 import 'package:g1_extended/services/translation_service.dart';
 import 'package:g1_extended/services/bluetooth_reciever.dart';
 import 'package:g1_extended/services/lens_text_width.dart';
@@ -125,6 +126,9 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     );
     _display = display;
 
+    // Noted before the glasses are touched: if the app dies from here on,
+    // the next connection closes what this opened.
+    await CaptionsLease.take();
     await _bluetooth.sendCommandToGlasses(display.buildSetupCommand());
 
     // The right temple says whether a feature may start; 2 means another
@@ -180,6 +184,9 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     if (display == null) return;
     // The original goes up immediately, translated or not: a caption that
     // waits for its translation reads as the microphone cutting out.
+    // Analysed in the firmware 1.6.6, the lens draws one text only: when
+    // translating, the translation while the head is level, the original
+    // only while the head is up.
     await _send(display.buildOriginalCommand(_layout(line)));
 
     if (!_translate || !_modelsReady) return;
@@ -235,6 +242,7 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
 
     final micOpen = _micOpen;
     _micOpen = false;
+    var closed = display == null;
     try {
       if (display != null && _bluetooth.isConnected) {
         // Stop translating, then leave the screen: without the last frame
@@ -248,8 +256,9 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
     }
     if (display != null && _bluetooth.isConnected) {
       await Future.delayed(const Duration(milliseconds: 500));
-      await _bluetooth.rightGlass?.sendData([0x18]);
+      closed = await _bluetooth.rightGlass?.sendData([0x18]) ?? false;
     }
+    await CaptionsLease.release(closed: closed);
   }
 
   Widget _languageDropdown({required bool isFrom}) {
@@ -303,7 +312,8 @@ class _LiveCaptionsScreenState extends State<LiveCaptionsScreen> {
               subtitle: Text(_translate && !_modelsReady
                   ? 'The language models are not on the device yet.'
                   : 'On the device, once its models are downloaded. The '
-                      'lens shows both lines.'),
+                      'lens shows the translation; look up to see what was '
+                      'said.'),
             ),
             if (_translate) ...[
               Row(
