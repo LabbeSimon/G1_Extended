@@ -13,6 +13,16 @@ class SlotContent {
   final bool fromUser;
 
   bool get isEmpty => name.isEmpty && text.isEmpty;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SlotContent &&
+      other.name == name &&
+      other.text == text &&
+      other.fromUser == fromUser;
+
+  @override
+  int get hashCode => Object.hash(name, text, fromUser);
 }
 
 /// Decides which of the four hardware note slots holds what.
@@ -44,10 +54,16 @@ class NoteSlots {
   /// one, the instruction has been followed and it is just a slot spent
   /// telling someone something they know.
   ///
+  /// [placed] is generated content that asked for a slot of its own (the
+  /// Home Assistant note, when the wearer picked its slot). It goes there
+  /// unless the wearer's own note holds it, in which case it takes the
+  /// first free slot ahead of the rest of [generated].
+  ///
   /// Returns every slot from 1 to [count]. A null value means the slot
   /// should be cleared.
   static Map<int, SlotContent?> plan({
     Map<int, SlotContent> userNotes = const {},
+    Map<int, SlotContent> placed = const {},
     List<SlotContent> generated = const [],
     SlotContent? hint,
   }) {
@@ -66,13 +82,24 @@ class NoteSlots {
       );
     }
 
+    final displaced = <SlotContent>[];
+    for (final entry in placed.entries) {
+      final slot = entry.key;
+      if (entry.value.isEmpty) continue;
+      if (slot >= 1 && slot <= count && result[slot] == null) {
+        result[slot] = entry.value;
+      } else {
+        displaced.add(entry.value);
+      }
+    }
+
     final free = [
       for (var slot = 1; slot <= count; slot++)
         if (result[slot] == null) slot,
     ];
 
     var next = 0;
-    for (final item in generated) {
+    for (final item in [...displaced, ...generated]) {
       if (next >= free.length) break;
       if (item.isEmpty) continue;
       result[free[next++]] = item;
@@ -85,4 +112,49 @@ class NoteSlots {
 
     return result;
   }
+}
+
+/// Remembers what each note slot was last given, so that only what changed
+/// is written again.
+///
+/// Every sync used to rewrite all four slots, eight writes over the radio
+/// each minute for notes that had not changed. The glasses keep their notes
+/// in flash, so a note already there needs nothing more; what does need a
+/// rewrite is a new link (the pair may have been reset or used by another
+/// phone), which [forget] covers, and, to stay on the safe side of anything
+/// the app cannot see, any slot not written for [maxAge].
+class NoteSlotCache {
+  NoteSlotCache({this.maxAge = const Duration(minutes: 30)});
+
+  final Duration maxAge;
+
+  final Map<int, ({SlotContent? content, DateTime at})> _written = {};
+
+  /// The slots of [plan] whose content differs from what was last written,
+  /// or that were never written, or not for [maxAge].
+  List<int> changed(Map<int, SlotContent?> plan, {DateTime? now}) {
+    final at = now ?? DateTime.now();
+    return [
+      for (final entry in plan.entries)
+        if (!_isCurrent(entry.key, entry.value, at)) entry.key,
+    ];
+  }
+
+  bool _isCurrent(int slot, SlotContent? content, DateTime now) {
+    final last = _written[slot];
+    if (last == null) return false;
+    if (now.difference(last.at) >= maxAge) return false;
+    return last.content == content;
+  }
+
+  /// [content] reached both temples in [slot]; null for a slot cleared.
+  void wrote(int slot, SlotContent? content, {DateTime? now}) =>
+      _written[slot] = (content: content, at: now ?? DateTime.now());
+
+  /// A write that may not have landed: the slot is written again next time.
+  void failed(int slot) => _written.remove(slot);
+
+  /// Everything is written again next time: a new link, or lenses known to
+  /// disagree.
+  void forget() => _written.clear();
 }

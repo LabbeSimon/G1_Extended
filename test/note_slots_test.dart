@@ -132,4 +132,80 @@ void main() {
       );
     });
   });
+
+  group('Generated content that asked for a slot', () {
+    test('the note takes the slot it asked for', () {
+      final note = SlotContent(name: 'Maison', text: 'asus ✓');
+      final plan = NoteSlots.plan(
+        placed: {3: note},
+        generated: [SlotContent(name: 'a', text: 'a')],
+      );
+      expect(plan[3], note);
+      expect(plan[1]!.text, 'a');
+    });
+
+    test('a note the wearer pinned there keeps it; this one moves', () {
+      final note = SlotContent(name: 'Maison', text: 'asus ✓');
+      final plan = NoteSlots.plan(
+        userNotes: {3: SlotContent(name: 'Mine', text: 'door code')},
+        placed: {3: note},
+        generated: [SlotContent(name: 'a', text: 'a')],
+      );
+      expect(plan[3]!.text, 'door code');
+      expect(plan[1], note);
+      expect(plan[2]!.text, 'a');
+    });
+  });
+
+  group('Only what changed is written', () {
+    final a = SlotContent(name: 'Maison', text: 'asus ✓ 48 °C');
+    final b = SlotContent(name: 'Maison', text: 'asus ✓ 49 °C');
+    final t0 = DateTime(2026, 12, 11, 10);
+
+    test('everything the first time, then nothing while nothing changes', () {
+      final cache = NoteSlotCache();
+      final plan = {1: a, 2: null, 3: null, 4: null};
+      expect(cache.changed(plan, now: t0), [1, 2, 3, 4]);
+      for (final slot in plan.keys) {
+        cache.wrote(slot, plan[slot], now: t0);
+      }
+      expect(cache.changed(plan, now: t0.add(const Duration(minutes: 1))),
+          isEmpty);
+      // An equal note built afresh is the same note.
+      expect(
+          cache.changed({
+            1: SlotContent(name: 'Maison', text: 'asus ✓ 48 °C'),
+            2: null,
+            3: null,
+            4: null,
+          }, now: t0.add(const Duration(minutes: 2))),
+          isEmpty);
+    });
+
+    test('a changed value rewrites its slot alone', () {
+      final cache = NoteSlotCache();
+      for (final entry in {1: a, 2: null, 3: null, 4: null}.entries) {
+        cache.wrote(entry.key, entry.value, now: t0);
+      }
+      expect(cache.changed({1: b, 2: null, 3: null, 4: null}, now: t0), [1]);
+    });
+
+    test('a write that failed is tried again', () {
+      final cache = NoteSlotCache();
+      cache.wrote(1, a, now: t0);
+      cache.failed(1);
+      expect(cache.changed({1: a}, now: t0), [1]);
+    });
+
+    test('a new link, or half an hour, writes everything again', () {
+      final cache = NoteSlotCache();
+      cache.wrote(1, a, now: t0);
+      expect(cache.changed({1: a}, now: t0.add(const Duration(minutes: 29))),
+          isEmpty);
+      expect(cache.changed({1: a}, now: t0.add(const Duration(minutes: 30))),
+          [1]);
+      cache.forget();
+      expect(cache.changed({1: a}, now: t0), [1]);
+    });
+  });
 }

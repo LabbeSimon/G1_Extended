@@ -221,6 +221,9 @@ class BluetoothManager {
 
     if (!connected) {
       _stopBatteryMonitoring();
+      // The next link may find the glasses reset or written by another
+      // phone: every slot is written again then.
+      _noteSlotCache.forget();
       microphone.connectionLost();
       // Read again at the next connection rather than trusted from before.
       GlassesState.instance.reset();
@@ -1172,16 +1175,17 @@ class BluetoothManager {
     await sendCommandToGlasses(command);
   }
 
-  Future<void> sendNote(Note note) async {
+  /// Returns whether both temples took the note.
+  Future<bool> sendNote(Note note) async {
     // Check if display is enabled in settings
     bool isDisplayEnabled = await _isGlassesDisplayEnabled();
     if (!isDisplayEnabled) {
       debugPrint('Glasses display is disabled in settings. Note not sent.');
-      return;
+      return false;
     }
 
     List<int> noteBytes = note.buildAddCommand();
-    await sendCommandToGlasses(noteBytes);
+    return sendCommandToGlasses(noteBytes);
   }
 
   Future<void> sendBitmap(Uint8List bitmap) async {
@@ -1562,30 +1566,45 @@ class BluetoothManager {
     );
   }
 
-  Future<void> _writeNoteSlots() async {
-    if (!isConnected) return;
+  /// What each slot was last given: a slot is written only when its
+  /// content changed, not every minute (see [NoteSlotCache]).
+  final NoteSlotCache _noteSlotCache = NoteSlotCache();
 
-    final plan = await noteSlotPlan();
+  /// One slot write at a time: the minute sync, a notification, an edited
+  /// note and the house note may all ask together, and two plans written
+  /// over each other would leave the cache believing the wrong one.
+  final FlowGate _noteWrites = FlowGate();
 
-    for (final entry in plan.entries) {
-      final content = entry.value;
+  Future<void> _writeNoteSlots() => _noteWrites.exclusive(() async {
+        if (!isConnected) return;
 
-      if (content == null) {
-        await sendCommandToGlasses(
-          Note(noteNumber: entry.key, name: 'Empty', text: '')
-              .buildDeleteCommand(),
-        );
-        continue;
-      }
+        final plan = await noteSlotPlan();
 
-      await sendNote(Note(
-        noteNumber: entry.key,
-        name: content.name,
-        text: content.text,
-        revision: await NotesLibrary.singleton.nextRevision(),
-      ));
-    }
-  }
+        for (final slot in _noteSlotCache.changed(plan)) {
+          final content = plan[slot];
+
+          final bool ok;
+          if (content == null) {
+            ok = await sendCommandToGlasses(
+              Note(noteNumber: slot, name: 'Empty', text: '')
+                  .buildDeleteCommand(),
+            );
+          } else {
+            ok = await sendNote(Note(
+              noteNumber: slot,
+              name: content.name,
+              text: content.text,
+              revision: await NotesLibrary.singleton.nextRevision(),
+            ));
+          }
+
+          if (ok) {
+            _noteSlotCache.wrote(slot, content);
+          } else {
+            _noteSlotCache.failed(slot);
+          }
+        }
+      });
 
   Future<void> _sync() async {
     if (!isConnected) {
@@ -1610,6 +1629,7 @@ class BluetoothManager {
         // what is on a lens, so it cannot tell which side is stale.
         debugPrint('BluetoothManager: lenses out of step, rewriting both');
         _displayOutOfStep = false;
+        _noteSlotCache.forget();
         await _writeNoteSlots();
       }
 
